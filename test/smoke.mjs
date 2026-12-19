@@ -1,0 +1,233 @@
+// Blancoo smoke test — full flow against a throwaway DB on a random port.
+// Run: npm test   (from ~/workspace/blancoo-server)
+// Exits non-zero on the first failure; prints PASS lines otherwise.
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-'));
+const DB = path.join(TMP, 'test.db');
+const PORT = 3457;
+process.env.PORT = String(PORT);
+process.env.DB_PATH = DB;
+process.env.SESSION_SECRET = 'test-secret-for-smoke-test-only';
+process.env.MAIL_DRIVER = 'log';
+process.env.BASE_URL = `http://localhost:${PORT}`;
+// clean dev outbox so 2FA/reset codes are unambiguous
+fs.rmSync('./data/outbox', { recursive: true, force: true });
+
+const BASE = `http://localhost:${PORT}`;
+let failures = 0;
+function check(name, cond, extra = '') {
+  if (cond) console.log(`PASS  ${name}`);
+  else { failures++; console.error(`FAIL  ${name} ${extra}`); }
+}
+
+// tiny cookie jar
+const jars = new Map();
+async function req(role, method, p, body = null, { captcha = false, forwardedFor = null } = {}) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
+  const jar = jars.get(role);
+  if (jar?.cookie) headers.Cookie = jar.cookie;
+  if (jar?.csrf && method !== 'GET') headers['x-csrf-token'] = jar.csrf;
+  let res = await fetch(BASE + p, { method, headers, body: body ? JSON.stringify(body) : null });
+  const setCookie = res.headers.get('set-cookie');
+  if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
+  let data = await res.json().catch(() => ({}));
+  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
+    const c = await (await fetch(BASE + '/api/captcha')).json();
+    const m = c.question.match(/(\d+) ([+-]) (\d+)/);
+    const ans = m[2] === '+' ? +m[1] + +m[3] : +m[1] - +m[3];
+    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
+  }
+  return { status: res.status, data };
+}
+async function loginAs(role, email, password) {
+  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  if (r.data.need2fa) {
+    const code = readCodeFromOutbox(email);
+    const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
+    check(`login ${role} (2FA)`, r2.status === 200, JSON.stringify(r2.data));
+    return r2;
+  }
+  check(`login ${role}`, r.status === 200, JSON.stringify(r.data));
+  return r;
+}
+function readCodeFromOutbox(email) {
+  const files = fs.readdirSync('./data/outbox').sort();
+  for (let i = files.length - 1; i >= 0; i--) {
+    const j = JSON.parse(fs.readFileSync(path.join('./data/outbox', files[i]), 'utf8'));
+    if (j.to === email) {
+      const m = j.text.match(/(\d{6})/);
+      if (m) return m[1];
+    }
+  }
+  throw new Error('no code in outbox for ' + email);
+}
+async function authed(role) {
+  const me = await req(role, 'GET', '/api/me');
+  if (me.data?.user?.csrf) jars.set(role, { ...jars.get(role), csrf: me.data.user.csrf });
+  return me;
+}
+// minimal JPEG bytes (magic bytes only — the server checks bytes, not pixels)
+const jpegB64 = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0]).toString('base64');
+
+// ---- start server ----
+await import('../server.js');
+await new Promise(r => setTimeout(r, 500));
+
+try {
+  // 1. health + setup
+  let r = await req('anon', 'GET', '/api/health');
+  check('health', r.status === 200 && r.data.ok);
+  r = await req('anon', 'POST', '/api/setup-admin', { email: 'admin@blancoo.dz', name: 'Mohamed Aissaoui', password: 'AdminPass123!' });
+  check('setup admin', r.status === 200, JSON.stringify(r.data));
+  r = await req('anon', 'POST', '/api/setup-admin', { email: 'x@x.dz', name: 'X', password: 'AdminPass123!' });
+  check('second admin blocked', r.status === 403 && r.data.error === 'ADMIN_EXISTS');
+
+  // 2. admin login with 2FA (code from outbox)
+  await loginAs('admin', 'admin@blancoo.dz', 'AdminPass123!');
+  await authed('admin');
+
+  // 3. register a shop (GPS in Oran), approve it
+  const shopDocs = {};
+  r = await req('anon', 'POST', '/api/register', {
+    role: 'merchant', name: 'Boutique Flow', email: 'flow-shop@blancoo.dz', phone: '0550111222', password: 'FlowShop@2026',
+    trade_name: 'Boutique Flow', shop_name: 'Flow', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
+    lat: 35.6969, lng: -0.6331, register_number: '16/00-1234567', specialty: 'fastfood',
+  }, { captcha: true });
+  check('register shop', r.status === 200, JSON.stringify(r.data));
+  r = await req('anon', 'POST', '/api/register', { role: 'merchant', name: 'Bad', email: 'bad@blancoo.dz', phone: '0550111223', password: 'BadPass123!', trade_name: 'Bad Shop', shop_name: 'X', street: 'Y', commune: 'Bir El Djir', lat: 48.85, lng: 2.35 });
+  check('shop GPS outside Oran rejected', r.status === 400 && r.data.error === 'GPS_OUT_OF_ORAN');
+  const accounts = await req('admin', 'GET', '/api/admin/accounts?role=merchant');
+  const shopUser = accounts.data.items.find(u => u.email === 'flow-shop@blancoo.dz');
+  check('shop pending in admin list', !!shopUser && shopUser.status === 'pending');
+  r = await req('admin', 'POST', `/api/admin/accounts/${shopUser.id}/decide`, { action: 'approve' });
+  check('admin approves shop', r.status === 200 && r.data.status === 'active');
+  await loginAs('shop', 'flow-shop@blancoo.dz', 'FlowShop@2026');
+  await authed('shop');
+
+  // 4. shop creates an order — price tampering attempt + server-side pricing
+  const orderBody = {
+    customer_name: 'Amine', customer_surname: 'Cherif', customer_phone: '0661234567',
+    customer_address: 'Rue 12, Bir El Djir', customer_commune: 'Bir El Djir',
+    customer_lat: 35.6892, customer_lng: -0.5843, food_amount: 1500,
+    delivery_amount: 1, total_amount: 1, // tampered prices — server must ignore them
+    items: ['sandwich', 'pizza'], prep_minutes: 20,
+  };
+  r = await req('shop', 'POST', '/api/orders', orderBody);
+  check('create order', r.status === 200, JSON.stringify(r.data));
+  const dist = r.data.distance_km;
+  const expectedDelivery = Math.max(250, Math.round(dist * 55));
+  check('server-side delivery price (55/km, min 250)', r.data.delivery_amount === expectedDelivery && r.data.total_amount === 1500 + expectedDelivery, `got ${r.data.delivery_amount}, dist ${dist}`);
+  check('order number format #1001+', /^#\d+$/.test(r.data.number));
+  const orderId = r.data.id, orderNum = r.data.number, code = r.data.delivery_code;
+  check('delivery code is 4 digits', /^\d{4}$/.test(code));
+
+  // 5. register + approve a courier (documents validated as real images)
+  const docs = ['id', 'licence', 'vehicle_photo', 'bag_photo', 'face_front', 'face_right', 'face_left', 'face_up', 'id_selfie']
+    .map(kind => ({ kind, data: jpegB64 }));
+  r = await req('anon', 'POST', '/api/register', {
+    role: 'courier', name: 'Flow Livreur', email: 'flow-courier@blancoo.dz', phone: '0550333555', password: 'FlowCour@2026',
+    vehicle: 'motorbike', documents: docs,
+  }, { captcha: true });
+  check('register courier', r.status === 200, JSON.stringify(r.data));
+  const badDoc = await req('anon', 'POST', '/api/register', {
+    role: 'courier', name: 'Bad', email: 'bad-c@blancoo.dz', phone: '0550333556', password: 'BadPass123!',
+    vehicle: 'motorbike', documents: [{ kind: 'id', data: Buffer.from('not an image at all').toString('base64') }],
+  }, { captcha: true });
+  check('fake image document rejected', badDoc.status === 400, JSON.stringify(badDoc.data));
+  const cAccounts = await req('admin', 'GET', '/api/admin/accounts?role=courier');
+  const courierUser = cAccounts.data.items.find(u => u.email === 'flow-courier@blancoo.dz');
+  await req('admin', 'POST', `/api/admin/accounts/${courierUser.id}/decide`, { action: 'approve' });
+  await loginAs('courier', 'flow-courier@blancoo.dz', 'FlowCour@2026');
+  await authed('courier');
+
+  // 6. admin approves the order -> searching; courier sees it WITHOUT customer data
+  r = await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true });
+  check('admin approves order', r.status === 200, JSON.stringify(r.data));
+  r = await req('courier', 'GET', '/api/courier/available-orders');
+  const avail = r.data.items.find(o => o.id === orderId);
+  check('courier sees searching order', !!avail);
+  check('customer data hidden from courier before acceptance', avail && !avail.customer_phone && !avail.customer_address);
+  check('delivery code hidden from courier', avail && !avail.delivery_code);
+
+  // 7. courier GPS + go online + accept (guarded) -> customer data visible now
+  await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
+  r = await req('courier', 'POST', '/api/courier/online', { online: true });
+  check('courier goes online', r.status === 200 && r.data.online === true);
+  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
+  check('courier accepts order', r.status === 200, JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
+  check('second accept rejected (guarded)', r.status === 409);
+  r = await req('courier', 'GET', '/api/courier/orders');
+  const mine = r.data.items.find(o => o.id === orderId);
+  check('customer data visible after acceptance', mine && mine.customer_phone === '0661234567');
+  check('delivery code STILL hidden from courier', mine && !mine.delivery_code);
+
+  // 8. stages to delivery with the correct code
+  for (const [stage, label] of [['arrived_shop', 'arrived shop'], ['picked_up', 'picked up'], ['arrived_customer', 'arrived customer']]) {
+    r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
+    check(`stage: ${label}`, r.status === 200, JSON.stringify(r.data));
+  }
+  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: '0000' });
+  check('wrong delivery code rejected', r.status === 401 && r.data.error === 'BAD_CODE');
+  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code });
+  check('delivered with correct code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+
+  // 9. delivery-code lockout: 5 wrong codes on a fresh order locks code entry
+  const o2 = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
+  await req('admin', 'POST', `/api/admin/orders/${o2.data.id}/decide`, { approve: true });
+  await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
+  await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_shop' });
+  await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'picked_up' });
+  await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_customer' });
+  let last;
+  for (let i = 0; i < 5; i++) last = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: '9999' });
+  check('5 wrong codes lock delivery', last.status === 401 && last.data.error === 'DELIVERY_CODE_LOCKED', JSON.stringify(last.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: o2.data.delivery_code });
+  check('locked order rejects even the right code', r.status === 429 && r.data.error === 'DELIVERY_CODE_LOCKED');
+
+  // 10. role scoping: shop cannot use admin routes; courier cannot read another shop's order
+  r = await req('shop', 'GET', '/api/admin/stats');
+  check('shop blocked from admin stats', r.status === 403);
+  r = await req('courier', 'GET', `/api/orders/${o2.data.id}`);
+  check('courier cannot read shop order route', r.status === 404 || r.status === 403);
+
+  // 11. rate limiting: 6 failed logins from one source get blocked (solving CAPTCHAs as needed)
+  // Use a separate forwarded-for source so the block does not affect the other test logins.
+  for (let i = 0; i < 6; i++) await req('anon', 'POST', '/api/login', { email: 'admin@blancoo.dz', password: 'wrong-password' }, { captcha: true, forwardedFor: '10.9.9.9' });
+  r = await req('anon', 'POST', '/api/login', { email: 'admin@blancoo.dz', password: 'wrong-password' }, { captcha: true, forwardedFor: '10.9.9.9' });
+  check('source blocked after 5 failed logins', r.status === 429 && (r.data.error === 'SOURCE_BLOCKED' || r.data.error === 'CAPTCHA_REQUIRED'), JSON.stringify(r.data));
+
+  // 12. backup + restore (restore forces password reset; admin resets via emailed code)
+  r = await req('admin', 'POST', '/api/admin/backups', {});
+  check('manual backup created', r.status === 200 && r.data.backup?.filename, JSON.stringify(r.data));
+  const snap = JSON.parse(fs.readFileSync(path.join('./data/backups', r.data.backup.filename), 'utf8'));
+  check('backup has no password hashes', !JSON.stringify(snap).includes('password_hash'));
+  r = await req('admin', 'POST', '/api/admin/backups/restore', { snapshot: snap });
+  check('restore succeeds', r.status === 200, JSON.stringify(r.data));
+  // after restore, the admin session is gone and the password must be reset
+  const meAfter = await req('admin', 'GET', '/api/me');
+  check('sessions ended by restore', meAfter.status === 401);
+  await req('anon', 'POST', '/api/request-reset', { email: 'admin@blancoo.dz' });
+  const resetCode = readCodeFromOutbox('admin@blancoo.dz');
+  r = await req('anon', 'POST', '/api/reset-password', { email: 'admin@blancoo.dz', code: resetCode, newPassword: 'AdminPass456!' });
+  check('password reset after restore', r.status === 200, JSON.stringify(r.data));
+  // The account-spacing gate (5s) applies to this email after the failed logins above — wait it out.
+  await new Promise(r2 => setTimeout(r2, 6000));
+  await loginAs('admin2', 'admin@blancoo.dz', 'AdminPass456!');
+  r = await req('admin2', 'GET', '/api/admin/stats');
+  check('admin works after restore', r.status === 200 && r.data.ordersToday >= 1, JSON.stringify(r.data));
+
+  // 13. money: finance split
+  const fin = await req('admin2', 'GET', '/api/admin/finance');
+  check('finance totals (food 1500, fee = delivery)', fin.data.totals.food === 1500 && fin.data.totals.fees === expectedDelivery, JSON.stringify(fin.data.totals));
+} catch (e) {
+  failures++;
+  console.error('FAIL  uncaught exception:', e);
+}
+
+console.log(failures === 0 ? '\nALL SMOKE TESTS PASSED' : `\n${failures} FAILURE(S)`);
+process.exit(failures === 0 ? 0 : 1);

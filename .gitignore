@@ -1,0 +1,6 @@
+.env
+data/*.db
+data/uploads/
+data/backups/
+data/outbox/
+node_modules/

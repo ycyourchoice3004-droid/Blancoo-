@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blancoo — Oran</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Blancoo<small id="brand-sub">ADMINISTRATION</small></div>
+  <div class="spacer"></div>
+  <select id="lang" style="width:auto" aria-label="Language">
+    <option value="ar">العربية</option>
+    <option value="fr">Français</option>
+  </select>
+  <button id="logout-btn" class="btn ghost small" style="display:none">⏻</button>
+</header>
+<main class="container" id="app"></main>
+<footer>Blancoo — Oran, Algérie · <span id="foot-note"></span></footer>
+<script src="/app.js"></script>
+</body>
+</html>

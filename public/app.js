@@ -1,0 +1,636 @@
+// Blancoo frontend — single-page app (Arabic / French, Oran only).
+// Talks to the /api/* backend. Session cookie is HttpOnly; state-changing
+// calls send the CSRF token returned by /api/me.
+const $ = (s, r = document) => r.querySelector(s);
+const app = $('#app');
+let LANG = localStorage.getItem('blancoo-lang') || 'ar';
+let ME = null; // {user, shop, courier} from /api/me
+let VIEW = 'home';
+
+const T = {
+  ar: {
+    login: 'تسجيل الدخول', email: 'البريد الإلكتروني', password: 'كلمة السر', name: 'الاسم الكامل',
+    phone: 'رقم الهاتف', register: 'إنشاء حساب', forgot: 'نسيت كلمة السر؟', logout: 'خروج',
+    merchant: 'محل', courier: 'مندوب', admin: 'الإدارة',
+    home: 'الرئيسية', orders: 'الطلبات', newOrder: 'طلب جديد', wallet: 'المحفظة', customers: 'الزبائن',
+    notifications: 'الإشعارات', support: 'الدعم', account: 'حسابي', map: 'الخريطة', shops: 'المحلات',
+    couriers: 'المندوبون', finance: 'المالية', accounts: 'الحسابات', backups: 'النسخ الاحتياطي',
+    errors: 'الأخطاء', audit: 'سجل التدقيق', stats: 'الأرقام', alerts: 'التنبيهات',
+    todayOrders: 'طلبات اليوم', deliveredToday: 'تم تسليمها اليوم', pendingOrders: 'بانتظار المراجعة',
+    pendingShops: 'محلات بانتظار القبول', pendingCouriers: 'مندوبون بانتظار القبول', onlineCouriers: 'مندوبون متصلون',
+    blancooFees: 'رسوم Blancoo', total: 'المجموع', food: 'ثمن الأكل', delivery: 'التوصيل',
+    customer: 'الزبون', address: 'العنوان', commune: 'البلدية', status: 'الحالة', actions: 'إجراءات',
+    approve: 'قبول', reject: 'رفض', suspend: 'تعليق', activate: 'تفعيل', assign: 'تعيين',
+    autoAssign: 'تعيين أقرب مندوب', save: 'حفظ', cancel: 'إلغاء', close: 'إغلاق', send: 'إرسال',
+    back: 'رجوع', search: 'بحث', all: 'الكل', noData: 'لا يوجد شيء بعد',
+    orderNum: 'رقم الطلب', deliveryCode: 'رمز التسليم', distance: 'المسافة', eta: 'الوقت المتوقع',
+    createOrder: 'إنشاء طلب توصيل', customerName: 'اسم الزبون', customerSurname: 'لقب الزبون',
+    customerPhone: 'هاتف الزبون', customerAddress: 'عنوان الزبون بالتفصيل', foodPrice: 'ثمن الأكل (دج)',
+    items: 'محتوى الطلب', notes: 'ملاحظات', prep: 'وقت التجهيز', prepNow: 'جاهز الآن',
+    submitOrder: 'إرسال الطلب', waitingReview: 'بانتظار مراجعة إدارة Blancoo',
+    goOnline: 'ابدأ العمل', goOffline: 'أوقف العمل', gpsNeeded: 'شارك موقع GPS داخل وهران لتبدأ العمل',
+    availableOrders: 'طلبات متاحة', myOrders: 'طلباتي', rewards: 'المكافآت', accept: 'قبول', decline: 'رفض',
+    arrivedShop: 'وصلت إلى المحل', pickedUp: 'استلمت الطلب', arrivedCustomer: 'وصلت إلى الزبون',
+    delivered: 'سلّمت الطلب', enterCode: 'أدخل الرمز الذي يعطيه لك الزبون', deliver: 'تأكيد التسليم',
+    earnings: 'الأرباح', acceptance: 'نسبة القبول', firstWeek: 'أول أسبوع: 10 طلبات = 1500 دج',
+    referral: 'ادعُ صديقاً: 2000 دج', referralCode: 'رمز الدعوة الخاص بك',
+    tradeName: 'الاسم التجاري', shopName: 'اسم المحل', street: 'الشارع', openHours: 'أوقات العمل',
+    registerNumber: 'رقم السجل التجاري', specialty: 'التخصص', vehicle: 'المركبة', motorbike: 'دراجة نارية',
+    car: 'سيارة', bicycle: 'دراجة', documents: 'الوثائق', twofa: 'رمز التحقق (6 أرقام)',
+    twofaHint: 'أرسلنا رمزاً إلى بريدك الإلكتروني. صالح 30 دقيقة.',
+    resetCode: 'رمز إعادة التعيين (6 أرقام)', newPassword: 'كلمة السر الجديدة',
+    setupTitle: 'إنشاء حساب الإدارة', setupHint: 'لا يوجد حساب إدارة بعد. أنشئ حساب المالك — كلمة سر قوية 8 أحرف فأكثر. التحقق بخطوتين مفعّل.',
+    createAdmin: 'إنشاء حساب الإدارة', backupNow: 'نسخة احتياطية الآن', restore: 'استعادة نسخة',
+    restoreWarn: 'الاستعادة تعيد كل الحسابات مع إجبارها على تغيير كلمة السر، وتنهي كل الجلسات.',
+    subject: 'الموضوع', message: 'الرسالة', newTicket: 'تذكرة جديدة', open: 'مفتوح', closed: 'مغلق',
+    shopAddress: 'عنوان المحل', gpsAge: 'آخر موقع منذ', remaining: 'المتبقي', call: 'اتصال',
+    currentOrder: 'الطلب الحالي', deliveredCount: 'طلبات مُسلَّمة', amount: 'المبلغ',
+    changePassword: 'تغيير كلمة السر', currentPassword: 'كلمة السر الحالية',
+    twofaToggle: 'التحقق بخطوتين (الإدارة)', enabled: 'مفعّل', disabled: 'متوقف',
+    priceEstimate: 'السعر التقديري (يُحسب نهائياً في الخادم)', km: 'كم',
+    oranOnly: 'وهران فقط', needLogin: 'سجّل الدخول أولاً', wrongLogin: 'بريد أو كلمة سر خاطئة',
+    pendingApproval: 'حسابك بانتظار موافقة الإدارة', chooseOnMap: 'اضغط على الخريطة لتحديد موقع الزبون',
+    shopGps: 'موقع المحل الدقيق (GPS) — إلزامي داخل وهران', confirm: 'تأكيد',
+  },
+  fr: {
+    login: 'Connexion', email: 'E-mail', password: 'Mot de passe', name: 'Nom complet',
+    phone: 'Téléphone', register: 'Créer un compte', forgot: 'Mot de passe oublié ?', logout: 'Déconnexion',
+    merchant: 'Boutique', courier: 'Livreur', admin: 'Administration',
+    home: 'Accueil', orders: 'Commandes', newOrder: 'Nouvelle commande', wallet: 'Portefeuille', customers: 'Clients',
+    notifications: 'Notifications', support: 'Support', account: 'Mon compte', map: 'Carte', shops: 'Boutiques',
+    couriers: 'Livreurs', finance: 'Finances', accounts: 'Comptes', backups: 'Sauvegardes',
+    errors: 'Erreurs', audit: 'Journal', stats: 'Chiffres', alerts: 'Alertes',
+    todayOrders: 'Commandes du jour', deliveredToday: 'Livrées aujourd’hui', pendingOrders: 'En attente de révision',
+    pendingShops: 'Boutiques en attente', pendingCouriers: 'Livreurs en attente', onlineCouriers: 'Livreurs en ligne',
+    blancooFees: 'Frais Blancoo', total: 'Total', food: 'Nourriture', delivery: 'Livraison',
+    customer: 'Client', address: 'Adresse', commune: 'Commune', status: 'Statut', actions: 'Actions',
+    approve: 'Accepter', reject: 'Refuser', suspend: 'Suspendre', activate: 'Activer', assign: 'Assigner',
+    autoAssign: 'Assigner le plus proche', save: 'Enregistrer', cancel: 'Annuler', close: 'Fermer', send: 'Envoyer',
+    back: 'Retour', search: 'Rechercher', all: 'Toutes', noData: 'Rien pour le moment',
+    orderNum: 'N° de commande', deliveryCode: 'Code de livraison', distance: 'Distance', eta: 'Temps estimé',
+    createOrder: 'Créer une livraison', customerName: 'Prénom du client', customerSurname: 'Nom du client',
+    customerPhone: 'Téléphone du client', customerAddress: 'Adresse détaillée du client', foodPrice: 'Prix de la nourriture (DA)',
+    items: 'Contenu de la commande', notes: 'Remarques', prep: 'Temps de préparation', prepNow: 'Prêt maintenant',
+    submitOrder: 'Envoyer la commande', waitingReview: 'En attente de révision par Blancoo',
+    goOnline: 'Commencer le travail', goOffline: 'Arrêter le travail', gpsNeeded: 'Partagez votre GPS à Oran pour commencer',
+    availableOrders: 'Commandes disponibles', myOrders: 'Mes commandes', rewards: 'Récompenses', accept: 'Accepter', decline: 'Refuser',
+    arrivedShop: 'Arrivé à la boutique', pickedUp: 'Commande récupérée', arrivedCustomer: 'Arrivé chez le client',
+    delivered: 'Commande livrée', enterCode: 'Entrez le code donné par le client', deliver: 'Confirmer la livraison',
+    earnings: 'Gains', acceptance: 'Taux d’acceptation', firstWeek: 'Première semaine : 10 commandes = 1500 DA',
+    referral: 'Parrainer un ami : 2000 DA', referralCode: 'Votre code de parrainage',
+    tradeName: 'Nom commercial', shopName: 'Nom de la boutique', street: 'Rue', openHours: 'Horaires d’ouverture',
+    registerNumber: 'N° du registre de commerce', specialty: 'Spécialité', vehicle: 'Véhicule', motorbike: 'Moto',
+    car: 'Voiture', bicycle: 'Vélo', documents: 'Documents', twofa: 'Code de vérification (6 chiffres)',
+    twofaHint: 'Un code a été envoyé à votre e-mail. Valable 30 minutes.',
+    resetCode: 'Code de réinitialisation (6 chiffres)', newPassword: 'Nouveau mot de passe',
+    setupTitle: 'Créer le compte administrateur', setupHint: 'Aucun compte admin. Créez le compte du propriétaire — mot de passe fort de 8 caractères minimum. La vérification en deux étapes est activée.',
+    createAdmin: 'Créer le compte admin', backupNow: 'Sauvegarder maintenant', restore: 'Restaurer une sauvegarde',
+    restoreWarn: 'La restauration recrée tous les comptes en forçant un changement de mot de passe et termine toutes les sessions.',
+    subject: 'Sujet', message: 'Message', newTicket: 'Nouveau ticket', open: 'Ouvert', closed: 'Fermé',
+    shopAddress: 'Adresse de la boutique', gpsAge: 'Dernière position il y a', remaining: 'Restant', call: 'Appeler',
+    currentOrder: 'Commande en cours', deliveredCount: 'Commandes livrées', amount: 'Montant',
+    changePassword: 'Changer le mot de passe', currentPassword: 'Mot de passe actuel',
+    twofaToggle: 'Vérification en deux étapes (admin)', enabled: 'Activée', disabled: 'Désactivée',
+    priceEstimate: 'Prix estimé (calcul final côté serveur)', km: 'km',
+    oranOnly: 'Oran uniquement', needLogin: 'Connectez-vous d’abord', wrongLogin: 'E-mail ou mot de passe incorrect',
+    pendingApproval: 'Votre compte attend l’approbation de l’admin', chooseOnMap: 'Cliquez sur la carte pour placer le client',
+    shopGps: 'Position GPS exacte de la boutique — obligatoire à Oran', confirm: 'Confirmer',
+  },
+};
+const t = (k) => (T[LANG] && T[LANG][k]) || T.ar[k] || k;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (n) => Number(n || 0).toLocaleString('fr-FR') + ' DA';
+const dt = (ms) => new Date(ms).toLocaleString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR');
+const STATUS_PILL = { pending_admin: 'orange', searching: 'blue', assigned: 'blue', arrived_shop: 'blue', picked_up: 'blue', arrived_customer: 'blue', delivered: 'green', rejected: 'red', cancelled: 'grey', pending: 'orange', approved: 'green', active: 'green', suspended: 'red', open: 'orange', closed: 'grey' };
+const pill = (s) => `<span class="pill ${STATUS_PILL[s] || ''}">${esc(s)}</span>`;
+
+// ---- API helper (sends CSRF token on state-changing calls) ----
+async function api(path, method = 'GET', body = null) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (ME?.user?.csrf && method !== 'GET') headers['x-csrf-token'] = ME.user.csrf;
+  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : null });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || data.error || ('HTTP ' + res.status));
+  return data;
+}
+async function loadMe() {
+  try { const d = await api('/api/me'); ME = d; return true; }
+  catch { ME = null; return false; }
+}
+function setLang(l) { LANG = l; localStorage.setItem('blancoo-lang', l); document.documentElement.lang = l; document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr'; render(); }
+$('#lang').value = LANG;
+$('#lang').onchange = (e) => setLang(e.target.value);
+$('#logout-btn').onclick = async () => { await api('/api/logout', 'POST'); ME = null; render(); };
+document.documentElement.lang = LANG;
+document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
+
+// ---- maps (Leaflet + OpenStreetMap, no key) ----
+let mapObj = null;
+function initMap(elId, center = [35.6969, -0.6331], zoom = 12) {
+  if (typeof L === 'undefined') { document.getElementById(elId).innerHTML = '<p class="muted">Map unavailable offline.</p>'; return null; }
+  const m = L.map(elId).setView(center, zoom);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
+  return m;
+}
+function gpsNow() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('no-geolocation'));
+    navigator.geolocation.getCurrentPosition(p => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }), reject, { enableHighAccuracy: true, timeout: 15000 });
+  });
+}
+
+function showMsg(id, text, ok = false) {
+  const el = $(id); if (!el) return;
+  el.innerHTML = `<div class="${ok ? 'okmsg' : 'error'}">${esc(text)}</div>`;
+}
+
+// ================= AUTH VIEWS =================
+function authView() {
+  $('#logout-btn').style.display = 'none';
+  $('#brand-sub').textContent = 'BLANCOO';
+  app.innerHTML = `
+  <div class="auth"><div class="logo"><div class="brand">Blancoo</div><div class="sub">ORAN · ${t('oranOnly').toUpperCase()}</div></div>
+  <div class="card">
+    <div class="tabs">
+      <button class="on" id="tab-login">${t('login')}</button>
+      <button id="tab-register">${t('register')}</button>
+      <button id="tab-setup" style="display:none">${t('setupTitle')}</button>
+    </div>
+    <div id="auth-msg"></div>
+    <div id="auth-body"></div>
+  </div></div>`;
+  api('/api/setup-needed').then(d => { if (d.needed) $('#tab-setup').style.display = ''; }).catch(() => {});
+  $('#tab-login').onclick = () => { $$('.tabs button').forEach(b => b.classList.remove('on')); $('#tab-login').classList.add('on'); loginForm(); };
+  $('#tab-register').onclick = () => { $$('.tabs button').forEach(b => b.classList.remove('on')); $('#tab-register').classList.add('on'); registerForm(); };
+  $('#tab-setup').onclick = () => { $$('.tabs button').forEach(b => b.classList.remove('on')); $('#tab-setup').classList.add('on'); setupForm(); };
+  loginForm();
+}
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+function loginForm() {
+  $('#auth-body').innerHTML = `
+    <form id="f-login">
+      <label>${t('email')}</label><input name="email" type="email" required>
+      <label>${t('password')}</label><input name="password" type="password" required>
+      <div id="captcha-box"></div>
+      <button class="btn block" style="margin-top:14px">${t('login')}</button>
+    </form>
+    <p style="margin-top:10px"><a href="#" id="forgot-link">${t('forgot')}</a></p>
+    <div id="twofa-box"></div>`;
+  $('#forgot-link').onclick = (e) => { e.preventDefault(); resetForm(); };
+  $('#f-login').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      const d = await api('/api/login', 'POST', { email: f.get('email'), password: f.get('password') });
+      if (d.need2fa) return twofaForm(d.twofaId);
+      await loadMe(); render();
+    } catch (err) {
+      if (String(err.message).includes('CAPTCHA')) return loadCaptcha('#captcha-box', '#f-login');
+      showMsg('#auth-msg', err.message);
+    }
+  };
+}
+async function loadCaptcha(boxSel, formSel) {
+  const c = await api('/api/captcha');
+  $(boxSel).innerHTML = `<label>CAPTCHA</label><img src="${c.image}" alt="captcha"><input name="captchaAnswer" inputmode="numeric" placeholder="${c.question}" required><input type="hidden" name="captchaId" value="${c.id}">`;
+}
+function twofaForm(twofaId) {
+  $('#twofa-box').innerHTML = `
+    <div class="card" style="margin-top:12px"><p>${t('twofaHint')}</p>
+    <label>${t('twofa')}</label><input id="twofa-code" inputmode="numeric" maxlength="6">
+    <button class="btn block" id="twofa-go" style="margin-top:10px">${t('confirm')}</button></div>`;
+  $('#twofa-go').onclick = async () => {
+    try { await api('/api/login/2fa', 'POST', { twofaId, code: $('#twofa-code').value }); await loadMe(); render(); }
+    catch (e) { showMsg('#auth-msg', e.message); }
+  };
+}
+function resetForm() {
+  $('#auth-body').innerHTML = `
+    <form id="f-reset">
+      <label>${t('email')}</label><input name="email" type="email" required>
+      <button class="btn block" style="margin-top:14px">${t('send')}</button>
+    </form>
+    <form id="f-reset2" style="margin-top:14px">
+      <label>${t('email')}</label><input name="email" type="email" required>
+      <label>${t('resetCode')}</label><input name="code" inputmode="numeric" maxlength="6" required>
+      <label>${t('newPassword')}</label><input name="newPassword" type="password" required minlength="8">
+      <button class="btn block" style="margin-top:14px">${t('save')}</button>
+    </form>`;
+  $('#f-reset').onsubmit = async (e) => { e.preventDefault(); try { await api('/api/request-reset', 'POST', { email: new FormData(e.target).get('email') }); showMsg('#auth-msg', 'OK', true); } catch (err) { showMsg('#auth-msg', err.message); } };
+  $('#f-reset2').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); try { await api('/api/reset-password', 'POST', { email: f.get('email'), code: f.get('code'), newPassword: f.get('newPassword') }); showMsg('#auth-msg', 'OK — ' + t('login'), true); } catch (err) { showMsg('#auth-msg', err.message); } };
+}
+function setupForm() {
+  $('#auth-body').innerHTML = `<p class="muted">${t('setupHint')}</p>
+    <form id="f-setup">
+      <label>${t('email')}</label><input name="email" type="email" required>
+      <label>${t('name')}</label><input name="name" required>
+      <label>${t('password')}</label><input name="password" type="password" required minlength="8">
+      <button class="btn block" style="margin-top:14px">${t('createAdmin')}</button>
+    </form>`;
+  $('#f-setup').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); try { await api('/api/setup-admin', 'POST', { email: f.get('email'), name: f.get('name'), password: f.get('password') }); showMsg('#auth-msg', 'OK — ' + t('login'), true); loginForm(); } catch (err) { showMsg('#auth-msg', err.message); } };
+}
+function registerForm() {
+  $('#auth-body').innerHTML = `
+    <form id="f-reg">
+      <label>${t('register')} — ${t('merchant')} / ${t('courier')}</label>
+      <select name="role"><option value="merchant">${t('merchant')}</option><option value="courier">${t('courier')}</option></select>
+      <label>${t('name')}</label><input name="name" required>
+      <label>${t('email')}</label><input name="email" type="email" required>
+      <label>${t('phone')}</label><input name="phone" required>
+      <label>${t('password')}</label><input name="password" type="password" required minlength="8">
+      <div id="reg-extra"></div>
+      <div id="captcha-box"></div>
+      <button class="btn block" style="margin-top:14px">${t('register')}</button>
+    </form>
+    <p class="muted" style="margin-top:8px">${t('pendingApproval')}</p>`;
+  const extra = () => {
+    const role = $('[name=role]', $('#f-reg')).value;
+    $('#reg-extra').innerHTML = role === 'merchant' ? `
+      <label>${t('tradeName')}</label><input name="trade_name" required minlength="2">
+      <label>${t('shopName')}</label><input name="shop_name" required>
+      <label>${t('street')}</label><input name="street" required>
+      <label>${t('commune')}</label><select name="commune">${['Oran','Bir El Djir','Es Senia','Sidi Chami','Ain Turk','Karma','Gdyel','Hassi Bounif'].map(c => `<option>${c}</option>`).join('')}</select>
+      <label>${t('registerNumber')}</label><input name="register_number">
+      <label>${t('openHours')}</label><input name="open_hours" placeholder="09:00–22:00">
+      <label>${t('shopGps')}</label>
+      <div class="row"><input name="lat" type="number" step="0.000001" placeholder="lat" required><input name="lng" type="number" step="0.000001" placeholder="lng" required>
+      <button type="button" class="btn ghost small" id="gps-btn">GPS</button></div>` : `
+      <label>${t('vehicle')}</label><select name="vehicle"><option value="motorbike">${t('motorbike')}</option><option value="car">${t('car')}</option><option value="bicycle">${t('bicycle')}</option></select>
+      <label>${t('documents')} — ID, ${t('vehicle')}, bag, face (4), ID selfie (JPG/PNG/WebP, max 5 MB)</label>
+      <input type="file" id="doc-files" multiple accept="image/*">
+      <p class="muted">Documents are checked as real images before the account is created.</p>`;
+    const gb = $('#gps-btn'); if (gb) gb.onclick = async () => { try { const p = await gpsNow(); $('[name=lat]').value = p.lat.toFixed(6); $('[name=lng]').value = p.lng.toFixed(6); } catch { showMsg('#auth-msg', t('gpsNeeded')); } };
+  };
+  extra();
+  $('[name=role]', $('#f-reg')).onchange = extra;
+  $('#f-reg').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const body = { role: f.get('role'), name: f.get('name'), email: f.get('email'), phone: f.get('phone'), password: f.get('password') };
+    if (body.role === 'merchant') Object.assign(body, { trade_name: f.get('trade_name'), shop_name: f.get('shop_name'), street: f.get('street'), commune: f.get('commune'), register_number: f.get('register_number'), open_hours: f.get('open_hours'), lat: Number(f.get('lat')), lng: Number(f.get('lng')) });
+    else {
+      body.vehicle = f.get('vehicle');
+      const files = [...($('#doc-files').files || [])];
+      body.documents = [];
+      const kinds = ['id', 'vehicle_photo', 'bag_photo', 'licence', 'face_front', 'face_right', 'face_left', 'face_up', 'id_selfie'];
+      for (let i = 0; i < files.length && i < kinds.length; i++) {
+        body.documents.push({ kind: kinds[i], data: (await files[i].arrayBuffer().then(b => btoa(String.fromCharCode(...new Uint8Array(b)))) ) });
+      }
+    }
+    try { await api('/api/register', 'POST', body); showMsg('#auth-msg', 'OK — ' + t('pendingApproval'), true); }
+    catch (err) {
+      if (String(err.message).includes('CAPTCHA')) return loadCaptcha('#captcha-box', '#f-reg');
+      showMsg('#auth-msg', err.message);
+    }
+  };
+}
+
+// ================= SHARED: notifications / support / account =================
+async function notifView() {
+  const d = await api('/api/notifications');
+  app.innerHTML = `<h1>${t('notifications')} (${d.unread})</h1>` + (d.items.length ? d.items.map(n => `
+    <div class="card"><b>${esc(n.title)}</b><p>${esc(n.body)}</p><p class="muted">${dt(n.created_at)}</p>
+    <button class="btn ghost small" onclick="markRead('${n.id}')">${t('close')}</button></div>`).join('') : `<p class="muted">${t('noData')}</p>`);
+}
+window.markRead = async (id) => { await api(`/api/notifications/${id}/read`, 'POST'); notifView(); };
+
+async function supportView() {
+  const d = await api('/api/support/tickets');
+  app.innerHTML = `<h1>${t('support')}</h1>
+  <div class="card"><form id="f-ticket"><label>${t('subject')}</label><input name="subject" required>
+  <label>${t('message')}</label><textarea name="message" rows="3" required></textarea>
+  <button class="btn" style="margin-top:10px">${t('send')}</button></form></div>
+  ${d.items.map(x => `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${dt(x.created_at)}</span>
+  <div class="row" style="margin-top:8px"><button class="btn ghost small" onclick="ticketOpen('${x.id}')">${t('open')}</button></div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  $('#f-ticket').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/support/tickets', 'POST', { subject: f.get('subject'), message: f.get('message'), kind: 'other' }); supportView(); };
+}
+window.ticketOpen = async (id) => {
+  const d = await api(`/api/support/tickets/${id}/messages`);
+  app.innerHTML = `<h1>${esc(d.ticket.subject)}</h1>${pill(d.ticket.status)}
+  <div class="card">${d.messages.map(m => `<p><b>${esc(m.sender_role)}:</b> ${esc(m.body)} <span class="muted">${dt(m.at)}</span></p>`).join('') || `<p class="muted">${t('noData')}</p>`}</div>
+  <form id="f-reply"><label>${t('message')}</label><textarea name="body" rows="3" required></textarea>
+  <button class="btn" style="margin-top:10px">${t('send')}</button></form>
+  <button class="btn ghost" onclick="supportView()">${t('back')}</button>`;
+  $('#f-reply').onsubmit = async (e) => { e.preventDefault(); await api(`/api/support/tickets/${id}/messages`, 'POST', { body: new FormData(e.target).get('body') }); ticketOpen(id); };
+};
+
+function accountView() {
+  const u = ME.user;
+  app.innerHTML = `<h1>${t('account')}</h1>
+  <div class="card"><dl class="kv"><dt>${t('name')}</dt><dd>${esc(u.name)}</dd><dt>${t('email')}</dt><dd>${esc(u.email)}</dd><dt>${t('phone')}</dt><dd>${esc(u.phone)}</dd><dt>${t('status')}</dt><dd>${pill(u.status)}</dd></dl></div>
+  <div class="card"><h3>${t('changePassword')}</h3><form id="f-pw">
+    <label>${t('currentPassword')}</label><input name="current" type="password" required>
+    <label>${t('newPassword')}</label><input name="next" type="password" required minlength="8">
+    <button class="btn" style="margin-top:10px">${t('save')}</button></form><div id="pw-msg"></div></div>
+  ${u.role === 'admin' ? `<div class="card"><h3>${t('twofaToggle')}</h3><p>${t('twofaToggle')}: <b>${u.twofa_enabled ? t('enabled') : t('disabled')}</b></p>
+    <form id="f-2fa"><label>${t('password')}</label><input name="password" type="password" required>
+    <button class="btn" name="on" value="1">${t('enabled')}</button> <button class="btn ghost" name="off" value="1">${t('disabled')}</button></form><div id="fa-msg"></div></div>` : ''}`;
+  $('#f-pw').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); try { await api('/api/change-password', 'POST', { current: f.get('current'), next: f.get('next') }); showMsg('#pw-msg', 'OK', true); } catch (err) { showMsg('#pw-msg', err.message); } };
+  const f2 = $('#f-2fa');
+  if (f2) f2.onsubmit = async (e) => { e.preventDefault(); const en = e.submitter?.name === 'on'; try { await api('/api/toggle-2fa', 'POST', { password: new FormData(e.target).get('password'), enabled: en }); showMsg('#fa-msg', 'OK', true); await loadMe(); } catch (err) { showMsg('#fa-msg', err.message); } };
+}
+
+// ================= MERCHANT =================
+function merchantNav() {
+  return `<div class="nav">
+    ${[['home', t('home')], ['orders', t('orders')], ['new', t('newOrder')], ['wallet', t('wallet')], ['customers', t('customers')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" onclick="go('${v}')">${l}</button>`).join('')}
+  </div>`;
+}
+async function merchantHome() {
+  const d = await api('/api/shop/stats');
+  const orders = await api('/api/orders?page=1');
+  app.innerHTML = `${merchantNav()}
+  <h1>${esc(d.shop.trade_name)}</h1><p class="muted">${esc(d.shop.street)}, ${esc(d.shop.commune)}, Oran ${pill(d.shop.status)}</p>
+  <div class="grid c4">
+    <div class="card stat"><b>${d.orders}</b><span>${t('orders')}</span></div>
+    <div class="card stat"><b>${d.activeOrders}</b><span>${t('pendingOrders')}</span></div>
+    <div class="card stat"><b>${d.deliveredToday}</b><span>${t('deliveredToday')}</span></div>
+    <div class="card stat"><b>${fmt(d.revenue)}</b><span>${t('total')}</span></div>
+  </div>
+  <h2>${t('orders')}</h2>
+  ${orders.items.slice(0, 5).map(orderCard).join('') || `<p class="muted">${t('noData')}</p>`}`;
+}
+function orderCard(o) {
+  return `<div class="card"><div class="row"><b>${esc(o.number)}</b> ${pill(o.status)} <span class="grow"></span><b>${fmt(o.total_amount)}</b></div>
+  <p class="muted">${esc(o.customer_name || '')} · ${esc(o.customer_commune || '')} · ${dt(o.created_at)}</p>
+  <p>${t('food')}: ${fmt(o.food_amount)} · ${t('delivery')}: ${fmt(o.delivery_amount)} · ${o.distance_km} ${t('km')}</p>
+  <button class="btn ghost small" onclick="orderDetail('${o.id}')">${t('open')}</button></div>`;
+}
+async function merchantOrders() {
+  const d = await api('/api/orders?page=1');
+  app.innerHTML = `${merchantNav()}<h1>${t('orders')}</h1>${d.items.map(orderCard).join('') || `<p class="muted">${t('noData')}</p>`}`;
+}
+window.orderDetail = async (id) => {
+  const d = await api(`/api/orders/${id}`);
+  const o = d.order;
+  app.innerHTML = `${merchantNav()}<h1>${esc(o.number)} ${pill(o.status)}</h1>
+  <div class="card"><dl class="kv">
+    <dt>${t('customer')}</dt><dd>${esc(o.customer_name)} ${esc(o.customer_surname)} — ${esc(o.customer_phone)}</dd>
+    <dt>${t('address')}</dt><dd>${esc(o.customer_address)}, ${esc(o.customer_commune)}</dd>
+    <dt>${t('food')}</dt><dd>${fmt(o.food_amount)}</dd>
+    <dt>${t('delivery')}</dt><dd>${fmt(o.delivery_amount)} (${o.distance_km} ${t('km')})</dd>
+    <dt>${t('total')}</dt><dd>${fmt(o.total_amount)}</dd>
+    ${o.delivery_code ? `<dt>${t('deliveryCode')}</dt><dd><b>${esc(o.delivery_code)}</b></dd>` : ''}
+    <dt>${t('shopAddress')}</dt><dd>${esc(o.shop_address)}</dd>
+  </dl>
+  <h3>Timeline</h3><ul class="timeline">${o.events.map(e => `<li class="done"><b>${esc(e.status)}</b> <span class="muted">${dt(e.at)}</span>${e.note ? `<br>${esc(e.note)}` : ''}</li>`).join('')}</ul>
+  ${['pending_admin', 'searching'].includes(o.status) ? `<button class="btn ghost" onclick="cancelOrder('${o.id}')">${t('cancel')}</button>` : ''}
+  </div>`;
+};
+window.cancelOrder = async (id) => { await api(`/api/orders/${id}/cancel`, 'POST'); merchantOrders(); };
+function merchantNew() {
+  app.innerHTML = `${merchantNav()}<h1>${t('createOrder')}</h1>
+  <div class="card"><form id="f-order">
+    <label>${t('customerName')}</label><input name="customer_name" required>
+    <label>${t('customerSurname')}</label><input name="customer_surname">
+    <label>${t('customerPhone')}</label><input name="customer_phone" required>
+    <label>${t('customerAddress')}</label><input name="customer_address" required>
+    <label>${t('commune')}</label><select name="customer_commune">${['Oran','Bir El Djir','Es Senia','Sidi Chami','Ain Turk','Karma','Gdyel','Hassi Bounif'].map(c => `<option>${c}</option>`).join('')}</select>
+    <label>${t('chooseOnMap')}</label><div id="cust-map" class="map small"></div>
+    <div class="row"><input name="customer_lat" type="number" step="0.000001" placeholder="lat" required><input name="customer_lng" type="number" step="0.000001" placeholder="lng" required></div>
+    <label>${t('foodPrice')}</label><input name="food_amount" type="number" min="1" required>
+    <label>${t('items')}</label><input name="items" placeholder="sandwich, pizza…">
+    <label>${t('prep')}</label><select name="prep_minutes"><option value="0">${t('prepNow')}</option><option value="20">20 min</option><option value="30">30 min</option><option value="40">40 min</option></select>
+    <label>${t('notes')}</label><textarea name="notes" rows="2"></textarea>
+    <p class="muted">${t('priceEstimate')}: 55 DA/km, min 250 DA — ${t('delivery')}.</p>
+    <button class="btn block" style="margin-top:10px">${t('submitOrder')}</button>
+  </form><div id="order-msg"></div></div>`;
+  const m = initMap('cust-map');
+  let marker = null;
+  if (m) m.on('click', (e) => { $('[name=customer_lat]').value = e.latlng.lat.toFixed(6); $('[name=customer_lng]').value = e.latlng.lng.toFixed(6); if (marker) marker.setLatLng(e.latlng); else marker = L.marker(e.latlng).addTo(m); });
+  $('#f-order').onsubmit = async (e) => {
+    e.preventDefault(); const f = new FormData(e.target);
+    const body = { customer_name: f.get('customer_name'), customer_surname: f.get('customer_surname'), customer_phone: f.get('customer_phone'), customer_address: f.get('customer_address'), customer_commune: f.get('customer_commune'), customer_lat: Number(f.get('customer_lat')), customer_lng: Number(f.get('customer_lng')), food_amount: Number(f.get('food_amount')), items: String(f.get('items') || '').split(',').map(s => s.trim()).filter(Boolean), notes: f.get('notes'), prep_minutes: Number(f.get('prep_minutes')) };
+    try { const d = await api('/api/orders', 'POST', body); showMsg('#order-msg', `${t('waitingReview')} — ${d.number} · ${fmt(d.total_amount)} · ${t('deliveryCode')}: ${d.delivery_code}`, true); }
+    catch (err) { showMsg('#order-msg', err.message); }
+  };
+}
+async function merchantWallet() {
+  const d = await api('/api/shop/wallet');
+  app.innerHTML = `${merchantNav()}<h1>${t('wallet')}</h1>
+  <div class="grid c2"><div class="card stat"><b>${fmt(d.foodOwedToShop)}</b><span>${t('food')} (à recevoir)</span></div>
+  <div class="card stat"><b>${fmt(d.blancooFees)}</b><span>${t('blancooFees')}</span></div></div>
+  <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('food')}</th><th>${t('delivery')}</th><th>${t('total')}</th></tr>
+  ${d.items.map(i => `<tr><td>${esc(i.number)}</td><td>${fmt(i.food_amount)}</td><td>${fmt(i.delivery_amount)}</td><td>${fmt(i.total)}</td></tr>`).join('')}</table></div>`;
+}
+async function merchantCustomers() {
+  const d = await api('/api/customers');
+  app.innerHTML = `${merchantNav()}<h1>${t('customers')}</h1>
+  ${d.items.map(c => `<div class="card"><b>${esc(c.customer_name)} ${esc(c.customer_surname)}</b><p class="muted">${esc(c.customer_phone)} — ${esc(c.customer_address)}, ${esc(c.customer_commune)}</p></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+}
+
+// ================= COURIER =================
+function courierNav() {
+  return `<div class="nav">
+    ${[['home', t('home')], ['available', t('availableOrders')], ['myorders', t('myOrders')], ['rewards', t('rewards')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" onclick="go('${v}')">${l}</button>`).join('')}
+  </div>`;
+}
+async function courierHome() {
+  const d = await api('/api/courier/stats');
+  const c = d.courier;
+  app.innerHTML = `${courierNav()}<h1>${esc(c.name)}</h1><p class="muted">${esc(c.vehicle)} · ${pill(c.status)} · ${t('acceptance')}: ${d.acceptance_rate}%</p>
+  <div class="grid c3">
+    <div class="card stat"><b>${d.delivered}</b><span>${t('deliveredCount')}</span></div>
+    <div class="card stat"><b>${fmt(d.earnings)}</b><span>${t('earnings')}</span></div>
+    <div class="card stat"><b>${d.firstWeekOrders}/10</b><span>${t('firstWeek')}</span></div>
+  </div>
+  <div class="card"><h3>${c.online ? t('goOffline') : t('goOnline')}</h3>
+    <p class="muted">${t('gpsNeeded')}</p>
+    <div class="row"><button class="btn" id="gps-share">GPS</button>
+    <button class="btn ${c.online ? 'grey' : 'green'}" id="online-btn">${c.online ? t('goOffline') : t('goOnline')}</button></div>
+    <div id="courier-msg"></div></div>
+  <div id="courier-map" class="map"></div>`;
+  const m = initMap('courier-map');
+  if (m && c.last_lat) { L.marker([c.last_lat, c.last_lng]).addTo(m).bindPopup(esc(c.name)); m.setView([c.last_lat, c.last_lng], 14); }
+  $('#gps-share').onclick = async () => {
+    try { const p = await gpsNow(); await api('/api/courier/gps', 'POST', p); showMsg('#courier-msg', 'OK — GPS ' + p.lat.toFixed(4) + ', ' + p.lng.toFixed(4), true); }
+    catch (e) { showMsg('#courier-msg', e.message); }
+  };
+  $('#online-btn').onclick = async () => {
+    try { await api('/api/courier/online', 'POST', { online: !c.online }); courierHome(); }
+    catch (e) { showMsg('#courier-msg', e.message); }
+  };
+}
+async function courierAvailable() {
+  const d = await api('/api/courier/available-orders');
+  app.innerHTML = `${courierNav()}<h1>${t('availableOrders')}</h1>
+  ${d.items.map(o => `<div class="card"><div class="row"><b>${esc(o.number)}</b> ${pill(o.status)}<span class="grow"></span><b>${fmt(o.total_amount)}</b></div>
+    <p>${esc(o.shop_name)} — ${esc(o.shop_address)}</p>
+    <p class="muted">${o.distance_km} ${t('km')} · ${t('food')}: ${fmt(o.food_amount)} · ${t('delivery')}: ${fmt(o.delivery_amount)}</p>
+    <div class="row"><button class="btn" onclick="courierAccept('${o.id}')">${t('accept')}</button>
+    <button class="btn ghost" onclick="courierDecline('${o.id}')">${t('decline')}</button></div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+}
+window.courierAccept = async (id) => { try { await api(`/api/courier/orders/${id}/accept`, 'POST'); go('myorders'); } catch (e) { alert(e.message); } };
+window.courierDecline = async (id) => { await api(`/api/courier/orders/${id}/decline`, 'POST'); courierAvailable(); };
+async function courierMyOrders() {
+  const d = await api('/api/courier/orders');
+  app.innerHTML = `${courierNav()}<h1>${t('myOrders')}</h1>
+  ${d.items.map(o => `<div class="card"><div class="row"><b>${esc(o.number)}</b> ${pill(o.status)}<span class="grow"></span><b>${fmt(o.total_amount)}</b></div>
+    <p>${esc(o.shop_name)} → ${esc(o.customer_name || '')}, ${esc(o.customer_commune || '')}</p>
+    <p class="muted">${esc(o.customer_address || '')} · ${esc(o.customer_phone || '')}</p>
+    ${o.status === 'assigned' ? `<button class="btn" onclick="courierStage('${o.id}','arrived_shop')">${t('arrivedShop')}</button>` : ''}
+    ${o.status === 'arrived_shop' ? `<button class="btn" onclick="courierStage('${o.id}','picked_up')">${t('pickedUp')}</button>` : ''}
+    ${o.status === 'picked_up' ? `<button class="btn" onclick="courierStage('${o.id}','arrived_customer')">${t('arrivedCustomer')}</button>` : ''}
+    ${o.status === 'arrived_customer' ? `<div class="row"><input id="code-${o.id}" placeholder="${t('enterCode')}" inputmode="numeric" maxlength="6" style="max-width:180px"><button class="btn green" onclick="courierDeliver('${o.id}')">${t('deliver')}</button></div>` : ''}
+    ${['assigned', 'arrived_shop'].includes(o.status) ? `<button class="btn ghost small" onclick="courierCancel('${o.id}')">${t('cancel')}</button>` : ''}
+  </div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+}
+window.courierStage = async (id, stage) => { try { await api(`/api/courier/orders/${id}/stage`, 'POST', { stage }); courierMyOrders(); } catch (e) { alert(e.message); } };
+window.courierDeliver = async (id) => { try { await api(`/api/courier/orders/${id}/deliver`, 'POST', { code: $('#code-' + id).value }); courierMyOrders(); } catch (e) { alert(e.message); } };
+window.courierCancel = async (id) => { try { await api(`/api/courier/orders/${id}/cancel`, 'POST'); courierMyOrders(); } catch (e) { alert(e.message); } };
+async function courierRewards() {
+  const d = await api('/api/courier/stats');
+  app.innerHTML = `${courierNav()}<h1>${t('rewards')}</h1>
+  <div class="card"><b>${t('firstWeek')}</b><p>${d.firstWeekOrders}/10 — ${d.firstWeekReward ? fmt(d.firstWeekReward) + ' ✓' : ''}</p></div>
+  <div class="card"><b>${t('referral')}</b><p>${t('referralCode')}: <b>${esc(d.referralCode)}</b></p><p>${t('earnings')}: ${fmt(d.referralCredits)}</p></div>`;
+}
+
+// ================= ADMIN =================
+function adminNav() {
+  return `<div class="nav">
+    ${[['home', t('home')], ['orders', t('orders')], ['map', t('map')], ['shops', t('shops')], ['couriers', t('couriers')], ['finance', t('finance')], ['support', t('support')], ['accounts', t('accounts')], ['backups', t('backups')], ['errors', t('errors')], ['audit', t('audit')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" onclick="go('${v}')">${l}</button>`).join('')}
+  </div>`;
+}
+async function adminHome() {
+  const d = await api('/api/admin/stats');
+  const a = await api('/api/admin/alerts');
+  app.innerHTML = `${adminNav()}<h1>Blancoo — ${t('admin')}</h1>
+  <div class="grid c4">
+    <div class="card stat"><b>${d.ordersToday}</b><span>${t('todayOrders')}</span></div>
+    <div class="card stat"><b>${d.deliveredToday}</b><span>${t('deliveredToday')}</span></div>
+    <div class="card stat"><b>${d.pendingOrders}</b><span>${t('pendingOrders')}</span></div>
+    <div class="card stat"><b>${d.couriersOnline}</b><span>${t('onlineCouriers')}</span></div>
+    <div class="card stat"><b>${d.shopsPending}</b><span>${t('pendingShops')}</span></div>
+    <div class="card stat"><b>${d.couriersPending}</b><span>${t('pendingCouriers')}</span></div>
+    <div class="card stat"><b>${fmt(d.blancooFees)}</b><span>${t('blancooFees')}</span></div>
+  </div>
+  <h2>${t('alerts')}</h2>
+  ${a.tickets.map(x => `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${esc(x.role)} · ${dt(x.created_at)}</span>
+    <button class="btn ghost small" onclick="ticketOpen('${x.id}')">${t('open')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
+  ${a.lowAcceptanceCouriers.map(c => `<div class="card"><b>${esc(c.name)}</b> — ${t('acceptance')}: ${c.acceptance_rate}%</div>`).join('')}`;
+}
+async function adminOrders() {
+  const d = await api('/api/admin/orders?page=1');
+  app.innerHTML = `${adminNav()}<h1>${t('orders')}</h1>
+  <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('customer')}</th><th>${t('total')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
+  ${d.items.map(o => `<tr><td>${esc(o.number)}</td><td>${esc(o.customer_name || '—')} · ${esc(o.customer_commune || '')}</td><td>${fmt(o.total_amount)}</td><td>${pill(o.status)}</td>
+  <td>${o.status === 'pending_admin' ? `<button class="btn small" onclick="adminDecide('${o.id}',true)">${t('approve')}</button> <button class="btn ghost small" onclick="adminDecide('${o.id}',false)">${t('reject')}</button>` : ''}
+  ${o.status === 'searching' ? `<button class="btn blue small" onclick="adminAssign('${o.id}')">${t('autoAssign')}</button>` : ''}</td></tr>`).join('')}</table></div>`;
+}
+window.adminDecide = async (id, ok) => { await api(`/api/admin/orders/${id}/decide`, 'POST', { approve: ok }); adminOrders(); };
+window.adminAssign = async (id) => { try { const d = await api(`/api/admin/orders/${id}/assign`, 'POST', {}); alert(d.courier || 'OK'); adminOrders(); } catch (e) { alert(e.message); } };
+async function adminMap() {
+  const d = await api('/api/admin/map');
+  app.innerHTML = `${adminNav()}<h1>${t('map')} — Oran</h1>
+  <p class="muted">● <span style="color:green">●</span> online · <span style="color:#2563eb">●</span> on order · <span style="color:#d97706">●</span> GPS stale · <span style="color:grey">●</span> offline</p>
+  <div id="admin-map" class="map"></div><div id="map-detail" style="margin-top:12px"></div>`;
+  const m = initMap('admin-map');
+  if (m) {
+    for (const s of d.shops) L.marker([s.lat, s.lng], { icon: L.divIcon({ html: '🏪', className: '', iconSize: [24, 24] }) }).addTo(m).bindPopup(`<b>${esc(s.trade_name)}</b><br>${esc(s.commune)}`);
+    for (const c of d.couriers) {
+      if (!c.lat) continue;
+      const color = { green: '#16a34a', blue: '#2563eb', amber: '#d97706', grey: '#9ca3af' }[c.color];
+      const mk = L.circleMarker([c.lat, c.lng], { color, fillColor: color, fillOpacity: 0.9, radius: 9 }).addTo(m);
+      mk.bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.phone)}<br>${c.color} · GPS ${c.gps_age_sec ?? '—'}s`);
+      mk.on('click', () => {
+        $('#map-detail').innerHTML = `<div class="card"><h3>${esc(c.name)} ${pill(c.color)}</h3>
+        <dl class="kv"><dt>${t('phone')}</dt><dd><a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></dd>
+        <dt>GPS</dt><dd>${c.lat}, ${c.lng}</dd><dt>${t('gpsAge')}</dt><dd>${c.gps_age_sec ?? '—'} s</dd>
+        <dt>${t('currentOrder')}</dt><dd>${c.current_order ? esc(c.current_order.number) + ' — ' + esc(c.current_order.status) : '—'}</dd></dl></div>`;
+      });
+    }
+  }
+}
+async function adminAccounts() {
+  const role = VIEW === 'shops' ? 'merchant' : VIEW === 'couriers' ? 'courier' : null;
+  const d = await api(`/api/admin/accounts?role=${role || ''}`);
+  const title = role === 'merchant' ? t('shops') : role === 'courier' ? t('couriers') : t('accounts');
+  app.innerHTML = `${adminNav()}<h1>${title}</h1>
+  ${d.items.map(u => `<div class="card"><div class="row"><b>${esc(u.name)}</b> ${pill(u.status)}<span class="grow"></span><span class="muted">${esc(u.email)} · ${esc(u.phone)}</span></div>
+  <p class="muted">${esc(u.trade_name || u.vehicle || u.role || '')} ${esc(u.commune || '')} ${u.acceptance_rate != null ? '· ' + t('acceptance') + ': ' + u.acceptance_rate + '%' : ''}</p>
+  <div class="row">
+    ${u.status !== 'active' ? `<button class="btn small" onclick="adminAccount('${u.id}','approve')">${t('approve')}</button>` : ''}
+    ${u.status !== 'rejected' ? `<button class="btn ghost small" onclick="adminAccount('${u.id}','reject')">${t('reject')}</button>` : ''}
+    ${u.status !== 'suspended' ? `<button class="btn ghost small" onclick="adminAccount('${u.id}','suspend')">${t('suspend')}</button>` : ''}
+    ${u.status === 'suspended' ? `<button class="btn small" onclick="adminAccount('${u.id}','activate')">${t('activate')}</button>` : ''}
+  </div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+}
+window.adminAccount = async (id, action) => { await api(`/api/admin/accounts/${id}/decide`, 'POST', { action }); adminAccounts(); };
+async function adminFinance() {
+  const d = await api('/api/admin/finance');
+  app.innerHTML = `${adminNav()}<h1>${t('finance')}</h1>
+  <div class="grid c3"><div class="card stat"><b>${fmt(d.totals.food)}</b><span>${t('food')} (shops)</span></div>
+  <div class="card stat"><b>${fmt(d.totals.fees)}</b><span>${t('blancooFees')}</span></div>
+  <div class="card stat"><b>${d.totals.n}</b><span>${t('deliveredCount')}</span></div></div>
+  <div class="card"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
+  ${d.perShop.map(s => `<tr><td>${esc(s.trade_name)}</td><td>${fmt(s.food)}</td><td>${fmt(s.fees)}</td><td>${s.orders}</td></tr>`).join('')}</table></div>`;
+}
+async function adminBackups() {
+  const d = await api('/api/admin/backups');
+  app.innerHTML = `${adminNav()}<h1>${t('backups')}</h1>
+  <p class="muted">${t('restoreWarn')}</p>
+  <div class="row" style="margin-bottom:12px"><button class="btn" onclick="doBackup()">${t('backupNow')}</button></div>
+  ${d.items.map(b => `<div class="card"><b>${esc(b.filename)}</b> <span class="muted">${esc(b.kind)} · ${b.size} bytes · ${dt(b.created_at)}</span>
+  <button class="btn ghost small" onclick="doRestore('${esc(b.filename)}')">${t('restore')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
+  <div id="backup-msg"></div>`;
+}
+window.doBackup = async () => { await api('/api/admin/backups', 'POST'); adminBackups(); };
+window.doRestore = async (filename) => { if (!confirm(t('restoreWarn'))) return; try { await api('/api/admin/backups/restore', 'POST', { filename }); showMsg('#backup-msg', 'OK', true); } catch (e) { showMsg('#backup-msg', e.message); } };
+async function adminErrors() {
+  const d = await api('/api/admin/errors');
+  app.innerHTML = `${adminNav()}<h1>${t('errors')}</h1>
+  ${d.items.map(e => `<div class="card"><b>${esc(e.message)}</b><p class="muted">${esc(e.line)} · ${esc(e.device)} · ${dt(e.at)}</p></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+}
+async function adminAudit() {
+  const d = await api('/api/admin/audit-log');
+  app.innerHTML = `${adminNav()}<h1>${t('audit')}</h1>
+  ${d.items.map(e => `<div class="card"><b>${esc(e.action)}</b> ${esc(e.target)} <span class="muted">${esc(e.details)} · ${dt(e.at)}</span></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+}
+
+// ================= ROUTER =================
+window.go = (v) => { VIEW = v; render(); };
+async function render() {
+  $('#foot-note').textContent = 'Blancoo — ' + t('oranOnly');
+  if (!ME) {
+    const ok = await loadMe();
+    if (!ok) return authView();
+  }
+  $('#logout-btn').style.display = '';
+  $('#brand-sub').textContent = ME.user.role === 'admin' ? 'ADMINISTRATION' : ME.user.role === 'merchant' ? 'MERCHANT' : 'COURIER';
+  const role = ME.user.role;
+  try {
+    if (VIEW === 'notif') return notifView();
+    if (VIEW === 'support') return supportView();
+    if (VIEW === 'account') return accountView();
+    if (role === 'merchant') {
+      if (VIEW === 'orders') return merchantOrders();
+      if (VIEW === 'new') return merchantNew();
+      if (VIEW === 'wallet') return merchantWallet();
+      if (VIEW === 'customers') return merchantCustomers();
+      return merchantHome();
+    }
+    if (role === 'courier') {
+      if (VIEW === 'available') return courierAvailable();
+      if (VIEW === 'myorders') return courierMyOrders();
+      if (VIEW === 'rewards') return courierRewards();
+      return courierHome();
+    }
+    // admin
+    if (VIEW === 'orders') return adminOrders();
+    if (VIEW === 'map') return adminMap();
+    if (VIEW === 'shops' || VIEW === 'couriers' || VIEW === 'accounts') return adminAccounts();
+    if (VIEW === 'finance') return adminFinance();
+    if (VIEW === 'backups') return adminBackups();
+    if (VIEW === 'errors') return adminErrors();
+    if (VIEW === 'audit') return adminAudit();
+    return adminHome();
+  } catch (e) {
+    app.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+  }
+}
+// Report client errors to the server log (error monitoring, capped server-side).
+window.addEventListener('error', (e) => {
+  fetch('/api/log-error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: String(e.message || 'error'), line: String(e.filename || '') + ':' + (e.lineno || ''), device: navigator.userAgent.slice(0, 120) }) }).catch(() => {});
+});
+render();
