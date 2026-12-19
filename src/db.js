@@ -238,6 +238,14 @@ export function openDb(dbPath) {
   const db = new DatabaseSync(dbPath);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // F4 (Worker B, 20 Dec 2026): additive checksum column for backup files.
+  // CREATE TABLE IF NOT EXISTS never adds a column to an existing DB, so add
+  // it explicitly, guarded and idempotent — an old DB gains it once, and a
+  // DB that already has it is untouched. Never throws on an old DB.
+  try {
+    const cols = db.prepare('PRAGMA table_info(backups)').all();
+    if (!cols.some((c) => c.name === 'sha256')) db.exec('ALTER TABLE backups ADD COLUMN sha256 TEXT');
+  } catch { /* checksum storage is best-effort; backups must never break on it */ }
   return db;
 }
 
