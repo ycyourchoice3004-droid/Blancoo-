@@ -684,7 +684,7 @@ async function adminAccounts() {
     ${u.status !== 'rejected' ? `<button class="btn ghost small" onclick="adminAccount('${u.id}','reject')">${t('reject')}</button>` : ''}
     ${u.status !== 'suspended' ? `<button class="btn ghost small" onclick="adminAccount('${u.id}','suspend')">${t('suspend')}</button>` : ''}
     ${u.status === 'suspended' ? `<button class="btn small" onclick="adminAccount('${u.id}','activate')">${t('activate')}</button>` : ''}
-    ${role === 'courier' ? `<button class="btn ghost small" onclick="adminDocuments('${u.id}','${esc(u.name)}')">${t('viewDocs')}</button>` : ''}
+    ${role === 'courier' ? `<button class="btn ghost small" onclick="adminDocuments('${u.id}')">${t('viewDocs')}</button>` : ''}
   </div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
 window.adminAccount = async (id, action) => {
@@ -695,8 +695,13 @@ window.adminAccount = async (id, action) => {
 };
 // ADMIN-PORT (g): document viewer — the courier's verification photos,
 // served by /api/files/:name (admin-only). Merchants have no documents.
-window.adminDocuments = async (userId, name) => {
+// PHASE 3 (20 Dec 2026): takes only the server-generated user id. The
+// courier's name comes back in the documents JSON and is rendered with
+// esc() — it is NEVER interpolated into an onclick JS string any more:
+// a name containing a quote broke out of the quoted string (stored XSS).
+window.adminDocuments = async (userId) => {
   const d = await api(`/api/admin/accounts/${userId}/documents`);
+  const name = d.name || '';
   app.innerHTML = `${adminNav()}<h1>${t('documents')} — ${esc(name)}</h1>
   ${d.documents.length ? `<div class="grid c2">${d.documents.map(x => `<div class="card"><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<p class="muted">${t('noData')}</p>`}
   <button class="btn ghost" onclick="adminAccounts()">${t('back')}</button>`;
