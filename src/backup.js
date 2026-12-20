@@ -46,7 +46,7 @@ export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes
 //  security_events — rate-limit / CAPTCHA state; a restore must not reset blocks.
 export const NOT_BACKED_UP_TABLES = ['backups', 'meta', 'security_events'];
 
-function sha256File(full) {
+export function sha256File(full) {
   return createHash('sha256').update(fs.readFileSync(full)).digest('hex');
 }
 
@@ -151,8 +151,25 @@ export function writeBackup(db, kind = 'manual') {
 // the end of writeBackup (after the new row is recorded), so the backup
 // just written is always among the kept ones. Deletes both the DB row and
 // the file on disk. Pruning failures are swallowed by the caller.
+//
+// Phase 2 hardening (20 Dec 2026): a backup is never deleted unverified —
+// before deleting, the file's SHA-256 is re-checked against the checksum
+// recorded at write time. A file that no longer matches (disk corruption,
+// tampering) is KEPT, row and file, and the mismatch is logged: deleting
+// it would destroy the only evidence that a backup went bad. Every prune
+// decision (deleted or skipped) is appended to data/backups/prune-log.txt,
+// a persistent file next to restore-log.txt — console output alone is not
+// a deletion record.
 export const BACKUP_RETENTION_DAYS = 30;
 export const BACKUP_KEEP_NEWEST = 3;
+
+function logPrune(line) {
+  try {
+    fs.mkdirSync(config.backupDir, { recursive: true });
+    fs.appendFileSync(path.join(config.backupDir, 'prune-log.txt'), line + '\n');
+  } catch { /* logging is best-effort */ }
+}
+
 export function pruneBackups(db) {
   const rows = db.prepare('SELECT * FROM backups ORDER BY created_at DESC').all();
   const cutoff = Date.now() - BACKUP_RETENTION_DAYS * 86400 * 1000;
@@ -160,8 +177,21 @@ export function pruneBackups(db) {
   for (let i = BACKUP_KEEP_NEWEST; i < rows.length; i++) {
     const row = rows[i];
     if (row.created_at >= cutoff) continue; // younger than 30 days: keep
+    const full = path.join(config.backupDir, path.basename(row.filename));
+    // Never delete an unverified backup: re-verify the recorded checksum.
+    if (row.sha256 && fs.existsSync(full)) {
+      let actual = null;
+      try { actual = sha256File(full); } catch { /* unreadable file */ }
+      if (actual !== row.sha256) {
+        const msg = `SKIP ${row.filename} (sha256 mismatch: stored ${row.sha256}, actual ${actual || 'unreadable'})`;
+        console.warn('[backup] prune ' + msg);
+        logPrune(`${new Date().toISOString()} ${msg}`);
+        continue;
+      }
+    }
     db.prepare('DELETE FROM backups WHERE id=?').run(row.id);
-    try { fs.unlinkSync(path.join(config.backupDir, path.basename(row.filename))); } catch { /* file already gone */ }
+    try { fs.unlinkSync(full); } catch { /* file already gone */ }
+    logPrune(`${new Date().toISOString()} PRUNED id=${row.id} filename=${row.filename} created_at=${row.created_at}`);
     pruned++;
   }
   if (pruned > 0) console.log(`[backup] pruned ${pruned} backup(s) older than ${BACKUP_RETENTION_DAYS} days (kept newest ${BACKUP_KEEP_NEWEST})`);
