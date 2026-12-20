@@ -271,6 +271,8 @@ try {
   // new order, approved while the courier is online -> offered_count +1
   r = await req('shop', 'POST', '/api/orders', orderBody);
   const order2 = r.data.id;
+  // CLOSURE 1 — F7: the code comes ONLY from the create response now.
+  const dcode = r.data.delivery_code;
   check('C-04 second order created', r.status === 200, JSON.stringify(r.data));
   await req('admin', 'POST', `/api/admin/orders/${order2}/decide`, { approve: true });
   let stats = await req('courier', 'GET', '/api/courier/stats');
@@ -286,7 +288,7 @@ try {
     check(`C-09 stage ${stage}`, r.status === 200, JSON.stringify(r.data));
   }
   const o2view = await req('shop', 'GET', `/api/orders/${order2}`);
-  const dcode = o2view.data.order.delivery_code;
+  check('C-09b order detail does NOT re-display the delivery code (F7)', o2view.status === 200 && !('delivery_code' in (o2view.data.order || {})), JSON.stringify(Object.keys(o2view.data.order || {})));
   r = await req('courier', 'POST', `/api/courier/orders/${order2}/deliver`, { code: dcode });
   check('C-10 delivered with correct code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   // migration 002 delivered_at is set by the deliver handler
