@@ -352,6 +352,36 @@ try {
     const rows2 = db4.prepare('SELECT * FROM backups ORDER BY created_at DESC').all();
     db4.close();
     check('D5-04 newest 3 kept even when all are old', rows2.length === 3, `rows=${rows2.length}`);
+    // scenario C (Phase 2): a prunable backup whose bytes no longer match
+    // its recorded SHA-256 is NEVER deleted — row and file survive, and the
+    // skip is recorded in prune-log.txt. (Creating the 4 backups first
+    // prunes the scenario-B survivors one by one, so the tampered backup
+    // is the only old one left beyond the newest 3 besides its clean twin.)
+    const madeC = [];
+    for (let i = 0; i < 4; i++) {
+      const b = await req('admin', 'POST', '/api/admin/backups', {});
+      madeC.push(b.data.backup);
+    }
+    const db5 = openTestDb();
+    // Distinct backdate stamps: ORDER BY created_at DESC must place the
+    // tampered backup strictly beyond the newest 3 (ties would make its
+    // survival vacuous — kept as "newest" rather than kept by the check).
+    for (let i = 0; i < madeC.length; i++) db5.prepare('UPDATE backups SET created_at=? WHERE id=?').run(old + i * 1000, madeC[i].id);
+    db5.close();
+    // tamper the oldest backup's bytes (checksum now mismatches)
+    const tamperedPath = path.join(process.env.BACKUP_DIR, madeC[0].filename);
+    fs.appendFileSync(tamperedPath, 'X');
+    await req('admin', 'POST', '/api/admin/backups', {}); // triggers prune
+    const db6 = openTestDb(true);
+    const rows3 = db6.prepare('SELECT * FROM backups ORDER BY created_at DESC').all();
+    db6.close();
+    const tamperedRowKept = rows3.some(x => x.id === madeC[0].id);
+    const tamperedFileKept = fs.existsSync(tamperedPath);
+    const cleanOldGone = !rows3.some(x => x.id === madeC[1].id) && !fs.existsSync(path.join(process.env.BACKUP_DIR, madeC[1].filename));
+    const pruneLog = fs.existsSync(path.join(process.env.BACKUP_DIR, 'prune-log.txt')) ? fs.readFileSync(path.join(process.env.BACKUP_DIR, 'prune-log.txt'), 'utf8') : '';
+    check('D5-05 tampered old backup is NOT pruned (row + file kept)', tamperedRowKept && tamperedFileKept, `rows=${rows3.length}`);
+    check('D5-06 clean old backup is still pruned', cleanOldGone);
+    check('D5-07 prune-log.txt records the skip and the deletion', pruneLog.includes('SKIP ' + madeC[0].filename) && pruneLog.includes('PRUNED') && pruneLog.includes(madeC[1].filename), pruneLog.slice(-300));
   }
 
   // ============ 5. D6 backup download ============
@@ -378,6 +408,16 @@ try {
     const db2 = openTestDb();
     db2.prepare("DELETE FROM security_events WHERE kind='backup_download'").run();
     db2.close();
+    // Phase 2: a backup whose on-disk bytes no longer match its recorded
+    // SHA-256 is refused on download (409), not served as if it were good.
+    const targetFile = path.join(process.env.BACKUP_DIR, target.filename);
+    const origBytes = fs.readFileSync(targetFile);
+    fs.appendFileSync(targetFile, 'X');
+    const bad = await fetch(BASE + `/api/admin/backups/${target.id}/download`, { headers: { 'x-csrf-token': jars.get('admin').csrf, Cookie: jars.get('admin').cookie } });
+    check('D6-07 tampered backup download -> 409 BACKUP_CORRUPT', bad.status === 409 && (await bad.json()).error === 'BACKUP_CORRUPT', `status=${bad.status}`);
+    fs.writeFileSync(targetFile, origBytes); // restore the good bytes
+    const good = await fetch(BASE + `/api/admin/backups/${target.id}/download`, { headers: { 'x-csrf-token': jars.get('admin').csrf, Cookie: jars.get('admin').cookie } });
+    check('D6-08 download works again after bytes restored', good.status === 200, `status=${good.status}`);
   }
 
   // ============ 6. p67-02: 2FA toggle is honoured ============
