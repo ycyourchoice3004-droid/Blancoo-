@@ -144,7 +144,8 @@ try {
   const docRes = await req('admin', 'GET', `/api/admin/accounts/${courierUser.id}/documents`);
   check('P3-4 documents endpoint returns the courier name in JSON', docRes.status === 200 && docRes.data.name === "X');alert(1);//", JSON.stringify(docRes.data).slice(0, 200));
   const appJs = await (await fetch(BASE + '/app.js')).text();
-  check('P3-4 served app.js passes only the id to adminDocuments', appJs.includes("adminDocuments('${u.id}')") && !appJs.includes("adminDocuments('${u.id}','${esc(u.name)}')"));
+  // CSP-safe form: act('adminDocuments', u.id) — id only, no name argument.
+  check('P3-4 served app.js passes only the id to adminDocuments', appJs.includes("act('adminDocuments', u.id)") && !appJs.includes("act('adminDocuments', u.id,"));
 
   // ---- P3-3: restore rejects an injected snapshot column ----
   const { createSnapshot, restoreSnapshot } = await import('../src/backup.js');

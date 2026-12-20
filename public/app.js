@@ -132,6 +132,12 @@ const T = {
 const t = (k) => (T[LANG] && T[LANG][k]) || T.ar[k] || k;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n) => Number(n || 0).toLocaleString('fr-FR') + ' DA';
+
+// CSP-safe action attributes (CSP blocks inline onclick): data-action names
+// the handler, data-args carries JSON-encoded args.
+const act = (name, ...args) => args.length
+  ? `data-action="${name}" data-args='${JSON.stringify(args).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;')}'`
+  : `data-action="${name}"`;
 const dt = (ms) => new Date(ms).toLocaleString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR');
 const STATUS_PILL = { pending_admin: 'orange', searching: 'blue', assigned: 'blue', arrived_shop: 'blue', picked_up: 'blue', arrived_customer: 'blue', delivered: 'green', rejected: 'red', cancelled: 'grey', pending: 'orange', approved: 'green', active: 'green', suspended: 'red', open: 'orange', closed: 'grey' };
 const pill = (s) => `<span class="pill ${STATUS_PILL[s] || ''}">${esc(s)}</span>`;
@@ -332,9 +338,9 @@ async function notifView() {
   // ADMIN-PORT (k): bulk mark-all-read + the per-item button now says what
   // it does (it was mislabelled t('close') — it marks read, it closes nothing).
   app.innerHTML = `<h1>${t('notifications')} (${d.unread})</h1>
-  ${d.unread ? `<div class="row" style="margin-bottom:12px"><button class="btn" onclick="markAllRead()">${t('markAllRead')}</button></div>` : ''}` + (d.items.length ? d.items.map(n => `
+  ${d.unread ? `<div class="row" style="margin-bottom:12px"><button class="btn" ${act('markAllRead')}>${t('markAllRead')}</button></div>` : ''}` + (d.items.length ? d.items.map(n => `
     <div class="card"><b>${esc(n.title)}</b><p>${esc(n.body)}</p><p class="muted">${dt(n.created_at)}</p>
-    <button class="btn ghost small" onclick="markRead('${n.id}')">${t('markRead')}</button></div>`).join('') : `<p class="muted">${t('noData')}</p>`);
+    <button class="btn ghost small" ${act('markRead', n.id)}>${t('markRead')}</button></div>`).join('') : `<p class="muted">${t('noData')}</p>`);
 }
 window.markRead = async (id) => { await api(`/api/notifications/${id}/read`, 'POST'); notifView(); };
 window.markAllRead = async () => { await api('/api/notifications/read-all', 'POST'); notifView(); };
@@ -346,7 +352,7 @@ async function supportView() {
   <label>${t('message')}</label><textarea name="message" rows="3" required></textarea>
   <button class="btn" style="margin-top:10px">${t('send')}</button></form></div>
   ${d.items.map(x => `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${dt(x.created_at)}</span>
-  <div class="row" style="margin-top:8px"><button class="btn ghost small" onclick="ticketOpen('${x.id}')">${t('open')}</button></div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
   $('#f-ticket').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/support/tickets', 'POST', { subject: f.get('subject'), message: f.get('message'), kind: 'other' }); supportView(); };
 }
 window.ticketOpen = async (id) => {
@@ -356,8 +362,8 @@ window.ticketOpen = async (id) => {
   <div class="card">${d.messages.map(m => `<p><b>${esc(m.sender_role)}:</b> ${esc(m.body)} <span class="muted">${dt(m.at)}</span></p>`).join('') || `<p class="muted">${t('noData')}</p>`}</div>
   <form id="f-reply"><label>${t('message')}</label><textarea name="body" rows="3" required></textarea>
   <button class="btn" style="margin-top:10px">${t('send')}</button></form>
-  ${canClose ? `<button class="btn ghost" onclick="closeTicket('${id}')">${t('closeTicket')}</button> ` : ''}
-  <button class="btn ghost" onclick="supportView()">${t('back')}</button>`;
+  ${canClose ? `<button class="btn ghost" ${act('closeTicket', id)}>${t('closeTicket')}</button> ` : ''}
+  <button class="btn ghost" ${act('supportView')}>${t('back')}</button>`;
   $('#f-reply').onsubmit = async (e) => { e.preventDefault(); await api(`/api/support/tickets/${id}/messages`, 'POST', { body: new FormData(e.target).get('body') }); ticketOpen(id); };
 };
 // ADMIN-PORT (h): close-ticket button — admin or ticket owner (the API
@@ -383,7 +389,7 @@ function accountView() {
 // ================= MERCHANT =================
 function merchantNav() {
   return `<div class="nav">
-    ${[['home', t('home')], ['orders', t('orders')], ['new', t('newOrder')], ['wallet', t('wallet')], ['customers', t('customers')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" onclick="go('${v}')">${l}</button>`).join('')}
+    ${[['home', t('home')], ['orders', t('orders')], ['new', t('newOrder')], ['wallet', t('wallet')], ['customers', t('customers')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" ${act('go', v)}>${l}</button>`).join('')}
   </div>`;
 }
 async function merchantHome() {
@@ -404,7 +410,7 @@ function orderCard(o) {
   return `<div class="card"><div class="row"><b>${esc(o.number)}</b> ${pill(o.status)} <span class="grow"></span><b>${fmt(o.total_amount)}</b></div>
   <p class="muted">${esc(o.customer_name || '')} · ${esc(o.customer_commune || '')} · ${dt(o.created_at)}</p>
   <p>${t('food')}: ${fmt(o.food_amount)} · ${t('delivery')}: ${fmt(o.delivery_amount)} · ${o.distance_km} ${t('km')}</p>
-  <button class="btn ghost small" onclick="orderDetail('${o.id}')">${t('open')}</button></div>`;
+  <button class="btn ghost small" ${act('orderDetail', o.id)}>${t('open')}</button></div>`;
 }
 async function merchantOrders() {
   const d = await api('/api/orders?page=1');
@@ -424,7 +430,7 @@ window.orderDetail = async (id) => {
     <dt>${t('shopAddress')}</dt><dd>${esc(o.shop_address)}</dd>
   </dl>
   <h3>Timeline</h3><ul class="timeline">${o.events.map(e => `<li class="done"><b>${esc(e.status)}</b> <span class="muted">${dt(e.at)}</span>${e.note ? `<br>${esc(e.note)}` : ''}</li>`).join('')}</ul>
-  ${['pending_admin', 'searching'].includes(o.status) ? `<button class="btn ghost" onclick="cancelOrder('${o.id}')">${t('cancel')}</button>` : ''}
+  ${['pending_admin', 'searching'].includes(o.status) ? `<button class="btn ghost" ${act('cancelOrder', o.id)}>${t('cancel')}</button>` : ''}
   </div>`;
 };
 window.cancelOrder = async (id) => { await api(`/api/orders/${id}/cancel`, 'POST'); merchantOrders(); };
@@ -472,7 +478,7 @@ async function merchantCustomers() {
 // ================= COURIER =================
 function courierNav() {
   return `<div class="nav">
-    ${[['home', t('home')], ['available', t('availableOrders')], ['myorders', t('myOrders')], ['rewards', t('rewards')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" onclick="go('${v}')">${l}</button>`).join('')}
+    ${[['home', t('home')], ['available', t('availableOrders')], ['myorders', t('myOrders')], ['rewards', t('rewards')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" ${act('go', v)}>${l}</button>`).join('')}
   </div>`;
 }
 async function courierHome() {
@@ -507,8 +513,8 @@ async function courierAvailable() {
   ${d.items.map(o => `<div class="card"><div class="row"><b>${esc(o.number)}</b> ${pill(o.status)}<span class="grow"></span><b>${fmt(o.total_amount)}</b></div>
     <p>${esc(o.shop_name)} — ${esc(o.shop_address)}</p>
     <p class="muted">${o.distance_km} ${t('km')} · ${t('food')}: ${fmt(o.food_amount)} · ${t('delivery')}: ${fmt(o.delivery_amount)}</p>
-    <div class="row"><button class="btn" onclick="courierAccept('${o.id}')">${t('accept')}</button>
-    <button class="btn ghost" onclick="courierDecline('${o.id}')">${t('decline')}</button></div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+    <div class="row"><button class="btn" ${act('courierAccept', o.id)}>${t('accept')}</button>
+    <button class="btn ghost" ${act('courierDecline', o.id)}>${t('decline')}</button></div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
 window.courierAccept = async (id) => { try { await api(`/api/courier/orders/${id}/accept`, 'POST'); go('myorders'); } catch (e) { alert(e.message); } };
 window.courierDecline = async (id) => { await api(`/api/courier/orders/${id}/decline`, 'POST'); courierAvailable(); };
@@ -518,11 +524,11 @@ async function courierMyOrders() {
   ${d.items.map(o => `<div class="card"><div class="row"><b>${esc(o.number)}</b> ${pill(o.status)}<span class="grow"></span><b>${fmt(o.total_amount)}</b></div>
     <p>${esc(o.shop_name)} → ${esc(o.customer_name || '')}, ${esc(o.customer_commune || '')}</p>
     <p class="muted">${esc(o.customer_address || '')} · ${esc(o.customer_phone || '')}</p>
-    ${o.status === 'assigned' ? `<button class="btn" onclick="courierStage('${o.id}','arrived_shop')">${t('arrivedShop')}</button>` : ''}
-    ${o.status === 'arrived_shop' ? `<button class="btn" onclick="courierStage('${o.id}','picked_up')">${t('pickedUp')}</button>` : ''}
-    ${o.status === 'picked_up' ? `<button class="btn" onclick="courierStage('${o.id}','arrived_customer')">${t('arrivedCustomer')}</button>` : ''}
-    ${o.status === 'arrived_customer' ? `<div class="row"><input id="code-${o.id}" placeholder="${t('enterCode')}" inputmode="numeric" maxlength="6" style="max-width:180px"><button class="btn green" onclick="courierDeliver('${o.id}')">${t('deliver')}</button></div>` : ''}
-    ${['assigned', 'arrived_shop'].includes(o.status) ? `<button class="btn ghost small" onclick="courierCancel('${o.id}')">${t('cancel')}</button>` : ''}
+    ${o.status === 'assigned' ? `<button class="btn" ${act('courierStage', o.id, 'arrived_shop')}>${t('arrivedShop')}</button>` : ''}
+    ${o.status === 'arrived_shop' ? `<button class="btn" ${act('courierStage', o.id, 'picked_up')}>${t('pickedUp')}</button>` : ''}
+    ${o.status === 'picked_up' ? `<button class="btn" ${act('courierStage', o.id, 'arrived_customer')}>${t('arrivedCustomer')}</button>` : ''}
+    ${o.status === 'arrived_customer' ? `<div class="row"><input id="code-${o.id}" placeholder="${t('enterCode')}" inputmode="numeric" maxlength="6" style="max-width:180px"><button class="btn green" ${act('courierDeliver', o.id)}>${t('deliver')}</button></div>` : ''}
+    ${['assigned', 'arrived_shop'].includes(o.status) ? `<button class="btn ghost small" ${act('courierCancel', o.id)}>${t('cancel')}</button>` : ''}
   </div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
 window.courierStage = async (id, stage) => { try { await api(`/api/courier/orders/${id}/stage`, 'POST', { stage }); courierMyOrders(); } catch (e) { alert(e.message); } };
@@ -540,7 +546,7 @@ function adminNav() {
   // ADMIN-PORT (k): notifications reachable from the nav (the view existed
   // but no nav button set VIEW to 'notif'); rewards + pricing sections added.
   return `<div class="nav">
-    ${[['home', t('home')], ['orders', t('orders')], ['map', t('map')], ['shops', t('shops')], ['couriers', t('couriers')], ['finance', t('finance')], ['rewards', t('rewards')], ['pricing', t('pricing')], ['notif', t('notifications')], ['support', t('support')], ['accounts', t('accounts')], ['backups', t('backups')], ['errors', t('errors')], ['audit', t('audit')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" onclick="go('${v}')">${l}</button>`).join('')}
+    ${[['home', t('home')], ['orders', t('orders')], ['map', t('map')], ['shops', t('shops')], ['couriers', t('couriers')], ['finance', t('finance')], ['rewards', t('rewards')], ['pricing', t('pricing')], ['notif', t('notifications')], ['support', t('support')], ['accounts', t('accounts')], ['backups', t('backups')], ['errors', t('errors')], ['audit', t('audit')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" ${act('go', v)}>${l}</button>`).join('')}
   </div>`;
 }
 async function adminHome() {
@@ -558,7 +564,7 @@ async function adminHome() {
   </div>
   <h2>${t('alerts')}</h2>
   ${a.tickets.map(x => `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${esc(x.role)} · ${dt(x.created_at)}</span>
-    <button class="btn ghost small" onclick="ticketOpen('${x.id}')">${t('open')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
+    <button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
   ${a.lowAcceptanceCouriers.map(c => `<div class="card"><b>${esc(c.name)}</b> — ${t('acceptance')}: ${c.acceptance_rate}%</div>`).join('')}`;
 }
 // ADMIN-PORT (b)(c): orders list state — status filter, search text and
@@ -573,18 +579,18 @@ async function adminOrders() {
   const pages = Math.max(1, Math.ceil((d.total || d.items.length) / 20));
   app.innerHTML = `${adminNav()}<h1>${t('orders')}</h1>
   <div class="card"><div class="row" style="flex-wrap:wrap">
-    ${ORDER_STATUSES.map(s => `<button class="btn ${ADMIN_ORDERS.status === s ? '' : 'ghost'} small" onclick="adminOrderFilter('${s}')">${s ? esc(s) : t('all')}</button>`).join('')}
+    ${ORDER_STATUSES.map(s => `<button class="btn ${ADMIN_ORDERS.status === s ? '' : 'ghost'} small" ${act('adminOrderFilter', s)}>${s ? esc(s) : t('all')}</button>`).join('')}
   </div>
   <div class="row" style="margin-top:10px"><input id="admin-order-search" placeholder="${t('searchPlaceholder')}" value="${esc(ADMIN_ORDERS.search)}" style="flex:1">
-  <button class="btn small" onclick="adminOrderSearch()">${t('search')}</button></div></div>
+  <button class="btn small" ${act('adminOrderSearch')}>${t('search')}</button></div></div>
   <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('customer')}</th><th>${t('total')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
-  ${d.items.map(o => `<tr><td><a href="#" onclick="event.preventDefault();adminOrderDetail('${o.id}')">${esc(o.number)}</a></td><td>${esc(o.customer_name || '—')} · ${esc(o.customer_commune || '')}</td><td>${fmt(o.total_amount)}</td><td>${pill(o.status)}</td>
-  <td>${o.status === 'pending_admin' ? `<button class="btn small" onclick="adminDecide('${o.id}',true)">${t('approve')}</button> <button class="btn ghost small" onclick="adminDecide('${o.id}',false)">${t('reject')}</button>` : ''}
-  ${o.status === 'searching' ? `<button class="btn blue small" onclick="adminAssign('${o.id}')">${t('autoAssign')}</button>` : ''}
-  <button class="btn ghost small" onclick="adminOrderDetail('${o.id}')">${t('open')}</button></td></tr>`).join('')}</table>
-  <div class="row" style="margin-top:10px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} onclick="adminOrderPage(${ADMIN_ORDERS.page - 1})">${t('prevPage')}</button>
+  ${d.items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1">${esc(o.number)}</a></td><td>${esc(o.customer_name || '—')} · ${esc(o.customer_commune || '')}</td><td>${fmt(o.total_amount)}</td><td>${pill(o.status)}</td>
+  <td>${o.status === 'pending_admin' ? `<button class="btn small" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost small" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
+  ${o.status === 'searching' ? `<button class="btn blue small" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
+  <button class="btn ghost small" ${act('adminOrderDetail', o.id)}>${t('open')}</button></td></tr>`).join('')}</table>
+  <div class="row" style="margin-top:10px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page - 1)}>${t('prevPage')}</button>
   <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${d.total ?? d.items.length})</span>
-  <button class="btn ghost small" ${ADMIN_ORDERS.page >= pages ? 'disabled' : ''} onclick="adminOrderPage(${ADMIN_ORDERS.page + 1})">${t('nextPage')}</button></div></div>`;
+  <button class="btn ghost small" ${ADMIN_ORDERS.page >= pages ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page + 1)}>${t('nextPage')}</button></div></div>`;
 }
 window.adminOrderFilter = (s) => { ADMIN_ORDERS.status = s; ADMIN_ORDERS.page = 1; adminOrders(); };
 window.adminOrderSearch = () => { ADMIN_ORDERS.search = $('#admin-order-search').value.trim(); ADMIN_ORDERS.page = 1; adminOrders(); };
@@ -611,11 +617,11 @@ window.adminOrderDetail = async (id) => {
   </dl>
   <h3>${t('timeline')}</h3><ul class="timeline">${o.events.map(e => `<li class="done"><b>${esc(e.status)}</b> <span class="muted">${dt(e.at)}</span>${e.note ? `<br>${esc(e.note)}` : ''}</li>`).join('')}</ul>
   <div class="row" style="flex-wrap:wrap">
-  ${o.status === 'pending_admin' ? `<button class="btn" onclick="adminDecide('${o.id}',true)">${t('approve')}</button> <button class="btn ghost" onclick="adminDecide('${o.id}',false)">${t('reject')}</button>` : ''}
-  ${o.status === 'searching' ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" onclick="adminAssignPicked('${o.id}')">${t('assign')}</button> <button class="btn blue" onclick="adminAssign('${o.id}')">${t('autoAssign')}</button>` : ''}
-  ${['assigned', 'arrived_shop'].includes(o.status) ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" onclick="adminReassignPicked('${o.id}')">${t('reassign')}</button>` : ''}
-  ${active ? `<button class="btn ghost" onclick="adminCancelOrder('${o.id}')">${t('adminCancel')}</button>` : ''}
-  <button class="btn ghost" onclick="adminOrders()">${t('back')}</button>
+  ${o.status === 'pending_admin' ? `<button class="btn" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
+  ${o.status === 'searching' ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" ${act('adminAssignPicked', o.id)}>${t('assign')}</button> <button class="btn blue" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
+  ${['assigned', 'arrived_shop'].includes(o.status) ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" ${act('adminReassignPicked', o.id)}>${t('reassign')}</button>` : ''}
+  ${active ? `<button class="btn ghost" ${act('adminCancelOrder', o.id)}>${t('adminCancel')}</button>` : ''}
+  <button class="btn ghost" ${act('adminOrders')}>${t('back')}</button>
   </div></div>`;
   const sel = $('#pick-courier');
   if (sel) {
@@ -680,11 +686,11 @@ async function adminAccounts() {
   ${d.items.map(u => `<div class="card"><div class="row"><b>${esc(u.name)}</b> ${pill(u.status)}<span class="grow"></span><span class="muted">${esc(u.email)} · ${esc(u.phone)}</span></div>
   <p class="muted">${esc(u.trade_name || u.vehicle || u.role || '')} ${esc(u.commune || '')} ${u.acceptance_rate != null ? '· ' + t('acceptance') + ': ' + u.acceptance_rate + '%' : ''}</p>
   <div class="row">
-    ${u.status !== 'active' ? `<button class="btn small" onclick="adminAccount('${u.id}','approve')">${t('approve')}</button>` : ''}
-    ${u.status !== 'rejected' ? `<button class="btn ghost small" onclick="adminAccount('${u.id}','reject')">${t('reject')}</button>` : ''}
-    ${u.status !== 'suspended' ? `<button class="btn ghost small" onclick="adminAccount('${u.id}','suspend')">${t('suspend')}</button>` : ''}
-    ${u.status === 'suspended' ? `<button class="btn small" onclick="adminAccount('${u.id}','activate')">${t('activate')}</button>` : ''}
-    ${role === 'courier' ? `<button class="btn ghost small" onclick="adminDocuments('${u.id}')">${t('viewDocs')}</button>` : ''}
+    ${u.status !== 'active' ? `<button class="btn small" ${act('adminAccount', u.id, 'approve')}>${t('approve')}</button>` : ''}
+    ${u.status !== 'rejected' ? `<button class="btn ghost small" ${act('adminAccount', u.id, 'reject')}>${t('reject')}</button>` : ''}
+    ${u.status !== 'suspended' ? `<button class="btn ghost small" ${act('adminAccount', u.id, 'suspend')}>${t('suspend')}</button>` : ''}
+    ${u.status === 'suspended' ? `<button class="btn small" ${act('adminAccount', u.id, 'activate')}>${t('activate')}</button>` : ''}
+    ${role === 'courier' ? `<button class="btn ghost small" ${act('adminDocuments', u.id)}>${t('viewDocs')}</button>` : ''}
   </div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
 window.adminAccount = async (id, action) => {
@@ -704,7 +710,7 @@ window.adminDocuments = async (userId) => {
   const name = d.name || '';
   app.innerHTML = `${adminNav()}<h1>${t('documents')} — ${esc(name)}</h1>
   ${d.documents.length ? `<div class="grid c2">${d.documents.map(x => `<div class="card"><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<p class="muted">${t('noData')}</p>`}
-  <button class="btn ghost" onclick="adminAccounts()">${t('back')}</button>`;
+  <button class="btn ghost" ${act('adminAccounts')}>${t('back')}</button>`;
 };
 // ADMIN-PORT (i): rewards view, read-only — per-courier totals + every row.
 async function adminRewards() {
@@ -742,10 +748,10 @@ async function adminBackups() {
   const d = await api('/api/admin/backups');
   app.innerHTML = `${adminNav()}<h1>${t('backups')}</h1>
   <p class="muted">${t('restoreWarn')}</p>
-  <div class="row" style="margin-bottom:12px"><button class="btn" onclick="doBackup()">${t('backupNow')}</button></div>
+  <div class="row" style="margin-bottom:12px"><button class="btn" ${act('doBackup')}>${t('backupNow')}</button></div>
   ${d.items.map(b => `<div class="card"><b>${esc(b.filename)}</b> <span class="muted">${esc(b.kind)} · ${b.size} bytes · ${dt(b.created_at)}</span>
-  <button class="btn ghost small" onclick="doDownload('${esc(b.id)}', '${esc(b.filename)}')">${t('download')}</button>
-  <button class="btn ghost small" onclick="doRestore('${esc(b.filename)}')">${t('restore')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
+  <button class="btn ghost small" ${act('doDownload', b.id, b.filename)}>${t('download')}</button>
+  <button class="btn ghost small" ${act('doRestore', b.filename)}>${t('restore')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
   <div id="backup-msg"></div>`;
 }
 window.doBackup = async () => { await api('/api/admin/backups', 'POST'); adminBackups(); };
@@ -831,4 +837,32 @@ async function render() {
 window.addEventListener('error', (e) => {
   fetch('/api/log-error', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: String(e.message || 'error'), line: String(e.filename || '') + ':' + (e.lineno || ''), device: navigator.userAgent.slice(0, 120) }) }).catch(() => {});
 });
+
+// ---- CSP-safe click dispatch (replaces inline onclick, blocked by CSP) ----
+// Every button/link rendered by the views carries data-action + data-args
+// (JSON). One delegated listener on document routes the click to the
+// existing handler. No eval / new Function is used.
+const ACTIONS = {
+  go, markRead, markAllRead, ticketOpen, closeTicket, supportView,
+  orderDetail, cancelOrder, courierAccept, courierDecline, courierStage,
+  courierDeliver, courierCancel, adminOrderFilter, adminOrderSearch,
+  adminOrderPage, adminOrderDetail, adminDecide, adminAssign,
+  adminAssignPicked, adminReassignPicked, adminCancelOrder, adminOrders,
+  adminAccount, adminDocuments, adminAccounts, doBackup, doDownload,
+  doRestore,
+};
+function handleActionClick(e) {
+  const el = e.target && e.target.closest ? e.target.closest('[data-action]') : null;
+  if (!el) return;
+  const fn = ACTIONS[el.dataset.action];
+  if (typeof fn !== 'function') return;
+  if (el.dataset.prevent === '1') e.preventDefault();
+  let args = [];
+  if (el.dataset.args) {
+    try { args = JSON.parse(el.dataset.args); } catch { return; }
+    if (!Array.isArray(args)) return;
+  }
+  fn(...args);
+}
+document.addEventListener('click', handleActionClick);
 render();
