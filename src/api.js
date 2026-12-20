@@ -176,7 +176,14 @@ function saveUpload(kind, b64) {
   const ext = imageBytesOk(buf);
   if (!ext) throw new Error('IMAGE_INVALID');
   fs.mkdirSync(config.uploadDir, { recursive: true });
-  const name = `${randomId(kind + '_')}.${ext}`;
+  // PHASE 3 (20 Dec 2026): `kind` used to come straight from the client
+  // (courier document kinds at registration) into the filename:
+  // kind='../../../tmp/x' wrote a valid image OUTSIDE the upload dir.
+  // Strip everything but [A-Za-z0-9_-] so the name can never contain a
+  // separator, and cap its length. The random suffix already guarantees
+  // uniqueness; the kind is only a human-readable prefix.
+  const safeKind = String(kind || 'file').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 30) || 'file';
+  const name = `${randomId(safeKind + '_')}.${ext}`;
   fs.writeFileSync(path.join(config.uploadDir, name), buf);
   return name;
 }
@@ -272,7 +279,12 @@ export async function handleApi(db, req, res, url) {
         if (b.vehicle !== 'bicycle') need.push('licence');
         need.push('face_front', 'face_right', 'face_left', 'face_up', 'id_selfie');
         const got = {};
-        for (const d of (b.documents || [])) { if (d && d.kind && d.data) got[d.kind] = d.data; }
+        // PHASE 3 (20 Dec 2026): only KNOWN document kinds are accepted.
+        // Previously every client-supplied kind was saved (and its raw
+        // value went into the upload filename + courier_documents.kind),
+        // so an attacker could smuggle arbitrary kinds / path separators.
+        const KNOWN_DOC_KINDS = new Set(need);
+        for (const d of (b.documents || [])) { if (d && d.kind && KNOWN_DOC_KINDS.has(d.kind) && d.data) got[d.kind] = d.data; }
         for (const k of need) if (!got[k]) return err(res, 400, 'MISSING_DOCUMENT', `Missing document: ${k}`);
         docs = Object.entries(got).map(([kind, data]) => ({ kind, data }));
         courier = b;
@@ -1024,7 +1036,11 @@ export async function handleApi(db, req, res, url) {
         if (u.role !== 'courier') return json(res, 200, { ok: true, documents: [] });
         const courier = db.prepare('SELECT id FROM couriers WHERE user_id=?').get(userId);
         const docs = courier ? db.prepare('SELECT kind, path, created_at FROM courier_documents WHERE courier_id=? ORDER BY created_at').all(courier.id) : [];
-        return json(res, 200, { ok: true, documents: docs.map(d => ({ kind: d.kind, url: '/api/files/' + d.path, created_at: d.created_at })) });
+        // PHASE 3 (20 Dec 2026): the name travels in this JSON body, never
+        // inside an onclick="..." JS string in the admin UI (a courier name
+        // with a quote broke out of the quoted JS string = stored XSS in
+        // the admin's browser). The UI renders it with esc() in HTML.
+        return json(res, 200, { ok: true, name: u.name, documents: docs.map(d => ({ kind: d.kind, url: '/api/files/' + d.path, created_at: d.created_at })) });
       }
       if (p === '/api/admin/map' && req.method === 'GET') {
         const couriers = db.prepare("SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.status='approved'").all();
