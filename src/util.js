@@ -161,8 +161,17 @@ export function inOran(lat, lng) {
 }
 
 // ---- pricing: 55 DZD/km, minimum 250 DZD, rounded to the nearest dinar ----
+// PHASE 13 A11 (20 Dec 2026): the price is computed from the DISPLAYED
+// distance (0.1 km). The order response shows distance_km rounded to
+// 0.1 km, so a price computed from the full-precision distance could
+// differ by up to 3 DZD from the price a reader recomputes from the
+// displayed distance (4.560 km shown as 4.6: 251 vs 253 DZD). 55 DZD/km
+// and the 250 DZD minimum are unchanged — only the distance input is
+// quantized to the precision the customer actually sees, so the displayed
+// distance always reproduces the charged fee exactly.
 export const PRICE_PER_KM = 55;
 export const MIN_DELIVERY = 250;
 export function deliveryPrice(distanceKm) {
-  return Math.max(MIN_DELIVERY, Math.round(distanceKm * PRICE_PER_KM));
+  const displayedKm = Math.round(distanceKm * 10) / 10;
+  return Math.max(MIN_DELIVERY, Math.round(displayedKm * PRICE_PER_KM));
 }

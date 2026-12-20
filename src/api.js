@@ -2,11 +2,12 @@
 // Roles: admin / merchant (shop) / courier. Prices are ALWAYS computed server-side.
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, makeDeliveryCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES } from './util.js';
 import { audit, nextOrderNumber } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail } from './mail.js';
-import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, sha256File } from './backup.js';
+import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, verifySnapshotChecksum, sha256File } from './backup.js';
 
 const SESSION_DAYS = 7;
 const DUMMY_HASH = hashPassword('dummy-password-for-timing');
@@ -96,9 +97,9 @@ function notify(db, userId, title, body, orderId = null, kind = '', orderCode = 
     .run(randomId('n_'), userId, title, body, orderId, kind, orderCode, Date.now());
 }
 
-function addEvent(db, orderId, status, note = '') {
+function addEvent(db, orderId, status, note = '', now = Date.now()) {
   db.prepare('INSERT INTO order_events (id, order_id, status, note, at) VALUES (?,?,?,?,?)')
-    .run(randomId('e_'), orderId, status, note, Date.now());
+    .run(randomId('e_'), orderId, status, note, now);
 }
 
 // Cancels this week, computed from the order-event log (source of truth;
@@ -111,9 +112,37 @@ function cancelsThisWeek(db, courierId) {
   return db.prepare("SELECT COUNT(*) AS c FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE courier_id=?) AND status='cancelled' AND at>=?").get(courierId, Date.now() - 7 * 86400 * 1000).c;
 }
 
-function setOrderStatus(db, order, status, note = '') {
-  db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?').run(status, Date.now(), order.id);
-  addEvent(db, order.id, status, note);
+function setOrderStatus(db, order, status, note = '', now = Date.now()) {
+  db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?').run(status, now, order.id);
+  addEvent(db, order.id, status, note, now);
+}
+
+// Escape LIKE wildcards in a user search term: % and _ (and the escape
+// character itself) must match literally, or q=% returns every row
+// (Phase 13 A4). Used with `LIKE ? ESCAPE '\'` at every call site.
+function escapeLike(s) {
+  return String(s ?? '').replace(/[\\%_]/g, (c) => '\\' + c);
+}
+
+// PHASE 13 A8 (20 Dec 2026): referral codes must be unique per courier.
+// The code is built from the phone digits; two phones sharing the last 4
+// digits used to get the SAME code (BLANCOO-1666 twice). Try progressively
+// longer suffixes (last 4, 5, 6 … digits) and fall back to a counter suffix
+// when the digits themselves are exhausted. The caller runs inside a
+// transaction; the UNIQUE index on couriers(referral_code) is the backstop.
+function uniqueReferralCode(db, phone) {
+  const digits = String(phone).replace(/\D/g, '');
+  const start = Math.min(4, digits.length);
+  for (let len = start; len <= digits.length; len++) {
+    const candidate = 'BLANCOO-' + digits.slice(-len);
+    if (!db.prepare('SELECT 1 FROM couriers WHERE referral_code=?').get(candidate)) return candidate;
+  }
+  let n = 2;
+  for (;;) {
+    const candidate = `BLANCOO-${digits.slice(-4)}-${n}`;
+    if (!db.prepare('SELECT 1 FROM couriers WHERE referral_code=?').get(candidate)) return candidate;
+    n++;
+  }
 }
 
 // Role-scoped order view: couriers never see customer data or the delivery code
@@ -299,7 +328,10 @@ export async function handleApi(db, req, res, url) {
         throw e;
       }
       const userId = randomId('u_');
-      db.exec('BEGIN');
+      // BEGIN IMMEDIATE (not deferred): the referral-code uniqueness check
+      // and the reward grant below must serialize with other registrations,
+      // or two couriers registering at once could take the same code / grant.
+      db.exec('BEGIN IMMEDIATE');
       try {
         db.prepare('INSERT INTO users (id, role, email, name, phone, password_hash, status, created_at) VALUES (?,?,?,?,?,?,?,?)')
           .run(userId, b.role, email, cleanStr(b.name, 100), cleanStr(b.phone, 30), hashPassword(b.password), 'pending', Date.now());
@@ -309,7 +341,10 @@ export async function handleApi(db, req, res, url) {
             .run(shopId, userId, cleanStr(shop.trade_name, 100), cleanStr(shop.shop_name, 100), cleanStr(shop.phone, 30), cleanStr(shop.street, 200), shop.commune, shop.lat ?? null, shop.lng ?? null, cleanStr(shop.open_hours || ''), cleanStr(shop.register_number || ''), cleanStr(shop.specialty || 'fastfood', 30), 'pending', Date.now());
         } else {
           const courierId = randomId('c_');
-          const refCode = 'BLANCOO-' + String(b.phone).replace(/\D/g, '').slice(-4);
+          // PHASE 13 A8: referral codes are unique per courier (see
+          // uniqueReferralCode above) — two phones sharing the last 4
+          // digits no longer collide on one code.
+          const refCode = uniqueReferralCode(db, b.phone);
           db.prepare('INSERT INTO couriers (id, user_id, name, phone, vehicle, status, commune, referral_code, referred_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
             .run(courierId, userId, cleanStr(courier.name, 100), cleanStr(courier.phone, 30), courier.vehicle, 'pending', communeName(courier.commune || b.commune || ''), refCode, cleanStr(courier.referred_by || ''), Date.now());
           for (const d of savedDocs) {
@@ -318,9 +353,20 @@ export async function handleApi(db, req, res, url) {
           }
           if (courier.referred_by) {
             const inviter = db.prepare('SELECT id FROM couriers WHERE referral_code=?').get(courier.referred_by);
-            if (inviter) {
-              db.prepare('INSERT INTO rewards (id, courier_id, kind, amount, at) VALUES (?,?,?,?,?)')
-                .run(randomId('r_'), inviter.id, 'referral', 2000, Date.now());
+            // PHASE 13 A8 anti-fraud (reward AMOUNT unchanged: 2000 DZD):
+            // (a) self-referral pays nothing — the new courier's own code
+            // matches referred_by because his row was just inserted above,
+            // so the inviter must not be himself; (b) one code pays ONCE —
+            // only the first referee earns the inviter a reward, further
+            // referees with the same code earn nothing (enforced here and
+            // by the partial UNIQUE index on rewards, one referral row per
+            // courier). WHEN the reward is granted does not change.
+            if (inviter && inviter.id !== courierId) {
+              const alreadyPaid = db.prepare("SELECT 1 FROM rewards WHERE courier_id=? AND kind='referral'").get(inviter.id);
+              if (!alreadyPaid) {
+                db.prepare('INSERT INTO rewards (id, courier_id, kind, amount, at) VALUES (?,?,?,?,?)')
+                  .run(randomId('r_'), inviter.id, 'referral', 2000, Date.now());
+              }
             }
           }
         }
@@ -419,6 +465,17 @@ export async function handleApi(db, req, res, url) {
     if (p === '/api/request-reset' && req.method === 'POST') {
       const b = await readBody(req);
       const email = (b.email || '').toLowerCase();
+      // PHASE 13 A15: per-SOURCE limit (5/hour), in addition to the
+      // per-user limit below. It is counted for EVERY request — known or
+      // unknown email — so the endpoint cannot be used to probe addresses
+      // or flood mail from one network. The response stays identical
+      // whether the email exists or not; only the 429 reveals the limit.
+      const RESETS_PER_SOURCE_PER_HOUR = 5;
+      const resetsFromSource = db.prepare("SELECT COUNT(*) AS c FROM security_events WHERE kind='password_reset_request' AND source=? AND at>=?").get(source, Date.now() - 3600 * 1000).c;
+      if (resetsFromSource >= RESETS_PER_SOURCE_PER_HOUR) {
+        return err(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many password-reset requests from this network. Try again later.');
+      }
+      recordSecurityEvent(db, source, 'password_reset_request', email);
       const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
       // Identical response whether the email exists or not.
       if (user) {
@@ -607,14 +664,18 @@ export async function handleApi(db, req, res, url) {
       }
       if (p === '/api/shop/stats' && req.method === 'GET') {
         const day = Date.now() - 86400 * 1000;
-        const orders = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(total_amount),0) AS t FROM orders WHERE shop_id=?').get(shopRow.id);
+        const orders = db.prepare('SELECT COUNT(*) AS c FROM orders WHERE shop_id=?').get(shopRow.id);
+        // PHASE 13 A9: revenue counts DELIVERED orders only. The old query
+        // summed total_amount over every order, so a shop with one pending
+        // order already showed its full price as revenue.
+        const revenue = db.prepare("SELECT COALESCE(SUM(total_amount),0) AS t FROM orders WHERE shop_id=? AND status='delivered'").get(shopRow.id).t;
         // Phase 11 wrong-day fix (migration 002): count by delivery day,
         // not creation day. delivered_at is NULL only for rows delivered
         // before this release that the backfill missed — fall back to
         // created_at for those, so they are still counted once.
         const today = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE shop_id=? AND status='delivered' AND (delivered_at>=? OR (delivered_at IS NULL AND created_at>=?))").get(shopRow.id, day, day);
         const active = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE shop_id=? AND status IN ('pending_admin','searching','assigned','arrived_shop','picked_up','arrived_customer')").get(shopRow.id).c;
-        return json(res, 200, { ok: true, shop: shopRow, orders: orders.c, revenue: orders.t, deliveredToday: today.c, activeOrders: active });
+        return json(res, 200, { ok: true, shop: shopRow, orders: orders.c, revenue, deliveredToday: today.c, activeOrders: active });
       }
       if (p === '/api/shop/wallet' && req.method === 'GET') {
         const rows = db.prepare("SELECT * FROM orders WHERE shop_id=? AND status='delivered' ORDER BY created_at DESC LIMIT 20").all(shopRow.id);
@@ -643,6 +704,20 @@ export async function handleApi(db, req, res, url) {
         const delivery = deliveryPrice(distance); // server-side only — client prices are ignored
         const code = makeDeliveryCode();
         const id = randomId('o_');
+        // PHASE 13 F3 — idempotency key (double-submit protection). The
+        // client may send a key (body `idempotency_key` or the
+        // `Idempotency-Key` header); the key is stored on the order and
+        // unique per shop. A repeat with the same key returns the ORIGINAL
+        // order (same id, number, code — no second order, no second
+        // notification). The key is OPTIONAL: without it behaviour is
+        // unchanged and two identical submits still create two orders.
+        const idemKey = cleanStr(b.idempotency_key || req.headers['idempotency-key'] || '', 128) || null;
+        const orderReply = (o) => ({
+          ok: true, id: o.id, number: '#' + o.number, distance_km: o.distance_km,
+          food_amount: o.food_amount, delivery_amount: o.delivery_amount,
+          total_amount: o.total_amount, delivery_code: o.delivery_code_plain,
+          status: o.status, message: 'Order sent. Waiting for Blancoo admin review.',
+        });
         // Order numbers were MAX(number)+1 read outside any transaction:
         // two orders created at the same instant got the same number and
         // the second insert failed on the UNIQUE constraint (500). Allocate
@@ -652,21 +727,33 @@ export async function handleApi(db, req, res, url) {
         let number = null;
         let orderInserted = false;
         let lastNumberErr = null;
-        for (let attempt = 0; attempt < 3 && !orderInserted; attempt++) {
+        let replayOrder = null;
+        for (let attempt = 0; attempt < 3 && !orderInserted && !replayOrder; attempt++) {
           try {
             db.exec('BEGIN IMMEDIATE');
+            if (idemKey) {
+              const existing = db.prepare('SELECT * FROM orders WHERE shop_id=? AND idempotency_key=?').get(shopRow.id, idemKey);
+              if (existing) { replayOrder = existing; db.exec('COMMIT'); break; }
+            }
             number = nextOrderNumber(db);
-            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, delivery_code_plain, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(code), code, Date.now(), Date.now());
+            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, delivery_code_plain, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(code), code, idemKey, Date.now(), Date.now());
             addEvent(db, id, 'pending_admin', 'Order created, waiting for admin review');
             db.exec('COMMIT');
             orderInserted = true;
           } catch (e) {
             try { db.exec('ROLLBACK'); } catch {}
             if (e && /UNIQUE constraint failed: orders\.number/.test(e.message || '')) { lastNumberErr = e; continue; }
+            // A lost race on the idempotency key: the winner's order is
+            // already stored — replay it instead of failing the client.
+            if (idemKey && e && /UNIQUE constraint failed/.test(e.message || '')) {
+              replayOrder = db.prepare('SELECT * FROM orders WHERE shop_id=? AND idempotency_key=?').get(shopRow.id, idemKey) || null;
+              if (replayOrder) break;
+            }
             throw e;
           }
         }
+        if (replayOrder) return json(res, 200, { ...orderReply(replayOrder), replayed: true });
         if (!orderInserted) throw lastNumberErr || new Error('ORDER_NUMBER_FAILED');
         audit(db, me.id, 'create_order', '#' + number, `food ${food} + delivery ${delivery}`);
         const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
@@ -704,7 +791,14 @@ export async function handleApi(db, req, res, url) {
       if (p === '/api/courier/stats' && req.method === 'GET') {
         const delivered = db.prepare("SELECT COUNT(*) AS c, COALESCE(SUM(delivery_amount),0) AS e FROM orders WHERE courier_id=? AND status='delivered'").get(courierId);
         const weekStart = courierRow.created_at;
-        const firstWeek = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE courier_id=? AND status='delivered' AND created_at<?").get(courierId, weekStart + 7 * 86400 * 1000).c;
+        // PHASE 13 A10: the first week is counted by DELIVERY date, not
+        // creation date. The 'delivered' order event is the source of
+        // truth for when a delivery happened (same source orderView uses
+        // for delivered_at): an order created in week 1 but delivered on
+        // day 30 is not a first-week delivery.
+        const firstWeek = db.prepare(`SELECT COUNT(*) AS c FROM orders o WHERE o.courier_id=? AND o.status='delivered'
+          AND EXISTS (SELECT 1 FROM order_events e WHERE e.order_id=o.id AND e.status='delivered' AND e.at>=? AND e.at<?)`)
+          .get(courierId, weekStart, weekStart + 7 * 86400 * 1000).c;
         const rewards = db.prepare('SELECT COALESCE(SUM(amount),0) AS t FROM rewards WHERE courier_id=?').get(courierId).t;
         return json(res, 200, { ok: true, courier: courierRow, delivered: delivered.c, earnings: delivered.e, acceptance_rate: courierRow.acceptance_rate, firstWeekOrders: firstWeek, firstWeekReward: firstWeek >= 10 ? 1500 : 0, referralCredits: rewards, referralCode: courierRow.referral_code, cancels_this_week: cancelsThisWeek(db, courierId), offered_count: courierRow.offered_count || 0, accepted_count: courierRow.accepted_count || 0 });
       }
@@ -783,8 +877,14 @@ export async function handleApi(db, req, res, url) {
           db.prepare('UPDATE orders SET code_attempts=?, code_locked_until=? WHERE id=?').run(attempts, locked, id);
           return err(res, 401, attempts >= 5 ? 'DELIVERY_CODE_LOCKED' : 'BAD_CODE', attempts >= 5 ? 'Too many wrong codes. Locked for 15 minutes.' : 'Wrong code');
         }
-        db.prepare('UPDATE orders SET code_attempts=0, code_locked_until=0, delivered_at=? WHERE id=?').run(Date.now(), id);
-        setOrderStatus(db, o, 'delivered', 'Delivered with customer code');
+        // PHASE 13 C-11: ONE shared timestamp for the whole delivery
+        // moment. The old code called Date.now() twice — once for
+        // delivered_at, once inside setOrderStatus for updated_at (plus a
+        // third for the event) — so a 1 ms rollover made delivered_at !=
+        // updated_at and broke the strict equality check.
+        const now = Date.now();
+        db.prepare('UPDATE orders SET code_attempts=0, code_locked_until=0, delivered_at=?, updated_at=? WHERE id=?').run(now, now, id);
+        setOrderStatus(db, o, 'delivered', 'Delivered with customer code', now);
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Order delivered', `Order #${o.number} was delivered — ${o.total_amount} DZD`, id, 'order_delivered');
         const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
@@ -828,7 +928,9 @@ export async function handleApi(db, req, res, url) {
         const { page, limit, offset } = pageOf(q);
         let rows, where = '1=1', args = [];
         if (q.status) { where = 'status=?'; args = [q.status]; }
-        if (q.search) { where += ' AND (customer_phone LIKE ? OR CAST(number AS TEXT) LIKE ?)'; args.push('%' + q.search + '%', '%' + q.search + '%'); }
+        // PHASE 13 A4: escape LIKE wildcards in the search term (see
+        // escapeLike above) so q=% cannot match every row.
+        if (q.search) { where += " AND (customer_phone LIKE ? ESCAPE '\\' OR CAST(number AS TEXT) LIKE ? ESCAPE '\\')"; args.push('%' + escapeLike(q.search) + '%', '%' + escapeLike(q.search) + '%'); }
         rows = db.prepare(`SELECT * FROM orders WHERE ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...args, limit, offset);
         // ADMIN-PORT (c): total matching rows so the UI can page for real.
         const total = db.prepare(`SELECT COUNT(*) AS c FROM orders WHERE ${where}`).get(...args).c;
@@ -1081,10 +1183,14 @@ export async function handleApi(db, req, res, url) {
           FROM rewards r JOIN couriers c ON c.id=r.courier_id
           GROUP BY c.id ORDER BY total_amount DESC`).all();
         // First-week progress per courier (same rule as /api/courier/stats):
-        // deliveries in the 7 days after the courier was created.
+        // deliveries in the 7 days after the courier was created, counted
+        // by DELIVERY date (the 'delivered' event), not creation date
+        // (Phase 13 A10).
         for (const pc of perCourier) {
           const row = db.prepare('SELECT created_at FROM couriers WHERE id=?').get(pc.courier_id);
-          pc.first_week_orders = row ? db.prepare("SELECT COUNT(*) AS c FROM orders WHERE courier_id=? AND status='delivered' AND created_at<?").get(pc.courier_id, row.created_at + 7 * 86400 * 1000).c : 0;
+          pc.first_week_orders = row ? db.prepare(`SELECT COUNT(*) AS c FROM orders o WHERE o.courier_id=? AND o.status='delivered'
+            AND EXISTS (SELECT 1 FROM order_events e WHERE e.order_id=o.id AND e.status='delivered' AND e.at>=? AND e.at<?)`)
+            .get(pc.courier_id, row.created_at, row.created_at + 7 * 86400 * 1000).c : 0;
           pc.first_week_reward = pc.first_week_orders >= 10 ? 1500 : 0;
         }
         const grandTotal = db.prepare('SELECT COALESCE(SUM(amount),0) AS t FROM rewards').get().t;
@@ -1095,7 +1201,7 @@ export async function handleApi(db, req, res, url) {
       // keeping it that way); this endpoint only shows it, it cannot
       // change it. No pricing logic is touched anywhere.
       if (p === '/api/admin/pricing' && req.method === 'GET') {
-        return json(res, 200, { ok: true, per_km: PRICE_PER_KM, min_delivery: MIN_DELIVERY, currency: 'DZD', formula: 'max(min_delivery, round(distance_km * per_km))', editable: false });
+        return json(res, 200, { ok: true, per_km: PRICE_PER_KM, min_delivery: MIN_DELIVERY, currency: 'DZD', formula: 'max(min_delivery, round(round(distance_km, 1) * per_km))', editable: false });
       }
       if (p === '/api/admin/alerts' && req.method === 'GET') {
         const tickets = db.prepare("SELECT * FROM tickets WHERE status='open' ORDER BY created_at DESC LIMIT 20").all();
@@ -1209,18 +1315,57 @@ export async function handleApi(db, req, res, url) {
         if (attemptsLastHour >= 5) return err(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many restores this hour. Try again later.');
         db.prepare('UPDATE twofa_codes SET used=1 WHERE id=?').run(row.id);
         recordSecurityEvent(db, source, 'restore_attempt', me.email);
-        const snap = b.snapshot || (b.filename ? JSON.parse(fs.readFileSync(path.join(config.backupDir, path.basename(b.filename)), 'utf8')) : null);
+        // PHASE 13 F9 — restore verifies checksums, the same rule as
+        // download (Phase 2), and never restores blind:
+        //  * by filename: the file's bytes must still match the SHA-256
+        //    recorded for its backups row — a tampered file is refused.
+        //  * inline snapshot: the snapshot's embedded SHA-256 (written by
+        //    createSnapshot) must match its content — an edited snapshot
+        //    is refused. Snapshots written before that field existed have
+        //    no checksum and are still restorable (logged as a warning).
+        //  * a file that is not valid JSON is a clean 400 BACKUP_INVALID,
+        //    never a 500 (JSON.parse used to throw out of this handler).
+        // A missing file still throws ENOENT -> 500 SERVER_ERROR (the
+        // documented shape for that case, covered by the F8 check).
+        let snap = null;
+        if (b.snapshot) {
+          snap = b.snapshot;
+        } else if (b.filename) {
+          const filename = path.basename(b.filename);
+          const full = path.join(config.backupDir, filename);
+          const raw = fs.readFileSync(full);
+          try {
+            snap = JSON.parse(raw.toString('utf8'));
+          } catch {
+            return err(res, 400, 'BACKUP_INVALID', 'Backup file is not valid JSON');
+          }
+          const brow = db.prepare('SELECT sha256 FROM backups WHERE filename=?').get(filename);
+          if (brow?.sha256) {
+            const actual = createHash('sha256').update(raw).digest('hex');
+            if (actual !== brow.sha256) {
+              console.error(`[backup] restore refused: sha256 mismatch for ${filename} (stored ${brow.sha256}, actual ${actual})`);
+              return err(res, 400, 'BACKUP_CORRUPT', 'Backup file on disk does not match its recorded checksum');
+            }
+          }
+        }
         if (!snap) return err(res, 400, 'INVALID_INPUT', 'No snapshot provided');
         const vErr = validateSnapshot(snap);
         if (vErr) return err(res, 400, 'BACKUP_INVALID', vErr);
+        const checksumOk = verifySnapshotChecksum(snap);
+        if (checksumOk === false) {
+          return err(res, 400, 'BACKUP_CORRUPT', 'Backup checksum mismatch — the snapshot was modified after it was written');
+        }
+        if (checksumOk === null) console.warn('[backup] restore of a snapshot without an embedded checksum (pre-fix backup)');
         const result = restoreSnapshot(db, snap);
         audit(db, me.id, 'restore_backup', '', JSON.stringify(result.restored));
         return json(res, 200, { ok: true, ...result });
       }
       if (p === '/api/admin/search' && req.method === 'GET') {
-        const term = '%' + (q.q || '') + '%';
-        const orders = db.prepare('SELECT * FROM orders WHERE CAST(number AS TEXT) LIKE ? OR customer_phone LIKE ? ORDER BY created_at DESC LIMIT 20').all(term, term);
-        const users = db.prepare('SELECT id, role, email, name, phone, status FROM users WHERE email LIKE ? OR name LIKE ? OR phone LIKE ? LIMIT 20').all(term, term, term);
+        // PHASE 13 A4: escape LIKE wildcards in the search term (see
+        // escapeLike above) so q=% cannot match every order and user.
+        const term = '%' + escapeLike(q.q || '') + '%';
+        const orders = db.prepare("SELECT * FROM orders WHERE CAST(number AS TEXT) LIKE ? ESCAPE '\\' OR customer_phone LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 20").all(term, term);
+        const users = db.prepare("SELECT id, role, email, name, phone, status FROM users WHERE email LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' LIMIT 20").all(term, term, term);
         return json(res, 200, { ok: true, orders: orders.map(o => orderView(db, o, viewer)), users });
       }
     }
