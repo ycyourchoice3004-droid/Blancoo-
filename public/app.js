@@ -838,6 +838,13 @@ async function adminOrders() {
   <div class="row" style="margin-top:10px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page - 1)}>${t('prevPage')}</button>
   <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${d.total ?? d.items.length})</span>
   <button class="btn ghost small" ${ADMIN_ORDERS.page >= pages ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page + 1)}>${t('nextPage')}</button></div></div>`;
+  // ADMIN FIXES-2: the in-page search input is re-rendered by adminOrders()
+  // on every search, so wire Enter here (not once at load - the element is
+  // recreated each render). Enter runs the same search as the button,
+  // exactly once (direct call; no form around it, so no implicit
+  // submission to stop).
+  const aos = $('#admin-order-search');
+  if (aos) aos.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); window.adminOrderSearch(); } });
 }
 window.adminOrderFilter = (s) => { ADMIN_ORDERS.status = s; ADMIN_ORDERS.page = 1; adminOrders(); };
 window.adminOrderSearch = () => { ADMIN_ORDERS.search = $('#admin-order-search').value.trim(); ADMIN_ORDERS.page = 1; adminOrders(); };
@@ -1109,7 +1116,7 @@ window.doRestore = async (filename) => {
 async function adminErrors() {
   const d = await api('/api/admin/errors');
   app.innerHTML = `${adminNav()}<h1>${t('errors')}</h1>
-  ${d.items.map(e => `<div class="card"><b>${esc(e.message)}</b><p class="muted">${esc(e.line)} · ${esc(e.device)} · <span dir="ltr" class="audit-date">${dtLtr(e.at)}</span></p></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  ${d.items.map(e => `<div class="card audit-row"><div><b>${esc(e.message)}</b> <span class="muted">${esc(e.line)} · ${esc(e.device)}</span></div><time class="muted audit-date" dir="ltr">${dtLtr(e.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
 async function adminAudit() {
   const d = await api('/api/admin/audit-log');
