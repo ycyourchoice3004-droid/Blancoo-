@@ -359,6 +359,72 @@ try {
     fs.unlinkSync('./data/outbox');
     fs.mkdirSync('./data/outbox', { recursive: true });
   }
+
+  // =========================================================================
+  // Referral — ONCE per user (2000 DZD, first referred friend only).
+  // The rule was implemented in Phase 13 (alreadyPaid check + partial
+  // UNIQUE index); this section PROVES it end-to-end. No code change is
+  // expected unless a gap shows up.
+  // =========================================================================
+  {
+    const referralRewards = (courierId) => dbAll("SELECT * FROM rewards WHERE courier_id=? AND kind='referral'", courierId);
+    // Inviter.
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'courier', name: 'Referral Inviter', email: 'ref-inviter@blancoo.dz', phone: '0550400001', password: 'RefInv@2026',
+      vehicle: 'motorbike', documents: courierDocs(),
+    }, { captcha: true });
+    check('Referral register inviter', r.status === 200, JSON.stringify(r.data));
+    const inviter = dbGet('SELECT id, referral_code FROM couriers WHERE user_id=(SELECT id FROM users WHERE email=?)', 'ref-inviter@blancoo.dz');
+    check('Referral inviter has a code', !!inviter?.referral_code, JSON.stringify(inviter));
+    check('Referral inviter starts with no reward', referralRewards(inviter.id).length === 0);
+    // Friend 1 uses the code -> reward granted, exactly once, 2000 DZD.
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'courier', name: 'Referral Friend One', email: 'ref-friend1@blancoo.dz', phone: '0550400002', password: 'RefFr1@2026',
+      vehicle: 'motorbike', referred_by: inviter.referral_code, documents: courierDocs(),
+    }, { captcha: true });
+    check('Referral register friend 1', r.status === 200, JSON.stringify(r.data));
+    let rows = referralRewards(inviter.id);
+    check('Referral friend 1 earns the inviter 2000 DZD once', rows.length === 1 && rows[0].amount === 2000, JSON.stringify(rows));
+    // Friend 2 uses the SAME code -> NO second reward.
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'courier', name: 'Referral Friend Two', email: 'ref-friend2@blancoo.dz', phone: '0550400003', password: 'RefFr2@2026',
+      vehicle: 'motorbike', referred_by: inviter.referral_code, documents: courierDocs(),
+    }, { captcha: true });
+    check('Referral register friend 2', r.status === 200, JSON.stringify(r.data));
+    rows = referralRewards(inviter.id);
+    check('Referral friend 2 earns NO second reward', rows.length === 1 && rows[0].amount === 2000, JSON.stringify(rows));
+    // Friend 3, same code again -> still exactly one reward.
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'courier', name: 'Referral Friend Three', email: 'ref-friend3@blancoo.dz', phone: '0550400004', password: 'RefFr3@2026',
+      vehicle: 'motorbike', referred_by: inviter.referral_code, documents: courierDocs(),
+    }, { captcha: true });
+    check('Referral register friend 3', r.status === 200, JSON.stringify(r.data));
+    rows = referralRewards(inviter.id);
+    check('Referral friend 3 earns NO third reward', rows.length === 1, JSON.stringify(rows));
+    // Self-referral: a courier referring his OWN future code pays nothing.
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'courier', name: 'Self Referrer', email: 'ref-self@blancoo.dz', phone: '0550400005', password: 'RefSelf@2026',
+      vehicle: 'motorbike', referred_by: 'BLANCOO-0005', documents: courierDocs(),
+    }, { captcha: true });
+    check('Referral register self-referrer', r.status === 200, JSON.stringify(r.data));
+    const selfRow = dbGet('SELECT id, referral_code FROM couriers WHERE user_id=(SELECT id FROM users WHERE email=?)', 'ref-self@blancoo.dz');
+    check('Referral self-referral pays nothing', selfRow?.referral_code === 'BLANCOO-0005' && referralRewards(selfRow.id).length === 0,
+      JSON.stringify(selfRow));
+    // A second, independent inviter earns his own one reward (per-user, not global).
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'courier', name: 'Second Inviter', email: 'ref-inviter2@blancoo.dz', phone: '0550400006', password: 'RefInv2@2026',
+      vehicle: 'motorbike', documents: courierDocs(),
+    }, { captcha: true });
+    check('Referral register second inviter', r.status === 200, JSON.stringify(r.data));
+    const inviter2 = dbGet('SELECT id, referral_code FROM couriers WHERE user_id=(SELECT id FROM users WHERE email=?)', 'ref-inviter2@blancoo.dz');
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'courier', name: 'Second Friend', email: 'ref-friend4@blancoo.dz', phone: '0550400007', password: 'RefFr4@2026',
+      vehicle: 'motorbike', referred_by: inviter2.referral_code, documents: courierDocs(),
+    }, { captcha: true });
+    check('Referral register second inviter friend', r.status === 200, JSON.stringify(r.data));
+    check('Referral second inviter earns his own one reward', referralRewards(inviter2.id).length === 1
+      && referralRewards(inviter.id).length === 1, `inviter1=${referralRewards(inviter.id).length} inviter2=${referralRewards(inviter2.id).length}`);
+  }
 } catch (e) {
   failures++;
   console.error('FAIL  closure-1 threw:', e);
