@@ -41,6 +41,7 @@ const T = {
     resetCode: 'رمز إعادة التعيين (6 أرقام)', newPassword: 'كلمة السر الجديدة',
     setupTitle: 'إنشاء حساب الإدارة', setupHint: 'لا يوجد حساب إدارة بعد. أنشئ حساب المالك — كلمة سر قوية 8 أحرف فأكثر. التحقق بخطوتين مفعّل.',
     createAdmin: 'إنشاء حساب الإدارة', backupNow: 'نسخة احتياطية الآن', restore: 'استعادة نسخة',
+    download: 'تنزيل', restoreCodeHint: 'أرسلنا رمز استعادة إلى بريدك الإلكتروني. أدخله هنا:',
     restoreWarn: 'الاستعادة تعيد كل الحسابات مع إجبارها على تغيير كلمة السر، وتنهي كل الجلسات.',
     subject: 'الموضوع', message: 'الرسالة', newTicket: 'تذكرة جديدة', open: 'مفتوح', closed: 'مغلق',
     shopAddress: 'عنوان المحل', gpsAge: 'آخر موقع منذ', remaining: 'المتبقي', call: 'اتصال',
@@ -85,6 +86,7 @@ const T = {
     resetCode: 'Code de réinitialisation (6 chiffres)', newPassword: 'Nouveau mot de passe',
     setupTitle: 'Créer le compte administrateur', setupHint: 'Aucun compte admin. Créez le compte du propriétaire — mot de passe fort de 8 caractères minimum. La vérification en deux étapes est activée.',
     createAdmin: 'Créer le compte admin', backupNow: 'Sauvegarder maintenant', restore: 'Restaurer une sauvegarde',
+    download: 'Télécharger', restoreCodeHint: 'Un code de restauration a été envoyé à votre e-mail. Entrez-le ici :',
     restoreWarn: 'La restauration recrée tous les comptes en forçant un changement de mot de passe et termine toutes les sessions.',
     subject: 'Sujet', message: 'Message', newTicket: 'Nouveau ticket', open: 'Ouvert', closed: 'Fermé',
     shopAddress: 'Adresse de la boutique', gpsAge: 'Dernière position il y a', remaining: 'Restant', call: 'Appeler',
@@ -124,12 +126,14 @@ $('#logout-btn').onclick = async () => { await api('/api/logout', 'POST'); ME = 
 document.documentElement.lang = LANG;
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
 
-// ---- maps (Leaflet + OpenStreetMap, no key) ----
+// ---- maps (Leaflet; tile source from /api/map-tiles.js, CARTO when a key
+// is configured, OpenStreetMap fallback — see public/index.html) ----
 let mapObj = null;
 function initMap(elId, center = [35.6969, -0.6331], zoom = 12) {
   if (typeof L === 'undefined') { document.getElementById(elId).innerHTML = '<p class="muted">Map unavailable offline.</p>'; return null; }
   const m = L.map(elId).setView(center, zoom);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
+  const tiles = window.BLANC00_TILES || { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', maxZoom: 19, attribution: '© OpenStreetMap' };
+  L.tileLayer(tiles.url, { maxZoom: tiles.maxZoom || 19, subdomains: 'abcd', attribution: tiles.attribution || '© OpenStreetMap' }).addTo(m);
   return m;
 }
 function gpsNow() {
@@ -182,7 +186,12 @@ function loginForm() {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
-      const d = await api('/api/login', 'POST', { email: f.get('email'), password: f.get('password') });
+      const loginBody = { email: f.get('email'), password: f.get('password') };
+      // The CAPTCHA box is injected by loadCaptcha() after a CAPTCHA
+      // challenge, but its fields were never sent: the server then kept
+      // answering CAPTCHA_REQUIRED forever. Send them when present.
+      if (f.get('captchaId')) { loginBody.captchaId = f.get('captchaId'); loginBody.captchaAnswer = f.get('captchaAnswer'); }
+      const d = await api('/api/login', 'POST', loginBody);
       if (d.need2fa) return twofaForm(d.twofaId);
       await loadMe(); render();
     } catch (err) {
@@ -193,7 +202,7 @@ function loginForm() {
 }
 async function loadCaptcha(boxSel, formSel) {
   const c = await api('/api/captcha');
-  $(boxSel).innerHTML = `<label>CAPTCHA</label><img src="${c.image}" alt="captcha"><input name="captchaAnswer" inputmode="numeric" placeholder="${c.question}" required><input type="hidden" name="captchaId" value="${c.id}">`;
+  $(boxSel).innerHTML = `<label>CAPTCHA</label><img src="${c.image}" alt="captcha"><input name="captchaAnswer" inputmode="numeric" placeholder="?" required><input type="hidden" name="captchaId" value="${c.id}">`;
 }
 function twofaForm(twofaId) {
   $('#twofa-box').innerHTML = `
@@ -278,6 +287,7 @@ function registerForm() {
         body.documents.push({ kind: kinds[i], data: (await files[i].arrayBuffer().then(b => btoa(String.fromCharCode(...new Uint8Array(b)))) ) });
       }
     }
+    if (f.get('captchaId')) { body.captchaId = f.get('captchaId'); body.captchaAnswer = f.get('captchaAnswer'); }
     try { await api('/api/register', 'POST', body); showMsg('#auth-msg', 'OK — ' + t('pendingApproval'), true); }
     catch (err) {
       if (String(err.message).includes('CAPTCHA')) return loadCaptcha('#captcha-box', '#f-reg');
@@ -572,11 +582,35 @@ async function adminBackups() {
   <p class="muted">${t('restoreWarn')}</p>
   <div class="row" style="margin-bottom:12px"><button class="btn" onclick="doBackup()">${t('backupNow')}</button></div>
   ${d.items.map(b => `<div class="card"><b>${esc(b.filename)}</b> <span class="muted">${esc(b.kind)} · ${b.size} bytes · ${dt(b.created_at)}</span>
+  <button class="btn ghost small" onclick="doDownload('${esc(b.id)}', '${esc(b.filename)}')">${t('download')}</button>
   <button class="btn ghost small" onclick="doRestore('${esc(b.filename)}')">${t('restore')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
   <div id="backup-msg"></div>`;
 }
 window.doBackup = async () => { await api('/api/admin/backups', 'POST'); adminBackups(); };
-window.doRestore = async (filename) => { if (!confirm(t('restoreWarn'))) return; try { await api('/api/admin/backups/restore', 'POST', { filename }); showMsg('#backup-msg', 'OK', true); } catch (e) { showMsg('#backup-msg', e.message); } };
+window.doDownload = async (id, filename) => {
+  try {
+    const res = await fetch(`/api/admin/backups/${encodeURIComponent(id)}/download`, { headers: { 'x-csrf-token': ME.user.csrf } });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.message || d.error || ('HTTP ' + res.status)); }
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  } catch (e) { showMsg('#backup-msg', e.message); }
+};
+// D9: restore needs a fresh 2FA code. Request one (emailed to the admin),
+// then ask for it before sending the restore. The restore ends all
+// sessions (including this one), so the page reloads to login after it.
+window.doRestore = async (filename) => {
+  if (!confirm(t('restoreWarn'))) return;
+  try {
+    const r = await api('/api/admin/backups/restore/request-code', 'POST', {});
+    const code = prompt(t('restoreCodeHint'));
+    if (!code) return;
+    await api('/api/admin/backups/restore', 'POST', { filename, restoreTwofaId: r.restoreTwofaId, code: code.trim() });
+    showMsg('#backup-msg', 'OK', true);
+    setTimeout(() => location.reload(), 1500);
+  } catch (e) { showMsg('#backup-msg', e.message); }
+};
 async function adminErrors() {
   const d = await api('/api/admin/errors');
   app.innerHTML = `${adminNav()}<h1>${t('errors')}</h1>

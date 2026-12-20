@@ -4,6 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-'));
 const DB = path.join(TMP, 'test.db');
@@ -13,6 +15,10 @@ process.env.DB_PATH = DB;
 process.env.SESSION_SECRET = 'test-secret-for-smoke-test-only';
 process.env.MAIL_DRIVER = 'log';
 process.env.BASE_URL = `http://localhost:${PORT}`;
+// TRUST_PROXY=1: this test sends X-Forwarded-For to simulate distinct
+// sources (rate-limit isolation). The server only honours that header
+// behind a trusted proxy (p67-04), so the test must declare the trust.
+process.env.TRUST_PROXY = '1';
 // clean dev outbox so 2FA/reset codes are unambiguous
 fs.rmSync('./data/outbox', { recursive: true, force: true });
 
@@ -36,12 +42,31 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   let data = await res.json().catch(() => ({}));
   if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const c = await (await fetch(BASE + '/api/captcha')).json();
-    const m = c.question.match(/(\d+) ([+-]) (\d+)/);
-    const ans = m[2] === '+' ? +m[1] + +m[3] : +m[1] - +m[3];
+    // p67-05: the CAPTCHA question is drawn as strokes — there is no
+    // `question` text in the response any more. The test recovers the
+    // answer from the stored salted hash instead: the answer is a small
+    // integer (-7..18), brute-forced against the hash in the test DB.
+    // The challenge is source-bound, so the /api/captcha fetch must carry
+    // the same X-Forwarded-For as the original request.
+    const h2 = {};
+    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
+    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
+    const ans = solveCaptcha(c.id);
     return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
   }
   return { status: res.status, data };
+}
+// Brute-force a CAPTCHA answer from its salted hash (see above).
+function solveCaptcha(id) {
+  const db = new DatabaseSync(DB, { readOnly: true });
+  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
+  db.close();
+  if (!row) throw new Error('captcha row not found: ' + id);
+  const [salt, h] = row.answer_hash.split('$');
+  for (let ans = -7; ans <= 18; ans++) {
+    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return ans;
+  }
+  throw new Error('could not brute-force captcha answer');
 }
 async function loginAs(role, email, password) {
   const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
@@ -206,7 +231,13 @@ try {
   check('manual backup created', r.status === 200 && r.data.backup?.filename, JSON.stringify(r.data));
   const snap = JSON.parse(fs.readFileSync(path.join('./data/backups', r.data.backup.filename), 'utf8'));
   check('backup has no password hashes', !JSON.stringify(snap).includes('password_hash'));
+  // D9: a restore without a fresh 2FA code is rejected, even with a session.
   r = await req('admin', 'POST', '/api/admin/backups/restore', { snapshot: snap });
+  check('restore without 2FA code rejected', r.status === 401 && r.data.error === 'CODE_EXPIRED', JSON.stringify(r.data));
+  const rc = await req('admin', 'POST', '/api/admin/backups/restore/request-code', {});
+  check('restore code requested', rc.status === 200 && rc.data.restoreTwofaId, JSON.stringify(rc.data));
+  const restoreCode = readCodeFromOutbox('admin@blancoo.dz');
+  r = await req('admin', 'POST', '/api/admin/backups/restore', { snapshot: snap, restoreTwofaId: rc.data.restoreTwofaId, code: restoreCode });
   check('restore succeeds', r.status === 200, JSON.stringify(r.data));
   // after restore, the admin session is gone and the password must be reset
   const meAfter = await req('admin', 'GET', '/api/me');
