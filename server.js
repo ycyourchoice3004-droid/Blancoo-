@@ -41,6 +41,18 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
+  // PHASE 13 A5: Content-Security-Policy + Strict-Transport-Security.
+  // The policy is written around what the admin UI actually loads, so it
+  // does not break it: Leaflet JS/CSS come from unpkg.com (see
+  // public/index.html), map tiles are <img> from any https: host (CARTO /
+  // OSM), the CAPTCHA is a data: image, and the page's own inline style
+  // attributes need 'unsafe-inline' for style-src. There are NO inline
+  // <script> blocks and no inline event-handler attributes anywhere in
+  // the UI, so script-src stays strict (no 'unsafe-inline'). HSTS is
+  // ignored by browsers over plain http (local dev) and enforced once
+  // the app is served over https (Railway).
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   const url = new URL(req.url, 'http://localhost');
   try {
     if (url.pathname.startsWith('/api/')) {

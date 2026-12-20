@@ -289,6 +289,28 @@ export function openDb(dbPath) {
     const cols = db.prepare('PRAGMA table_info(twofa_codes)').all();
     if (!cols.some((c) => c.name === 'purpose')) db.exec("ALTER TABLE twofa_codes ADD COLUMN purpose TEXT NOT NULL DEFAULT 'login'");
   }
+  // PHASE 13 (20 Dec 2026): orders.idempotency_key — the client-supplied
+  // key that makes a repeated order-create return the original order
+  // instead of a second order (double-submit, F3). Nullable: orders
+  // created without a key store NULL and are unaffected.
+  {
+    const cols = db.prepare('PRAGMA table_info(orders)').all();
+    if (!cols.some((c) => c.name === 'idempotency_key')) db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT');
+  }
+  // PHASE 13 (20 Dec 2026): uniqueness backstops for the anti-fraud fixes.
+  // Guarded + best-effort on purpose: a live DB that already contains
+  // duplicate referral codes (or two referral rewards for one courier)
+  // must still boot — the application-level checks in src/api.js enforce
+  // the rules for new rows, and the warning names the index that could
+  // not be created so the duplicates can be cleaned up by hand. Fresh
+  // DBs always get all three indexes from this block.
+  for (const [label, sql] of [
+    ['idempotency', 'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(shop_id, idempotency_key) WHERE idempotency_key IS NOT NULL'],
+    ['referral-code', "CREATE UNIQUE INDEX IF NOT EXISTS idx_couriers_referral_code ON couriers(referral_code) WHERE referral_code <> ''"],
+    ['one-referral', "CREATE UNIQUE INDEX IF NOT EXISTS idx_rewards_one_referral ON rewards(courier_id) WHERE kind='referral'"],
+  ]) {
+    try { db.exec(sql); } catch (e) { console.warn(`[db] Phase 13 unique index not created (${label}):`, e.message); }
+  }
   // Additive migration: notification kind + order code (patch 03).
   // Idempotent; fresh DBs already have the columns from SCHEMA.
   {

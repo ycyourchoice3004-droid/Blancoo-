@@ -50,6 +50,22 @@ export function sha256File(full) {
   return createHash('sha256').update(fs.readFileSync(full)).digest('hex');
 }
 
+// PHASE 13 F9 (20 Dec 2026): a snapshot carries the SHA-256 of its own
+// content, so a restore can prove the snapshot was not edited after it was
+// written. The hash covers everything except the sha256 field itself, with
+// keys in a fixed order, so it is stable across a JSON round-trip
+// (parse -> edit nothing -> stringify gives the same hash).
+export function snapshotChecksum(snap) {
+  const content = { app: snap.app, version: snap.version, created_at: snap.created_at, tables: snap.tables, files: snap.files };
+  return createHash('sha256').update(JSON.stringify(content), 'utf8').digest('hex');
+}
+// Returns true (checksum present and matches), false (present but the
+// content was changed), or null (no checksum — a pre-fix snapshot).
+export function verifySnapshotChecksum(snap) {
+  if (!snap || typeof snap.sha256 !== 'string') return null;
+  try { return snapshotChecksum(snap) === snap.sha256; } catch { return false; }
+}
+
 // Uploads manifest: every regular file directly in the upload dir, with size
 // and SHA-256. Uploads are NOT stored in the snapshot (file bytes would
 // balloon it and put ID photos in an exported file); the manifest makes gaps
@@ -92,6 +108,9 @@ export function createSnapshot(db) {
     throw e;
   }
   snap.files = buildUploadsManifest();
+  // PHASE 13 F9: stamp the snapshot with the checksum of its own content
+  // (see snapshotChecksum above) so a restore can refuse a tampered copy.
+  snap.sha256 = snapshotChecksum(snap);
   return snap;
 }
 
