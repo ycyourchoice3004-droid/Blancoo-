@@ -272,6 +272,14 @@ $('#top-search-form').addEventListener('submit', (e) => {
   ADMIN_ORDERS.page = 1;
   go('orders');
 });
+// ADMIN FIXES-1: some mobile keyboards do not fire form submit on Enter
+// when the only control is a search input; the keydown path guarantees
+// Enter runs the same search exactly once (requestSubmit fires the submit
+// listener above; preventDefault stops the native implicit submission, so
+// it cannot run twice).
+$('#top-search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); $('#top-search-form').requestSubmit(); }
+});
 // ADMIN REDESIGN: nav pill counts — real stats/alerts only, filled by
 // render()'s fire-and-forget fetch. A count with no data yet stays hidden;
 // nothing is ever invented. toggleMore opens the المزيد overflow menu.
@@ -786,6 +794,22 @@ async function adminHome() {
     <button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
   ${a.lowAcceptanceCouriers.map(c => `<div class="card"><b>${esc(c.name)}</b> — ${t('acceptance')}: ${c.acceptance_rate}%</div>`).join('')}`;
 }
+// ADMIN FIXES-1: order items are stored as objects, never plain strings —
+// the merchant sends {label} and newer orders {name, qty, price}. Joining
+// the raw array renders "[object Object]" under the shop name.
+const itemLabel = (it) => {
+  if (typeof it === 'string') return it;
+  const name = it?.label || it?.name || '';
+  if (!name) return '';
+  return Number(it.qty) > 1 ? `${name} × ${it.qty}` : name;
+};
+const itemsText = (items) => (items || []).map(itemLabel).filter(Boolean).join(LANG === 'ar' ? '، ' : ', ') || '—';
+// ADMIN FIXES-1: toLocaleString('ar-DZ') embeds invisible U+200F marks in
+// the date; inside a long RTL line they split the timestamp (the audit
+// view showed only "20"). Strip the marks and render dates in an isolated
+// LTR element — dt() itself is shared with the merchant/courier views and
+// is left untouched.
+const dtLtr = (ms) => dt(ms).replace(/[\u200E\u200F]/g, '');
 // ADMIN-PORT (b)(c): orders list state — status filter, search text and
 // the real page number (the old code was hard-wired to page=1).
 let ADMIN_ORDERS = { page: 1, status: '', search: '' };
@@ -803,8 +827,8 @@ async function adminOrders() {
   <div class="row" style="margin-top:10px"><input id="admin-order-search" placeholder="${t('searchPlaceholder')}" value="${esc(ADMIN_ORDERS.search)}" style="flex:1">
   <button class="btn small" ${act('adminOrderSearch')}>${t('search')}</button></div></div>
   <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('customer')}</th><th>${t('status')}</th><th>${t('couriers')}</th><th>${t('actions')}</th></tr>
-  ${d.items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted">${dt(o.created_at)}</span></td>
-  <td><b>${esc(o.trade_name)}</b><br><span class="muted">${esc((o.items || []).join(LANG === 'ar' ? '، ' : ', ') || '—')}</span></td>
+  ${d.items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted" dir="ltr">${dtLtr(o.created_at)}</span></td>
+  <td><b>${esc(o.trade_name)}</b><br><span class="muted">${esc(itemsText(o.items))}</span></td>
   <td>${esc(o.customer_name || '—')}<br><span class="muted" dir="ltr">${esc(o.customer_phone || '')}</span> · ${esc(o.customer_commune || '')}</td>
   <td>${pill(o.status)}<div class="cell-amounts"><b>${fmt(o.total_amount)}</b><span>${t('food')}: ${fmt(o.food_amount)}</span><span>${t('delivery')}: ${fmt(o.delivery_amount)}</span></div></td>
   <td>${esc(o.courier_name || '—')}${o.courier_vehicle ? `<br><span class="muted">${esc(o.courier_vehicle)}</span>` : ''}</td>
@@ -1085,12 +1109,12 @@ window.doRestore = async (filename) => {
 async function adminErrors() {
   const d = await api('/api/admin/errors');
   app.innerHTML = `${adminNav()}<h1>${t('errors')}</h1>
-  ${d.items.map(e => `<div class="card"><b>${esc(e.message)}</b><p class="muted">${esc(e.line)} · ${esc(e.device)} · ${dt(e.at)}</p></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  ${d.items.map(e => `<div class="card"><b>${esc(e.message)}</b><p class="muted">${esc(e.line)} · ${esc(e.device)} · <span dir="ltr" class="audit-date">${dtLtr(e.at)}</span></p></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
 async function adminAudit() {
   const d = await api('/api/admin/audit-log');
   app.innerHTML = `${adminNav()}<h1>${t('audit')}</h1>
-  ${d.items.map(e => `<div class="card"><b>${esc(e.action)}</b> ${esc(e.target)} <span class="muted">${esc(e.details)} · ${e.user_name ? esc(e.user_name) + ' (' + esc(e.user_email || '') + ') · ' : ''}${dt(e.at)}</span></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  ${d.items.map(e => `<div class="card audit-row"><div><b>${esc(e.action)}</b> ${esc(e.target)} <span class="muted">${esc(e.details)}${e.user_name ? ' · ' + esc(e.user_name) + ' (' + esc(e.user_email || '') + ')' : ''}</span></div><time class="muted audit-date" dir="ltr">${dtLtr(e.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
 
 // ================= ROUTER =================
@@ -1110,6 +1134,11 @@ async function render() {
   $('#brand-live').style.display = isAdmin ? '' : 'none';
   $('#brand-live-text').textContent = t('liveOps');
   $('#top-search-form').style.display = isAdmin ? '' : 'none';
+  // ADMIN FIXES-1: the top search placeholder is static Arabic in
+  // index.html — re-apply the translated one on every render, so switching
+  // the language (setLang re-renders) translates it too.
+  const ts = $('#top-search');
+  if (ts) ts.placeholder = t('searchPlaceholder');
   $('#bell-btn').style.display = isAdmin ? '' : 'none';
   document.body.classList.remove('login-page');
   refreshTopNav();
