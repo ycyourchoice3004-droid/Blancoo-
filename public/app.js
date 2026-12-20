@@ -52,6 +52,21 @@ const T = {
     oranOnly: 'وهران فقط', needLogin: 'سجّل الدخول أولاً', wrongLogin: 'بريد أو كلمة سر خاطئة',
     pendingApproval: 'حسابك بانتظار موافقة الإدارة', chooseOnMap: 'اضغط على الخريطة لتحديد موقع الزبون',
     shopGps: 'موقع المحل الدقيق (GPS) — إلزامي داخل وهران', confirm: 'تأكيد',
+    // ADMIN-PORT keys
+    shop: 'المحل', orderDetail: 'تفاصيل الطلب', timeline: 'السجل', reason: 'السبب',
+    rejectReason: 'سبب الرفض', rejectPrompt: 'سبب الرفض (يظهر للمحل)',
+    viewDocs: 'عرض الوثائق', reassign: 'إعادة تعيين', adminCancel: 'إلغاء (الإدارة)',
+    cancelReasonPrompt: 'سبب الإلغاء (يظهر للمحل والمندوب)',
+    closeTicket: 'إغلاق التذكرة', markAllRead: 'تعليم الكل كمقروء', markRead: 'تعليم كمقروء',
+    pricing: 'الأسعار', perKm: 'دج / كم', minDelivery: 'الحد الأدنى للتوصيل',
+    deliveredAt: 'تم التسليم في', searchPlaceholder: 'بحث برقم الطلب أو هاتف الزبون…',
+    prevPage: 'السابق', nextPage: 'التالي', page: 'الصفحة',
+    pickCourier: 'اختر مندوباً', noCourier: 'لا يوجد مندوب متصل',
+    confirmCancelOrder: 'تأكيد إلغاء هذا الطلب؟',
+    totalRewards: 'مجموع المكافآت', firstWeekReward: 'مكافأة الأسبوع الأول',
+    referralRewards: 'مكافآت الدعوة', createdAt: 'أُنشئ في', kind: 'النوع', at: 'التاريخ',
+    note: 'ملاحظة', assignedTo: 'المندوب المعيّن', by: 'بواسطة', readOnly: 'عرض فقط — لا يمكن تغييره من هنا',
+    accountReasonPrompt: 'السبب (يظهر للمستخدم ويُسجَّل)',
   },
   fr: {
     login: 'Connexion', email: 'E-mail', password: 'Mot de passe', name: 'Nom complet',
@@ -97,6 +112,21 @@ const T = {
     oranOnly: 'Oran uniquement', needLogin: 'Connectez-vous d’abord', wrongLogin: 'E-mail ou mot de passe incorrect',
     pendingApproval: 'Votre compte attend l’approbation de l’admin', chooseOnMap: 'Cliquez sur la carte pour placer le client',
     shopGps: 'Position GPS exacte de la boutique — obligatoire à Oran', confirm: 'Confirmer',
+    // ADMIN-PORT keys
+    shop: 'Boutique', orderDetail: 'Détails de la commande', timeline: 'Historique', reason: 'Motif',
+    rejectReason: 'Motif du refus', rejectPrompt: 'Motif du refus (visible par la boutique)',
+    viewDocs: 'Voir les documents', reassign: 'Réassigner', adminCancel: 'Annuler (admin)',
+    cancelReasonPrompt: 'Motif d’annulation (visible par la boutique et le livreur)',
+    closeTicket: 'Fermer le ticket', markAllRead: 'Tout marquer lu', markRead: 'Marquer lu',
+    pricing: 'Tarifs', perKm: 'DA / km', minDelivery: 'Minimum livraison',
+    deliveredAt: 'Livré le', searchPlaceholder: 'N° de commande ou téléphone du client…',
+    prevPage: 'Préc.', nextPage: 'Suiv.', page: 'Page',
+    pickCourier: 'Choisir un livreur', noCourier: 'Aucun livreur en ligne',
+    confirmCancelOrder: 'Confirmer l’annulation de cette commande ?',
+    totalRewards: 'Total récompenses', firstWeekReward: 'Bonus première semaine',
+    referralRewards: 'Bonus parrainage', createdAt: 'Créée le', kind: 'Type', at: 'Date',
+    note: 'Note', assignedTo: 'Livreur assigné', by: 'par', readOnly: 'Lecture seule — non modifiable ici',
+    accountReasonPrompt: 'Motif (visible par l’utilisateur et enregistré)',
   },
 };
 const t = (k) => (T[LANG] && T[LANG][k]) || T.ar[k] || k;
@@ -299,11 +329,15 @@ function registerForm() {
 // ================= SHARED: notifications / support / account =================
 async function notifView() {
   const d = await api('/api/notifications');
-  app.innerHTML = `<h1>${t('notifications')} (${d.unread})</h1>` + (d.items.length ? d.items.map(n => `
+  // ADMIN-PORT (k): bulk mark-all-read + the per-item button now says what
+  // it does (it was mislabelled t('close') — it marks read, it closes nothing).
+  app.innerHTML = `<h1>${t('notifications')} (${d.unread})</h1>
+  ${d.unread ? `<div class="row" style="margin-bottom:12px"><button class="btn" onclick="markAllRead()">${t('markAllRead')}</button></div>` : ''}` + (d.items.length ? d.items.map(n => `
     <div class="card"><b>${esc(n.title)}</b><p>${esc(n.body)}</p><p class="muted">${dt(n.created_at)}</p>
-    <button class="btn ghost small" onclick="markRead('${n.id}')">${t('close')}</button></div>`).join('') : `<p class="muted">${t('noData')}</p>`);
+    <button class="btn ghost small" onclick="markRead('${n.id}')">${t('markRead')}</button></div>`).join('') : `<p class="muted">${t('noData')}</p>`);
 }
 window.markRead = async (id) => { await api(`/api/notifications/${id}/read`, 'POST'); notifView(); };
+window.markAllRead = async () => { await api('/api/notifications/read-all', 'POST'); notifView(); };
 
 async function supportView() {
   const d = await api('/api/support/tickets');
@@ -317,13 +351,18 @@ async function supportView() {
 }
 window.ticketOpen = async (id) => {
   const d = await api(`/api/support/tickets/${id}/messages`);
+  const canClose = d.ticket.status === 'open' && (ME.user.role === 'admin' || d.ticket.user_id === ME.user.id);
   app.innerHTML = `<h1>${esc(d.ticket.subject)}</h1>${pill(d.ticket.status)}
   <div class="card">${d.messages.map(m => `<p><b>${esc(m.sender_role)}:</b> ${esc(m.body)} <span class="muted">${dt(m.at)}</span></p>`).join('') || `<p class="muted">${t('noData')}</p>`}</div>
   <form id="f-reply"><label>${t('message')}</label><textarea name="body" rows="3" required></textarea>
   <button class="btn" style="margin-top:10px">${t('send')}</button></form>
+  ${canClose ? `<button class="btn ghost" onclick="closeTicket('${id}')">${t('closeTicket')}</button> ` : ''}
   <button class="btn ghost" onclick="supportView()">${t('back')}</button>`;
   $('#f-reply').onsubmit = async (e) => { e.preventDefault(); await api(`/api/support/tickets/${id}/messages`, 'POST', { body: new FormData(e.target).get('body') }); ticketOpen(id); };
 };
+// ADMIN-PORT (h): close-ticket button — admin or ticket owner (the API
+// enforces the same rule; previously the button did not exist at all).
+window.closeTicket = async (id) => { await api(`/api/support/tickets/${id}/close`, 'POST'); supportView(); };
 
 function accountView() {
   const u = ME.user;
@@ -498,8 +537,10 @@ async function courierRewards() {
 
 // ================= ADMIN =================
 function adminNav() {
+  // ADMIN-PORT (k): notifications reachable from the nav (the view existed
+  // but no nav button set VIEW to 'notif'); rewards + pricing sections added.
   return `<div class="nav">
-    ${[['home', t('home')], ['orders', t('orders')], ['map', t('map')], ['shops', t('shops')], ['couriers', t('couriers')], ['finance', t('finance')], ['support', t('support')], ['accounts', t('accounts')], ['backups', t('backups')], ['errors', t('errors')], ['audit', t('audit')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" onclick="go('${v}')">${l}</button>`).join('')}
+    ${[['home', t('home')], ['orders', t('orders')], ['map', t('map')], ['shops', t('shops')], ['couriers', t('couriers')], ['finance', t('finance')], ['rewards', t('rewards')], ['pricing', t('pricing')], ['notif', t('notifications')], ['support', t('support')], ['accounts', t('accounts')], ['backups', t('backups')], ['errors', t('errors')], ['audit', t('audit')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" onclick="go('${v}')">${l}</button>`).join('')}
   </div>`;
 }
 async function adminHome() {
@@ -520,16 +561,95 @@ async function adminHome() {
     <button class="btn ghost small" onclick="ticketOpen('${x.id}')">${t('open')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
   ${a.lowAcceptanceCouriers.map(c => `<div class="card"><b>${esc(c.name)}</b> — ${t('acceptance')}: ${c.acceptance_rate}%</div>`).join('')}`;
 }
+// ADMIN-PORT (b)(c): orders list state — status filter, search text and
+// the real page number (the old code was hard-wired to page=1).
+let ADMIN_ORDERS = { page: 1, status: '', search: '' };
+const ORDER_STATUSES = ['', 'pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer', 'delivered', 'rejected', 'cancelled'];
 async function adminOrders() {
-  const d = await api('/api/admin/orders?page=1');
+  const q = new URLSearchParams({ page: ADMIN_ORDERS.page });
+  if (ADMIN_ORDERS.status) q.set('status', ADMIN_ORDERS.status);
+  if (ADMIN_ORDERS.search) q.set('search', ADMIN_ORDERS.search);
+  const d = await api(`/api/admin/orders?${q}`);
+  const pages = Math.max(1, Math.ceil((d.total || d.items.length) / 20));
   app.innerHTML = `${adminNav()}<h1>${t('orders')}</h1>
+  <div class="card"><div class="row" style="flex-wrap:wrap">
+    ${ORDER_STATUSES.map(s => `<button class="btn ${ADMIN_ORDERS.status === s ? '' : 'ghost'} small" onclick="adminOrderFilter('${s}')">${s ? esc(s) : t('all')}</button>`).join('')}
+  </div>
+  <div class="row" style="margin-top:10px"><input id="admin-order-search" placeholder="${t('searchPlaceholder')}" value="${esc(ADMIN_ORDERS.search)}" style="flex:1">
+  <button class="btn small" onclick="adminOrderSearch()">${t('search')}</button></div></div>
   <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('customer')}</th><th>${t('total')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
-  ${d.items.map(o => `<tr><td>${esc(o.number)}</td><td>${esc(o.customer_name || '—')} · ${esc(o.customer_commune || '')}</td><td>${fmt(o.total_amount)}</td><td>${pill(o.status)}</td>
+  ${d.items.map(o => `<tr><td><a href="#" onclick="event.preventDefault();adminOrderDetail('${o.id}')">${esc(o.number)}</a></td><td>${esc(o.customer_name || '—')} · ${esc(o.customer_commune || '')}</td><td>${fmt(o.total_amount)}</td><td>${pill(o.status)}</td>
   <td>${o.status === 'pending_admin' ? `<button class="btn small" onclick="adminDecide('${o.id}',true)">${t('approve')}</button> <button class="btn ghost small" onclick="adminDecide('${o.id}',false)">${t('reject')}</button>` : ''}
-  ${o.status === 'searching' ? `<button class="btn blue small" onclick="adminAssign('${o.id}')">${t('autoAssign')}</button>` : ''}</td></tr>`).join('')}</table></div>`;
+  ${o.status === 'searching' ? `<button class="btn blue small" onclick="adminAssign('${o.id}')">${t('autoAssign')}</button>` : ''}
+  <button class="btn ghost small" onclick="adminOrderDetail('${o.id}')">${t('open')}</button></td></tr>`).join('')}</table>
+  <div class="row" style="margin-top:10px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} onclick="adminOrderPage(${ADMIN_ORDERS.page - 1})">${t('prevPage')}</button>
+  <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${d.total ?? d.items.length})</span>
+  <button class="btn ghost small" ${ADMIN_ORDERS.page >= pages ? 'disabled' : ''} onclick="adminOrderPage(${ADMIN_ORDERS.page + 1})">${t('nextPage')}</button></div></div>`;
 }
-window.adminDecide = async (id, ok) => { await api(`/api/admin/orders/${id}/decide`, 'POST', { approve: ok }); adminOrders(); };
-window.adminAssign = async (id) => { try { const d = await api(`/api/admin/orders/${id}/assign`, 'POST', {}); alert(d.courier || 'OK'); adminOrders(); } catch (e) { alert(e.message); } };
+window.adminOrderFilter = (s) => { ADMIN_ORDERS.status = s; ADMIN_ORDERS.page = 1; adminOrders(); };
+window.adminOrderSearch = () => { ADMIN_ORDERS.search = $('#admin-order-search').value.trim(); ADMIN_ORDERS.page = 1; adminOrders(); };
+window.adminOrderPage = (p) => { ADMIN_ORDERS.page = Math.max(1, p); adminOrders(); };
+// ADMIN-PORT (a): order-detail view — full order, timeline, amounts,
+// courier, customer, and the reject/cancel reason when there is one.
+window.adminOrderDetail = async (id) => {
+  const d = await api(`/api/admin/orders/${id}`);
+  const o = d.order;
+  const active = ['pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer'].includes(o.status);
+  app.innerHTML = `${adminNav()}<h1>${esc(o.number)} ${pill(o.status)}</h1>
+  <div class="card"><dl class="kv">
+    <dt>${t('customer')}</dt><dd>${esc(o.customer_name)} ${esc(o.customer_surname || '')} — <a href="tel:${esc(o.customer_phone)}">${esc(o.customer_phone)}</a></dd>
+    <dt>${t('address')}</dt><dd>${esc(o.customer_address)}, ${esc(o.customer_commune)}</dd>
+    <dt>${t('shop')}</dt><dd>${esc(o.trade_name)} — ${esc(o.shop_address)}${o.shop_phone ? ` · <a href="tel:${esc(o.shop_phone)}">${esc(o.shop_phone)}</a>` : ''}</dd>
+    <dt>${t('food')}</dt><dd>${fmt(o.food_amount)}</dd>
+    <dt>${t('delivery')}</dt><dd>${fmt(o.delivery_amount)} (${o.distance_km} ${t('km')})</dd>
+    <dt>${t('total')}</dt><dd>${fmt(o.total_amount)}</dd>
+    ${o.delivery_code ? `<dt>${t('deliveryCode')}</dt><dd><b>${esc(o.delivery_code)}</b></dd>` : ''}
+    <dt>${t('createdAt')}</dt><dd>${dt(o.created_at)}</dd>
+    ${o.delivered_at ? `<dt>${t('deliveredAt')}</dt><dd>${dt(o.delivered_at)}</dd>` : ''}
+    ${o.reject_reason ? `<dt>${t('rejectReason')}</dt><dd><b>${esc(o.reject_reason)}</b></dd>` : ''}
+    ${o.courier_name ? `<dt>${t('assignedTo')}</dt><dd>${esc(o.courier_name)} (${esc(o.courier_vehicle || '')}) · <a href="tel:${esc(o.courier_phone)}">${esc(o.courier_phone)}</a>${o.courier_location_at ? ` · GPS ${dt(o.courier_location_at)}` : ''}</dd>` : ''}
+  </dl>
+  <h3>${t('timeline')}</h3><ul class="timeline">${o.events.map(e => `<li class="done"><b>${esc(e.status)}</b> <span class="muted">${dt(e.at)}</span>${e.note ? `<br>${esc(e.note)}` : ''}</li>`).join('')}</ul>
+  <div class="row" style="flex-wrap:wrap">
+  ${o.status === 'pending_admin' ? `<button class="btn" onclick="adminDecide('${o.id}',true)">${t('approve')}</button> <button class="btn ghost" onclick="adminDecide('${o.id}',false)">${t('reject')}</button>` : ''}
+  ${o.status === 'searching' ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" onclick="adminAssignPicked('${o.id}')">${t('assign')}</button> <button class="btn blue" onclick="adminAssign('${o.id}')">${t('autoAssign')}</button>` : ''}
+  ${['assigned', 'arrived_shop'].includes(o.status) ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" onclick="adminReassignPicked('${o.id}')">${t('reassign')}</button>` : ''}
+  ${active ? `<button class="btn ghost" onclick="adminCancelOrder('${o.id}')">${t('adminCancel')}</button>` : ''}
+  <button class="btn ghost" onclick="adminOrders()">${t('back')}</button>
+  </div></div>`;
+  const sel = $('#pick-courier');
+  if (sel) {
+    try {
+      const c = await api(`/api/admin/couriers/online?orderId=${o.id}`);
+      sel.innerHTML = `<option value="">${t('pickCourier')}</option>` + c.items.map(x => `<option value="${x.id}">${esc(x.name)} — ${esc(x.vehicle)}${x.distance_km != null ? ` · ${x.distance_km} ${t('km')}` : ''} · ${esc(x.phone)}</option>`).join('');
+      if (!c.items.length) sel.innerHTML = `<option value="">${t('noCourier')}</option>`;
+    } catch { sel.innerHTML = `<option value="">${t('noCourier')}</option>`; }
+  }
+};
+window.adminDecide = async (id, ok) => {
+  // ADMIN-PORT (d): reject asks for the reason the shop will be told.
+  let reason = '';
+  if (!ok) { reason = prompt(t('rejectPrompt'), '') || ''; }
+  await api(`/api/admin/orders/${id}/decide`, 'POST', { approve: ok, reason });
+  if ($('#pick-courier')) adminOrderDetail(id); else adminOrders();
+};
+window.adminAssign = async (id) => { try { const d = await api(`/api/admin/orders/${id}/assign`, 'POST', {}); alert(d.courier || 'OK'); adminOrderDetail(id); } catch (e) { alert(e.message); } };
+window.adminAssignPicked = async (id) => {
+  const cid = $('#pick-courier')?.value;
+  if (!cid) return alert(t('pickCourier'));
+  try { const d = await api(`/api/admin/orders/${id}/assign`, 'POST', { courierId: cid }); alert(d.courier || 'OK'); adminOrderDetail(id); } catch (e) { alert(e.message); }
+};
+window.adminReassignPicked = async (id) => {
+  const cid = $('#pick-courier')?.value;
+  if (!cid) return alert(t('pickCourier'));
+  try { const d = await api(`/api/admin/orders/${id}/reassign`, 'POST', { courierId: cid }); alert(d.courier || 'OK'); adminOrderDetail(id); } catch (e) { alert(e.message); }
+};
+window.adminCancelOrder = async (id) => {
+  const reason = prompt(t('cancelReasonPrompt'), '');
+  if (reason === null) return;
+  if (!confirm(t('confirmCancelOrder'))) return;
+  try { await api(`/api/admin/orders/${id}/cancel`, 'POST', { reason }); adminOrderDetail(id); } catch (e) { alert(e.message); }
+};
 async function adminMap() {
   const d = await api('/api/admin/map');
   app.innerHTML = `${adminNav()}<h1>${t('map')} — Oran</h1>
@@ -564,9 +684,46 @@ async function adminAccounts() {
     ${u.status !== 'rejected' ? `<button class="btn ghost small" onclick="adminAccount('${u.id}','reject')">${t('reject')}</button>` : ''}
     ${u.status !== 'suspended' ? `<button class="btn ghost small" onclick="adminAccount('${u.id}','suspend')">${t('suspend')}</button>` : ''}
     ${u.status === 'suspended' ? `<button class="btn small" onclick="adminAccount('${u.id}','activate')">${t('activate')}</button>` : ''}
+    ${role === 'courier' ? `<button class="btn ghost small" onclick="adminDocuments('${u.id}','${esc(u.name)}')">${t('viewDocs')}</button>` : ''}
   </div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
-window.adminAccount = async (id, action) => { await api(`/api/admin/accounts/${id}/decide`, 'POST', { action }); adminAccounts(); };
+window.adminAccount = async (id, action) => {
+  // ADMIN-PORT (l): reject/suspend ask for the reason the user will be told.
+  let reason = '';
+  if (action === 'reject' || action === 'suspend') { reason = prompt(t('accountReasonPrompt'), '') || ''; }
+  await api(`/api/admin/accounts/${id}/decide`, 'POST', { action, reason }); adminAccounts();
+};
+// ADMIN-PORT (g): document viewer — the courier's verification photos,
+// served by /api/files/:name (admin-only). Merchants have no documents.
+window.adminDocuments = async (userId, name) => {
+  const d = await api(`/api/admin/accounts/${userId}/documents`);
+  app.innerHTML = `${adminNav()}<h1>${t('documents')} — ${esc(name)}</h1>
+  ${d.documents.length ? `<div class="grid c2">${d.documents.map(x => `<div class="card"><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<p class="muted">${t('noData')}</p>`}
+  <button class="btn ghost" onclick="adminAccounts()">${t('back')}</button>`;
+};
+// ADMIN-PORT (i): rewards view, read-only — per-courier totals + every row.
+async function adminRewards() {
+  const d = await api('/api/admin/rewards');
+  app.innerHTML = `${adminNav()}<h1>${t('rewards')}</h1>
+  <div class="grid c3"><div class="card stat"><b>${fmt(d.grand_total)}</b><span>${t('totalRewards')}</span></div>
+  <div class="card stat"><b>${d.perCourier.length}</b><span>${t('couriers')}</span></div>
+  <div class="card stat"><b>${d.total}</b><span>${t('rewards')}</span></div></div>
+  <div class="card"><table><tr><th>${t('couriers')}</th><th>${t('referralRewards')}</th><th>${t('firstWeekReward')}</th><th>${t('total')}</th></tr>
+  ${d.perCourier.map(c => `<tr><td>${esc(c.courier_name)} · ${esc(c.courier_phone)}</td><td>${fmt(c.referral_amount)} (${c.referral_count})</td><td>${c.first_week_orders}/10 — ${c.first_week_reward ? fmt(c.first_week_reward) : '—'}</td><td>${fmt(c.total_amount)}</td></tr>`).join('')}</table></div>
+  <div class="card"><table><tr><th>${t('couriers')}</th><th>${t('kind')}</th><th>${t('amount')}</th><th>${t('at')}</th></tr>
+  ${d.items.map(r => `<tr><td>${esc(r.courier_name)}</td><td>${esc(r.kind)}</td><td>${fmt(r.amount)}</td><td>${dt(r.at)}</td></tr>`).join('')}</table></div>`;
+}
+// ADMIN-PORT (j): pricing, READ-ONLY display — the price is a hardcoded
+// constant (55 DZD/km, min 250 DZD) and cannot be changed from this screen.
+async function adminPricing() {
+  const d = await api('/api/admin/pricing');
+  app.innerHTML = `${adminNav()}<h1>${t('pricing')}</h1>
+  <div class="card"><dl class="kv">
+    <dt>${t('delivery')}</dt><dd><b>${d.per_km} ${t('perKm')}</b></dd>
+    <dt>${t('minDelivery')}</dt><dd><b>${fmt(d.min_delivery)}</b></dd>
+    <dt>Formula</dt><dd>max(${fmt(d.min_delivery)}, round(km × ${d.per_km}))</dd>
+  </dl><p class="muted">${t('readOnly')}</p></div>`;
+}
 async function adminFinance() {
   const d = await api('/api/admin/finance');
   app.innerHTML = `${adminNav()}<h1>${t('finance')}</h1>
@@ -619,7 +776,7 @@ async function adminErrors() {
 async function adminAudit() {
   const d = await api('/api/admin/audit-log');
   app.innerHTML = `${adminNav()}<h1>${t('audit')}</h1>
-  ${d.items.map(e => `<div class="card"><b>${esc(e.action)}</b> ${esc(e.target)} <span class="muted">${esc(e.details)} · ${dt(e.at)}</span></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  ${d.items.map(e => `<div class="card"><b>${esc(e.action)}</b> ${esc(e.target)} <span class="muted">${esc(e.details)} · ${e.user_name ? esc(e.user_name) + ' (' + esc(e.user_email || '') + ') · ' : ''}${dt(e.at)}</span></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
 }
 
 // ================= ROUTER =================
@@ -655,6 +812,8 @@ async function render() {
     if (VIEW === 'map') return adminMap();
     if (VIEW === 'shops' || VIEW === 'couriers' || VIEW === 'accounts') return adminAccounts();
     if (VIEW === 'finance') return adminFinance();
+    if (VIEW === 'rewards') return adminRewards();
+    if (VIEW === 'pricing') return adminPricing();
     if (VIEW === 'backups') return adminBackups();
     if (VIEW === 'errors') return adminErrors();
     if (VIEW === 'audit') return adminAudit();
