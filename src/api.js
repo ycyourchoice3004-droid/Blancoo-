@@ -6,7 +6,7 @@ import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, make
 import { audit, nextOrderNumber } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail } from './mail.js';
-import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot } from './backup.js';
+import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, sha256File } from './backup.js';
 
 const SESSION_DAYS = 7;
 const DUMMY_HASH = hashPassword('dummy-password-for-timing');
@@ -1143,6 +1143,17 @@ export async function handleApi(db, req, res, url) {
         if (!fs.existsSync(full)) return err(res, 404, 'NOT_FOUND', 'Backup file not found on disk');
         recordSecurityEvent(db, source, 'backup_download', me.email);
         const data = fs.readFileSync(full);
+        // Phase 2 hardening: never serve a backup whose bytes no longer
+        // match the SHA-256 recorded at write time — a silently corrupted
+        // file must be refused (409), not exported as if it were good.
+        if (row.sha256) {
+          let actual = null;
+          try { actual = sha256File(full); } catch { /* unreadable */ }
+          if (actual !== row.sha256) {
+            console.error(`[backup] download refused: sha256 mismatch for ${filename} (stored ${row.sha256}, actual ${actual || 'unreadable'})`);
+            return err(res, 409, 'BACKUP_CORRUPT', 'Backup file on disk does not match its recorded checksum');
+          }
+        }
         res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"`, 'Content-Length': data.length });
         return res.end(data);
       }
