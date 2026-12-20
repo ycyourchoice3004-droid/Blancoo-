@@ -10,7 +10,7 @@ let VIEW = 'home';
 const T = {
   ar: {
     login: 'تسجيل الدخول', email: 'البريد الإلكتروني', password: 'كلمة السر', name: 'الاسم الكامل',
-    phone: 'رقم الهاتف', register: 'إنشاء حساب', forgot: 'نسيت كلمة السر؟', logout: 'خروج',
+    phone: 'رقم الهاتف', register: 'إنشاء حساب', forgot: 'نسيت كلمة السر؟', logout: 'تسجيل الخروج',
     merchant: 'محل', courier: 'مندوب', admin: 'الإدارة',
     home: 'الرئيسية', orders: 'الطلبات', newOrder: 'طلب جديد', wallet: 'المحفظة', customers: 'الزبائن',
     notifications: 'الإشعارات', support: 'الدعم', account: 'حسابي', map: 'الخريطة', shops: 'المحلات',
@@ -80,6 +80,29 @@ const T = {
     payShop: 'دفع للمحل', keepFee: 'تحصيل رسم Blancoo', recordPayment: 'تسجيل دفعة',
     settlementOps: 'سجل العمليات', noDiscrepancy: 'لا يوجد فرق — السجل مطابق للطلبات المسلَّمة',
     discrepancy: 'فرق مالي', missingSettlement: 'طلب مسلَّم بلا تسوية',
+    // ADMIN REDESIGN (20 Dec 2026) — model chrome labels
+    liveOps: 'تشغيل وهران — مباشر', dashTitle: 'تشغيل وهران اليوم',
+    sectionsTitle: 'أقسام الإدارة — كل قسم لوحده', openSection: 'فتح القسم', more: 'المزيد',
+    mapCouriers: 'خريطة المندوبين', currentOrders: 'الطلبات الحالية', profits: 'الأرباح',
+    newShops: 'طلبات محلات جديدة', quickSupport: 'دعم سريع', people: 'المندوبون والمحلات',
+    loginHero: 'إدارة توصيل وهران، من مكان واحد.',
+    loginHeroSub: 'الطلبات والمحلات والمندوبون والمالية — واضحة، مرتبة، وسهلة المتابعة يوماً بيوم.',
+    loginFoot: 'البيانات من الخادم المشترك Blancoo Hub — وهران فقط (8 بلديات).',
+    shopAmount: 'مبلغ المحل', deliveryAmount: 'مبلغ التوصيل',
+    descNotif: 'تذاكر مفتوحة تحتاج انتباه الإدارة.',
+    descMap: 'مواقع المندوبين من GPS حقيقي محفوظ في الخادم فقط.',
+    descOrders: 'راجع الطلبات، اقبلها أو عيّن مندوباً.',
+    descFinance: 'مبلغ المحل، مبلغ التوصيل، ومبلغ Blancoo.',
+    descShops: 'راجع السجل التجاري قبل قبول محل جديد.',
+    descSupport: 'رسائل دعم مفتوحة من المحلات والمندوبين.',
+    descAccounts: 'قبول الحسابات ومتابعتها وتعليقها.',
+    descRewards: 'مكافآت المندوبين: الأسبوع الأول والدعوة.',
+    st_pending_admin: 'جديد', st_searching: 'جاه طلب', st_assigned: 'تم تعيين مندوب',
+    st_arrived_shop: 'عند المحل', st_picked_up: 'استُلم', st_arrived_customer: 'عند الزبون',
+    st_delivered: 'تم التسليم', st_rejected: 'رفضته الإدارة', st_cancelled: 'ملغى',
+    st_pending: 'بانتظار القبول', st_approved: 'مقبول', st_active: 'مفعّل', st_suspended: 'معلّق',
+    st_open: 'مفتوح', st_closed: 'مغلق', st_paid: 'مدفوع', st_partial: 'جزئي', st_unpaid: 'غير مدفوع',
+    st_green: 'متصل', st_blue: 'في طلب', st_amber: 'GPS قديم', st_grey: 'غير متصل',
   },
   fr: {
     login: 'Connexion', email: 'E-mail', password: 'Mot de passe', name: 'Nom complet',
@@ -153,6 +176,29 @@ const T = {
     payShop: 'Payer la boutique', keepFee: 'Encaisser le frais Blancoo', recordPayment: 'Enregistrer un paiement',
     settlementOps: 'Journal des opérations', noDiscrepancy: 'Aucun écart — le registre correspond aux commandes livrées',
     discrepancy: 'Écart financier', missingSettlement: 'Commande livrée sans règlement',
+    // ADMIN REDESIGN (20 Dec 2026) — model chrome labels
+    liveOps: 'Oran — en direct', dashTitle: 'Oran aujourd’hui',
+    sectionsTitle: 'Sections de l’administration — chacune à part', openSection: 'Ouvrir la section', more: 'Plus',
+    mapCouriers: 'Carte des livreurs', currentOrders: 'Commandes en cours', profits: 'Bénéfices',
+    newShops: 'Nouvelles boutiques', quickSupport: 'Support rapide', people: 'Livreurs et boutiques',
+    loginHero: 'Gérez les livraisons d’Oran, depuis un seul endroit.',
+    loginHeroSub: 'Commandes, boutiques, livreurs et finances — clairs, rangés et faciles à suivre jour après jour.',
+    loginFoot: 'Données du serveur partagé Blancoo Hub — Oran uniquement (8 communes).',
+    shopAmount: 'Montant boutique', deliveryAmount: 'Montant livraison',
+    descNotif: 'Tickets ouverts qui demandent l’attention de l’admin.',
+    descMap: 'Positions des livreurs, GPS réel enregistré sur le serveur uniquement.',
+    descOrders: 'Vérifiez les commandes, acceptez ou assignez un livreur.',
+    descFinance: 'Montant boutique, montant livraison et montant Blancoo.',
+    descShops: 'Vérifiez le registre de commerce avant d’accepter une boutique.',
+    descSupport: 'Messages de support ouverts des boutiques et livreurs.',
+    descAccounts: 'Accepter, suivre et suspendre les comptes.',
+    descRewards: 'Récompenses des livreurs : première semaine et parrainage.',
+    st_pending_admin: 'Nouvelle', st_searching: 'Recherche livreur', st_assigned: 'Livreur assigné',
+    st_arrived_shop: 'Chez la boutique', st_picked_up: 'Récupérée', st_arrived_customer: 'Chez le client',
+    st_delivered: 'Livrée', st_rejected: 'Refusée par l’admin', st_cancelled: 'Annulée',
+    st_pending: 'En attente', st_approved: 'Approuvée', st_active: 'Actif', st_suspended: 'Suspendu',
+    st_open: 'Ouvert', st_closed: 'Fermé', st_paid: 'Payée', st_partial: 'Partielle', st_unpaid: 'Non payée',
+    st_green: 'En ligne', st_blue: 'En course', st_amber: 'GPS ancien', st_grey: 'Hors ligne',
   },
 };
 const t = (k) => (T[LANG] && T[LANG][k]) || T.ar[k] || k;
@@ -181,8 +227,22 @@ async function fileToB64(file) {
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
   return btoa(bin);
 }
-const STATUS_PILL = { pending_admin: 'orange', searching: 'blue', assigned: 'blue', arrived_shop: 'blue', picked_up: 'blue', arrived_customer: 'blue', delivered: 'green', rejected: 'red', cancelled: 'grey', pending: 'orange', approved: 'green', active: 'green', suspended: 'red', open: 'orange', closed: 'grey' };
-const pill = (s) => `<span class="pill ${STATUS_PILL[s] || ''}">${esc(s)}</span>`;
+// ADMIN REDESIGN (20 Dec 2026): model badge system — pill + 6px dot.
+// Statuses are labelled in the UI language (st_* i18n keys); a status with
+// no label falls back to its raw code, never to an invented label.
+const STATUS_BADGE = {
+  pending_admin: 'b-new', searching: 'b-assigned', assigned: 'b-assigned',
+  arrived_shop: 'b-picked', picked_up: 'b-picked', arrived_customer: 'b-delivering',
+  delivered: 'b-delivered', rejected: 'b-rejected', cancelled: 'b-cancelled',
+  pending: 'b-delivering', approved: 'b-delivered', active: 'b-delivered',
+  suspended: 'b-rejected', open: 'b-delivering', closed: 'b-cancelled',
+  paid: 'b-delivered', partial: 'b-delivering', unpaid: 'b-new',
+  green: 'b-delivered', blue: 'b-assigned', amber: 'b-delivering', grey: 'b-cancelled',
+};
+const pill = (s) => {
+  const label = (T[LANG] && T[LANG]['st_' + s]) || T.ar['st_' + s] || s;
+  return `<span class="badge ${STATUS_BADGE[s] || 'b-cancelled'}">${esc(label)}</span>`;
+};
 
 // ---- API helper (sends CSRF token on state-changing calls) ----
 async function api(path, method = 'GET', body = null) {
@@ -201,6 +261,45 @@ function setLang(l) { LANG = l; localStorage.setItem('blancoo-lang', l); documen
 $('#lang').value = LANG;
 $('#lang').onchange = (e) => setLang(e.target.value);
 $('#logout-btn').onclick = async () => { await api('/api/logout', 'POST'); ME = null; render(); };
+// ADMIN REDESIGN (20 Dec 2026): top-bar search wires into the EXISTING
+// admin orders search (order number / customer phone only — the same
+// capability as the orders view). The box is shown for the admin role
+// only (see render()); other roles never see a dead control.
+$('#top-search-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!ME || ME.user.role !== 'admin') return;
+  ADMIN_ORDERS.search = $('#top-search').value.trim();
+  ADMIN_ORDERS.page = 1;
+  go('orders');
+});
+// ADMIN REDESIGN: nav pill counts — real stats/alerts only, filled by
+// render()'s fire-and-forget fetch. A count with no data yet stays hidden;
+// nothing is ever invented. toggleMore opens the المزيد overflow menu.
+const NAV_COUNTS = {};
+window.toggleMore = () => { const p = $('#more-pop'); if (p) p.hidden = !p.hidden; };
+function updateNavCounts(stats, alerts) {
+  if (stats) {
+    NAV_COUNTS.map = stats.couriersOnline;
+    NAV_COUNTS.orders = stats.pendingOrders;
+    NAV_COUNTS.shops = stats.shopsPending;
+    NAV_COUNTS.accounts = stats.couriersPending;
+  }
+  if (alerts) { NAV_COUNTS.notif = alerts.tickets.length; NAV_COUNTS.support = alerts.tickets.length; }
+  for (const [k, v] of Object.entries(NAV_COUNTS)) {
+    const el = document.querySelector(`[data-nav-count="${k}"]`);
+    if (!el) continue;
+    el.textContent = v;
+    el.hidden = !v;
+  }
+  const bell = $('#bell-count');
+  if (bell && NAV_COUNTS.notif != null) { bell.textContent = NAV_COUNTS.notif; bell.hidden = !NAV_COUNTS.notif; }
+}
+function refreshTopNav() {
+  if (!ME) return;
+  if (ME.user.role === 'admin') adminNav();
+  else if (ME.user.role === 'merchant') merchantNav();
+  else courierNav();
+}
 document.documentElement.lang = LANG;
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
 
@@ -230,17 +329,33 @@ function showMsg(id, text, ok = false) {
 function authView() {
   $('#logout-btn').style.display = 'none';
   $('#brand-sub').textContent = 'BLANCOO';
+  $('#brand-live').style.display = 'none';
+  $('#top-search-form').style.display = 'none';
+  $('#bell-btn').style.display = 'none';
+  $('#topnav').innerHTML = '';
+  document.body.classList.add('login-page');
+  // ADMIN REDESIGN: model login — full-screen hero image + centred white
+  // card. Only markup/classes change: the login / register / setup / 2FA
+  // flow below is byte-identical in behaviour.
   app.innerHTML = `
-  <div class="auth"><div class="logo"><div class="brand">Blancoo</div><div class="sub">ORAN · ${t('oranOnly').toUpperCase()}</div></div>
-  <div class="card">
-    <div class="tabs">
-      <button class="on" id="tab-login">${t('login')}</button>
-      <button id="tab-register">${t('register')}</button>
-      <button id="tab-setup" style="display:none">${t('setupTitle')}</button>
-    </div>
-    <div id="auth-msg"></div>
-    <div id="auth-body"></div>
-  </div></div>`;
+  <section class="login-view">
+    <img class="login-bg" src="/blancoo-admin-hero.webp" alt="Blancoo — Oran">
+    <div class="login-shade" aria-hidden="true"></div>
+    <div class="login-center"><div class="login-card">
+      <div class="wordmark" dir="ltr"><span class="speed" aria-hidden="true"><i></i><i></i><i></i></span>Blancoo</div>
+      <div class="admin-sub" dir="ltr">ADMINISTRATION</div>
+      <h1>${t('loginHero')}</h1>
+      <p class="hero-sub">${t('loginHeroSub')}</p>
+      <div class="tabs">
+        <button class="on" id="tab-login">${t('login')}</button>
+        <button id="tab-register">${t('register')}</button>
+        <button id="tab-setup" style="display:none">${t('setupTitle')}</button>
+      </div>
+      <div id="auth-msg"></div>
+      <div id="auth-body"></div>
+      <div class="login-foot">${t('loginFoot')}</div>
+    </div></div>
+  </section>`;
   api('/api/setup-needed').then(d => { if (d.needed) $('#tab-setup').style.display = ''; }).catch(() => {});
   $('#tab-login').onclick = () => { $$('.tabs button').forEach(b => b.classList.remove('on')); $('#tab-login').classList.add('on'); loginForm(); };
   $('#tab-register').onclick = () => { $$('.tabs button').forEach(b => b.classList.remove('on')); $('#tab-register').classList.add('on'); registerForm(); };
@@ -440,9 +555,13 @@ function accountView() {
 
 // ================= MERCHANT =================
 function merchantNav() {
-  return `<div class="nav">
-    ${[['home', t('home')], ['orders', t('orders')], ['new', t('newOrder')], ['wallet', t('wallet')], ['customers', t('customers')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" ${act('go', v)}>${l}</button>`).join('')}
-  </div>`;
+  // ADMIN REDESIGN: the nav lives in the top bar (row 2, #topnav) now,
+  // not inside the page content. It still returns '' so the ${merchantNav()}
+  // call sites in the views keep working unchanged.
+  const html = [['home', t('home')], ['orders', t('orders')], ['new', t('newOrder')], ['wallet', t('wallet')], ['customers', t('customers')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="tb-item ${VIEW === v ? 'on' : ''}" ${act('go', v)}>${l}</button>`).join('');
+  const nav = $('#topnav');
+  if (nav) nav.innerHTML = html;
+  return '';
 }
 async function merchantHome() {
   const d = await api('/api/shop/stats');
@@ -537,9 +656,11 @@ async function merchantCustomers() {
 
 // ================= COURIER =================
 function courierNav() {
-  return `<div class="nav">
-    ${[['home', t('home')], ['available', t('availableOrders')], ['myorders', t('myOrders')], ['rewards', t('rewards')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" ${act('go', v)}>${l}</button>`).join('')}
-  </div>`;
+  // ADMIN REDESIGN: see merchantNav — nav lives in the top bar (#topnav).
+  const html = [['home', t('home')], ['available', t('availableOrders')], ['myorders', t('myOrders')], ['rewards', t('rewards')], ['notif', t('notifications')], ['support', t('support')], ['account', t('account')]].map(([v, l]) => `<button class="tb-item ${VIEW === v ? 'on' : ''}" ${act('go', v)}>${l}</button>`).join('');
+  const nav = $('#topnav');
+  if (nav) nav.innerHTML = html;
+  return '';
 }
 async function courierHome() {
   const d = await api('/api/courier/stats');
@@ -603,24 +724,62 @@ async function courierRewards() {
 
 // ================= ADMIN =================
 function adminNav() {
-  // ADMIN-PORT (k): notifications reachable from the nav (the view existed
-  // but no nav button set VIEW to 'notif'); rewards + pricing sections added.
-  return `<div class="nav">
-    ${[['home', t('home')], ['orders', t('orders')], ['map', t('map')], ['shops', t('shops')], ['couriers', t('couriers')], ['finance', t('finance')], ['rewards', t('rewards')], ['pricing', t('pricing')], ['notif', t('notifications')], ['support', t('support')], ['accounts', t('accounts')], ['backups', t('backups')], ['errors', t('errors')], ['audit', t('audit')]].map(([v, l]) => `<button class="${VIEW === v ? 'on' : ''}" ${act('go', v)}>${l}</button>`).join('')}
-  </div>`;
+  // ADMIN REDESIGN: model pill nav in the top bar (row 2, #topnav).
+  // All 14 real sections stay reachable: 8 pills in the row + 5 under
+  // المزيد (rewards, pricing, backups, errors, audit). Counts come from
+  // NAV_COUNTS (real /api/admin/stats + /api/admin/alerts only); a count
+  // with no data yet stays hidden, never invented. Alert counts are amber.
+  // The real admin has ONE map view — it stays one view, labelled as the
+  // model's courier map (there is no separate shops map in the real admin).
+  const pillBtn = (v, l, ck, alert) => {
+    const n = ck ? (NAV_COUNTS[ck] || 0) : 0;
+    return `<button class="tb-item${VIEW === v ? ' on' : ''}" ${act('go', v)}>${l}${ck ? `<span class="n${alert ? ' alert' : ''} num" data-nav-count="${ck}"${n ? '' : ' hidden'}>${n}</span>` : ''}</button>`;
+  };
+  const moreViews = ['rewards', 'pricing', 'backups', 'errors', 'audit'];
+  const html =
+    pillBtn('home', t('home')) +
+    pillBtn('notif', t('alerts'), 'notif', true) +
+    pillBtn('map', t('mapCouriers'), 'map', false) +
+    pillBtn('orders', t('currentOrders'), 'orders', true) +
+    pillBtn('finance', t('profits')) +
+    pillBtn('shops', t('newShops'), 'shops', true) +
+    pillBtn('support', t('quickSupport'), 'support', true) +
+    pillBtn('accounts', t('accounts'), 'accounts', true) +
+    `<span class="more-wrap"><button class="tb-item${moreViews.includes(VIEW) ? ' on' : ''}" ${act('toggleMore')}>${t('more')}</button>` +
+    `<span class="more-pop" id="more-pop" hidden>${moreViews.map(v => `<button class="more-item${VIEW === v ? ' on' : ''}" ${act('go', v)}>${t(v)}</button>`).join('')}</span></span>`;
+  const nav = $('#topnav');
+  if (nav) nav.innerHTML = html;
+  return '';
 }
 async function adminHome() {
   const d = await api('/api/admin/stats');
   const a = await api('/api/admin/alerts');
-  app.innerHTML = `${adminNav()}<h1>Blancoo — ${t('admin')}</h1>
-  <div class="grid c4">
-    <div class="card stat"><b>${d.ordersToday}</b><span>${t('todayOrders')}</span></div>
-    <div class="card stat"><b>${d.deliveredToday}</b><span>${t('deliveredToday')}</span></div>
-    <div class="card stat"><b>${d.pendingOrders}</b><span>${t('pendingOrders')}</span></div>
-    <div class="card stat"><b>${d.couriersOnline}</b><span>${t('onlineCouriers')}</span></div>
-    <div class="card stat"><b>${d.shopsPending}</b><span>${t('pendingShops')}</span></div>
-    <div class="card stat"><b>${d.couriersPending}</b><span>${t('pendingCouriers')}</span></div>
-    <div class="card stat"><b>${fmt(d.blancooFees)}</b><span>${t('blancooFees')}</span></div>
+  // ADMIN REDESIGN: model dashboard — title + date, 5 KPI blocks, then
+  // أقسام الإدارة with one card per section. Every number comes from the
+  // two responses above; there is NO "في الطريق" or "ملغاة" KPI because
+  // /api/admin/stats returns no such field, and blancooFees is the
+  // all-time total (labelled رسوم Blancoo, never "مداخيل اليوم").
+  const today = new Date().toLocaleDateString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const kpi = (tile, emoji, label, value) => `<div class="card kpi"><span class="tile ${tile}">${emoji}</span><div><b class="num">${value}</b><span>${label}</span></div></div>`;
+  const section = (view, tile, emoji, label, desc, count, countClass) => `<button class="section-card" ${act('go', view)}><span class="tile ${tile}">${emoji}</span><h3>${label}${count != null ? ` <span class="count-pill num ${countClass || ''}">${count}</span>` : ''}</h3><p>${desc}</p><span class="go">${t('openSection')} ←</span></button>`;
+  app.innerHTML = `${adminNav()}<div class="page-head"><h1>${t('dashTitle')}</h1><p class="muted">${today}</p></div>
+  <div class="kpis">
+    ${kpi('red', '📦', t('todayOrders'), d.ordersToday)}
+    ${kpi('green', '✓', t('deliveredToday'), d.deliveredToday)}
+    ${kpi('amber', '⏳', t('pendingOrders'), d.pendingOrders)}
+    ${kpi('blue', '🛵', t('onlineCouriers'), d.couriersOnline)}
+    ${kpi('violet', '💰', t('blancooFees'), fmt(d.blancooFees))}
+  </div>
+  <h2>${t('sectionsTitle')}</h2>
+  <div class="cards-grid">
+    ${section('notif', 'red', '🔔', t('alerts'), t('descNotif'), a.tickets.length, 'amber')}
+    ${section('map', 'green', '🗺️', t('mapCouriers'), t('descMap'), d.couriersOnline, 'neutral')}
+    ${section('orders', 'blue', '📦', t('currentOrders'), t('descOrders'), d.pendingOrders, 'amber')}
+    ${section('finance', 'violet', '💰', t('profits'), t('descFinance'), null)}
+    ${section('shops', 'amber', '🏪', t('newShops'), t('descShops'), d.shopsPending, 'amber')}
+    ${section('support', 'blue', '💬', t('quickSupport'), t('descSupport'), a.tickets.length, 'amber')}
+    ${section('accounts', 'green', '👥', t('people'), t('descAccounts'), d.shopsPending + d.couriersPending, 'amber')}
+    ${section('rewards', 'red', '🎁', t('rewards'), t('descRewards'), null)}
   </div>
   <h2>${t('alerts')}</h2>
   ${a.tickets.map(x => `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${esc(x.role)} · ${dt(x.created_at)}</span>
@@ -643,8 +802,12 @@ async function adminOrders() {
   </div>
   <div class="row" style="margin-top:10px"><input id="admin-order-search" placeholder="${t('searchPlaceholder')}" value="${esc(ADMIN_ORDERS.search)}" style="flex:1">
   <button class="btn small" ${act('adminOrderSearch')}>${t('search')}</button></div></div>
-  <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('customer')}</th><th>${t('total')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
-  ${d.items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1">${esc(o.number)}</a></td><td>${esc(o.customer_name || '—')} · ${esc(o.customer_commune || '')}</td><td>${fmt(o.total_amount)}</td><td>${pill(o.status)}</td>
+  <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('customer')}</th><th>${t('status')}</th><th>${t('couriers')}</th><th>${t('actions')}</th></tr>
+  ${d.items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted">${dt(o.created_at)}</span></td>
+  <td><b>${esc(o.trade_name)}</b><br><span class="muted">${esc((o.items || []).join(LANG === 'ar' ? '، ' : ', ') || '—')}</span></td>
+  <td>${esc(o.customer_name || '—')}<br><span class="muted" dir="ltr">${esc(o.customer_phone || '')}</span> · ${esc(o.customer_commune || '')}</td>
+  <td>${pill(o.status)}<div class="cell-amounts"><b>${fmt(o.total_amount)}</b><span>${t('food')}: ${fmt(o.food_amount)}</span><span>${t('delivery')}: ${fmt(o.delivery_amount)}</span></div></td>
+  <td>${esc(o.courier_name || '—')}${o.courier_vehicle ? `<br><span class="muted">${esc(o.courier_vehicle)}</span>` : ''}</td>
   <td>${o.status === 'pending_admin' ? `<button class="btn small" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost small" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
   ${o.status === 'searching' ? `<button class="btn blue small" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
   <button class="btn ghost small" ${act('adminOrderDetail', o.id)}>${t('open')}</button></td></tr>`).join('')}</table>
@@ -718,16 +881,22 @@ window.adminCancelOrder = async (id) => {
 };
 async function adminMap() {
   const d = await api('/api/admin/map');
-  app.innerHTML = `${adminNav()}<h1>${t('map')} — Oran</h1>
-  <p class="muted">● <span style="color:green">●</span> online · <span style="color:#2563eb">●</span> on order · <span style="color:#d97706">●</span> GPS stale · <span style="color:grey">●</span> offline</p>
-  <div id="admin-map" class="map"></div><div id="map-detail" style="margin-top:12px"></div>`;
+  // ADMIN REDESIGN: model map — full-bleed, legend in the UI language.
+  // Pin colours are the SERVER's (src/api.js /api/admin/map): green =
+  // online with fresh GPS, blue = on an order, amber = online but GPS
+  // older than 10 min, grey = offline. Shop pins stay one style: the
+  // endpoint returns no open/closed state, so no open/closed colour is
+  // invented. Real GPS only — positions come from the response.
+  app.innerHTML = `${adminNav()}<h1>${t('mapCouriers')} — Oran</h1>
+  <p class="muted map-legend"><span><span class="dot" style="background:#0e9f6e"></span>${t('st_green')}</span><span><span class="dot" style="background:#2563eb"></span>${t('st_blue')}</span><span><span class="dot" style="background:#d97706"></span>${t('st_amber')}</span><span><span class="dot" style="background:#9ca3af"></span>${t('st_grey')}</span><span>🏪 ${t('shops')}</span></p>
+  <div id="admin-map" class="map map-full"></div><div id="map-detail" style="margin-top:12px"></div>`;
   const m = initMap('admin-map');
   if (m) {
     for (const s of d.shops) L.marker([s.lat, s.lng], { icon: L.divIcon({ html: '🏪', className: '', iconSize: [24, 24] }) }).addTo(m).bindPopup(`<b>${esc(s.trade_name)}</b><br>${esc(s.commune)}`);
     for (const c of d.couriers) {
       if (!c.lat) continue;
-      const color = { green: '#16a34a', blue: '#2563eb', amber: '#d97706', grey: '#9ca3af' }[c.color];
-      const mk = L.circleMarker([c.lat, c.lng], { color, fillColor: color, fillOpacity: 0.9, radius: 9 }).addTo(m);
+      const color = { green: '#0e9f6e', blue: '#2563eb', amber: '#d97706', grey: '#9ca3af' }[c.color];
+      const mk = L.circleMarker([c.lat, c.lng], { color: '#fff', weight: 2, fillColor: color, fillOpacity: 0.95, radius: 9 }).addTo(m);
       mk.bindPopup(`<b>${esc(c.name)}</b><br>${esc(c.phone)}<br>${c.color} · GPS ${c.gps_age_sec ?? '—'}s`);
       mk.on('click', () => {
         $('#map-detail').innerHTML = `<div class="card"><h3>${esc(c.name)} ${pill(c.color)}</h3>
@@ -742,7 +911,14 @@ async function adminAccounts() {
   const role = VIEW === 'shops' ? 'merchant' : VIEW === 'couriers' ? 'courier' : null;
   const d = await api(`/api/admin/accounts?role=${role || ''}`);
   const title = role === 'merchant' ? t('shops') : role === 'courier' ? t('couriers') : t('accounts');
+  // ADMIN REDESIGN: role filter lives here now — the top nav keeps one
+  // الحسابات pill, and الكل / المحلات / المندوبون switch the same list.
   app.innerHTML = `${adminNav()}<h1>${title}</h1>
+  <div class="tabs">
+    <button class="${!role ? 'on' : ''}" ${act('go', 'accounts')}>${t('all')}</button>
+    <button class="${role === 'merchant' ? 'on' : ''}" ${act('go', 'shops')}>${t('shops')}</button>
+    <button class="${role === 'courier' ? 'on' : ''}" ${act('go', 'couriers')}>${t('couriers')}</button>
+  </div>
   ${d.items.map(u => `<div class="card"><div class="row"><b>${esc(u.name)}</b> ${pill(u.status)}<span class="muted">${u.email_verified_at ? '✓ ' + t('emailVerified') : '✗ ' + t('emailNotVerified')}</span><span class="grow"></span><span class="muted">${esc(u.email)} · ${esc(u.phone)}</span></div>
   <p class="muted">${esc(u.trade_name || u.vehicle || u.role || '')} ${esc(u.commune || '')} ${u.acceptance_rate != null ? '· ' + t('acceptance') + ': ' + u.acceptance_rate + '%' : ''}</p>
   <div class="row">
@@ -800,10 +976,19 @@ async function adminFinance() {
   const s = await api('/api/admin/settlements');
   const disc = s.discrepancies;
   const hasDisc = disc.missing_settlements.length || disc.mismatched.length;
-  app.innerHTML = `${adminNav()}<h1>${t('finance')}</h1>
-  <div class="grid c3"><div class="card stat"><b>${fmt(d.totals.food)}</b><span>${t('food')} (shops)</span></div>
-  <div class="card stat"><b>${fmt(d.totals.fees)}</b><span>${t('blancooFees')}</span></div>
-  <div class="card stat"><b>${d.totals.n}</b><span>${t('deliveredCount')}</span></div></div>
+  // ADMIN REDESIGN: model finance — 3 profit boxes + payout banner +
+  // per-shop rows. All three boxes are server-computed totals: shop money
+  // is SUM(food_amount), delivery money is SUM(delivery_amount) (that fee
+  // is what Blancoo keeps), and the Blancoo box is the settled kept-fees
+  // total from the ledger (kept / total). The delivered-orders count moves
+  // to the subtitle line.
+  app.innerHTML = `${adminNav()}<div class="page-head"><h1>${t('finance')}</h1><p class="muted">${t('deliveredCount')}: ${d.totals.n}</p></div>
+  <div class="kpis" style="grid-template-columns:repeat(3,1fr)">
+    <div class="card kpi"><span class="tile red">🏪</span><div><b class="num">${fmt(d.totals.food)}</b><span>${t('shopAmount')}</span></div></div>
+    <div class="card kpi"><span class="tile blue">🛵</span><div><b class="num">${fmt(d.totals.fees)}</b><span>${t('deliveryAmount')}</span></div></div>
+    <div class="card kpi"><span class="tile violet">💰</span><div><b class="num">${fmt(s.totals.fees_kept)} / ${fmt(s.totals.fees_total)}</b><span>${t('feesKept')}</span></div></div>
+  </div>
+  ${s.totals.remaining_to_shops > 0 ? `<div class="card banner"><b>${t('remainingToShops')}: ${fmt(s.totals.remaining_to_shops)}</b><p class="muted">${t('paidToShops')}: ${fmt(s.totals.paid_to_shops)} · ${t('food')}: ${fmt(s.totals.food_owed)}</p></div>` : ''}
   <div class="card"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
   ${d.perShop.map(s => `<tr><td>${esc(s.trade_name)}</td><td>${fmt(s.food)}</td><td>${fmt(s.fees)}</td><td>${s.orders}</td></tr>`).join('')}</table></div>
   <h2>${t('settlements')}</h2>
@@ -917,7 +1102,23 @@ async function render() {
     if (!ok) return authView();
   }
   $('#logout-btn').style.display = '';
+  $('#logout-btn').textContent = '⏻ ' + t('logout');
   $('#brand-sub').textContent = ME.user.role === 'admin' ? 'ADMINISTRATION' : ME.user.role === 'merchant' ? 'MERCHANT' : 'COURIER';
+  // ADMIN REDESIGN: top-bar chrome per role. Search + bell + live line are
+  // admin-only; other roles never see a control that does nothing for them.
+  const isAdmin = ME.user.role === 'admin';
+  $('#brand-live').style.display = isAdmin ? '' : 'none';
+  $('#brand-live-text').textContent = t('liveOps');
+  $('#top-search-form').style.display = isAdmin ? '' : 'none';
+  $('#bell-btn').style.display = isAdmin ? '' : 'none';
+  document.body.classList.remove('login-page');
+  refreshTopNav();
+  if (isAdmin) {
+    // Fire-and-forget: bell count + nav pill counts from the real
+    // endpoints. A failed fetch leaves the badges hidden; nothing invented.
+    Promise.all([api('/api/admin/stats').catch(() => null), api('/api/admin/alerts').catch(() => null)])
+      .then(([s, a]) => updateNavCounts(s, a));
+  }
   const role = ME.user.role;
   try {
     if (VIEW === 'notif') return notifView();
@@ -967,7 +1168,7 @@ const ACTIONS = {
   adminOrderPage, adminOrderDetail, adminDecide, adminAssign,
   adminAssignPicked, adminReassignPicked, adminCancelOrder, adminOrders,
   adminAccount, adminDocuments, adminAccounts, doBackup, doDownload,
-  doRestore, adminSettleRecord, adminSettlementDetail,
+  doRestore, adminSettleRecord, adminSettlementDetail, toggleMore,
 };
 function handleActionClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('[data-action]') : null;

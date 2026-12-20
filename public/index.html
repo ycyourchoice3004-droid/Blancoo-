@@ -11,13 +11,28 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand">Blancoo<small id="brand-sub">ADMINISTRATION</small></div>
-  <div class="spacer"></div>
-  <select id="lang" style="width:auto" aria-label="Language">
-    <option value="ar">العربية</option>
-    <option value="fr">Français</option>
-  </select>
-  <button id="logout-btn" class="btn ghost small" style="display:none">⏻</button>
+  <div class="tb-row">
+    <div class="tb-brand">
+      <div class="wordmark" dir="ltr"><span class="speed" aria-hidden="true"><i></i><i></i><i></i></span>Blancoo</div>
+      <div class="tb-brand-sub">
+        <b id="brand-sub" dir="ltr">ADMINISTRATION</b>
+        <span id="brand-live" style="display:none"><span class="dot"></span><span id="brand-live-text">تشغيل وهران — مباشر</span></span>
+      </div>
+    </div>
+    <div class="tb-actions">
+      <form id="top-search-form" class="search" style="display:none">
+        <span aria-hidden="true">🔍</span>
+        <input id="top-search" type="search" autocomplete="off" placeholder="بحث برقم الطلب أو هاتف الزبون…">
+      </form>
+      <button id="bell-btn" class="icon-btn" style="display:none" data-action="go" data-args='["notif"]' aria-label="Notifications">🔔<span class="bell-count num" id="bell-count" hidden>0</span></button>
+      <select id="lang" aria-label="Language">
+        <option value="ar">العربية</option>
+        <option value="fr">Français</option>
+      </select>
+      <button id="logout-btn" class="logout-btn" style="display:none">⏻</button>
+    </div>
+  </div>
+  <nav class="tb-nav" id="topnav"></nav>
 </header>
 <main class="container" id="app"></main>
 <footer>Blancoo — Oran, Algérie · <span id="foot-note"></span></footer>
