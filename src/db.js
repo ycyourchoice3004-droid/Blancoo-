@@ -195,7 +195,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT NOT NULL UNIQUE,
   user_id TEXT NOT NULL REFERENCES users(id),
   expires_at INTEGER NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  rotated_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
@@ -351,6 +352,18 @@ export function openDb(dbPath) {
     if (!cols.some((c) => c.name === 'idempotency_key')) db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT');
   }
   backfillSettlements(db);
+  // CLOSURE 1 — A6 (20 Dec 2026): sessions.rotated_at — the last time
+  // the session token was rotated (see getSession in src/api.js). Old
+  // rows gain the column once, backfilled to created_at so a session
+  // created before the deploy rotates on its next use after the
+  // half-life, not immediately.
+  {
+    const cols = db.prepare('PRAGMA table_info(sessions)').all();
+    if (!cols.some((c) => c.name === 'rotated_at')) {
+      db.exec('ALTER TABLE sessions ADD COLUMN rotated_at INTEGER NOT NULL DEFAULT 0');
+      db.exec('UPDATE sessions SET rotated_at = created_at WHERE rotated_at = 0');
+    }
+  }
   // CLOSURE 1 — F7 (20 Dec 2026): delivery codes are stored ONLY as
   // hashes (orders.delivery_code_hash). The plain-text column is removed:
   // 1) any order whose hash is missing but whose plain code survives gets

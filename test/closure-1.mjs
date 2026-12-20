@@ -247,6 +247,45 @@ try {
   check('F7 5 wrong codes still lock 15 min', last.status === 401 && last.data.error === 'DELIVERY_CODE_LOCKED', JSON.stringify(last.data));
   r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: o2.data.delivery_code });
   check('F7 locked order rejects even the right code', r.status === 429 && r.data.error === 'DELIVERY_CODE_LOCKED');
+
+  // =========================================================================
+  // A6 — rolling sessions: sliding expiry + token rotation
+  // =========================================================================
+  {
+    // (a) Sliding expiry: shrink the shop session to 1h, use it, expiry
+    // must slide back out to ~7 days.
+    const shopId = dbGet('SELECT id FROM users WHERE email=?', 'closure-shop@blancoo.dz').id;
+    dbRun('UPDATE sessions SET expires_at=? WHERE user_id=?', Date.now() + 3600 * 1000, shopId);
+    const before = dbGet('SELECT expires_at FROM sessions WHERE user_id=?', shopId).expires_at;
+    r = await req('shop', 'GET', '/api/me');
+    check('A6 active session still works', r.status === 200, JSON.stringify(r.data));
+    const after = dbGet('SELECT expires_at FROM sessions WHERE user_id=?', shopId).expires_at;
+    check('A6 expiry slides with activity (1h -> ~7d)', after > before && after > Date.now() + 6 * 86400 * 1000, `before=${before} after=${after}`);
+    // (b) No rotation before the half-life: a fresh token is untouched.
+    const hashBefore = dbGet('SELECT token_hash FROM sessions WHERE user_id=?', shopId).token_hash;
+    await req('shop', 'GET', '/api/me');
+    check('A6 no rotation before half-life', dbGet('SELECT token_hash FROM sessions WHERE user_id=?', shopId).token_hash === hashBefore);
+    // (c) Rotation after the half-life: age the session 4 days, use it.
+    const oldCookie = jars.get('shop').cookie;
+    const oldCsrf = jars.get('shop').csrf;
+    dbRun('UPDATE sessions SET rotated_at=?, created_at=? WHERE user_id=?', Date.now() - 4 * 86400 * 1000, Date.now() - 4 * 86400 * 1000, shopId);
+    r = await req('shop', 'GET', '/api/me');
+    check('A6 rotation: request after half-life succeeds', r.status === 200, JSON.stringify(r.data));
+    const newCookie = jars.get('shop').cookie;
+    check('A6 rotation: a new token cookie is issued', !!r.setCookie && newCookie !== oldCookie, `set-cookie=${!!r.setCookie}`);
+    check('A6 rotation: token hash changed in DB', dbGet('SELECT token_hash FROM sessions WHERE user_id=?', shopId).token_hash !== hashBefore);
+    check('A6 rotation: CSRF still valid (same session id)', r.data?.user?.csrf === oldCsrf, `csrf same=${r.data?.user?.csrf === oldCsrf}`);
+    r = await req('shop', 'GET', '/api/me', null, { rawCookie: oldCookie });
+    check('A6 rotation: old token is rejected', r.status === 401, JSON.stringify(r.data));
+    r = await req('shop', 'GET', '/api/me');
+    check('A6 rotation: new token works', r.status === 200, JSON.stringify(r.data));
+    // (d) Idle sessions still expire: push expiry into the past.
+    dbRun('UPDATE sessions SET expires_at=? WHERE user_id=?', Date.now() - 1000, shopId);
+    r = await req('shop', 'GET', '/api/me');
+    check('A6 idle session expires (7 days without use)', r.status === 401, JSON.stringify(r.data));
+    await loginAs('shop', 'closure-shop@blancoo.dz', 'Closure@2026');
+    await authed('shop');
+  }
 } catch (e) {
   failures++;
   console.error('FAIL  closure-1 threw:', e);

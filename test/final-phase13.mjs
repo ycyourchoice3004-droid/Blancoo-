@@ -368,18 +368,26 @@ try {
     check('A5 Strict-Transport-Security header present [GAP: no HSTS]', !!headers['strict-transport-security']);
     verify('A5 no CORS headers (Pages proxy is the only path, by design)', !headers['access-control-allow-origin']);
     verify('A5 Referrer-Policy: no-referrer is set (OSM 403 factor)', headers['referrer-policy'] === 'no-referrer', `value=${headers['referrer-policy']}`);
-    // session rotation: repeated use must not extend expiry (7-day fixed session)
-    const sessBefore = dbGet('SELECT created_at, expires_at FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
+    // CLOSURE 1 — A6 (20 Dec 2026): the gap is CLOSED — sessions are
+    // rolling. Repeated use EXTENDS the expiry (sliding 7 days), and a
+    // token older than half the lifetime is rotated on use.
+    const sessBefore = dbGet('SELECT created_at, expires_at, token_hash FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
     await req('shop', 'GET', '/api/me');
     await req('shop', 'GET', '/api/me');
     await req('shop', 'GET', '/api/me');
-    const sessAfter = dbGet('SELECT created_at, expires_at FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
-    // [BLOCKED — owner decision, see the Phase 13 fixes report]: session
-    // rotation is NOT implemented (rotating could log users out; it needs a
-    // plan + a quiet moment). This check records the current, known behaviour
-    // (fixed 7-day expiry, unchanged by use) instead of asserting rotation.
-    check('A6 [BLOCKED] session rotation not implemented — expiry stays fixed (owner decision pending)', sessAfter.expires_at === sessBefore.expires_at, `expires ${sessBefore.expires_at} -> ${sessAfter.expires_at}`);
-    verify('A6 session lifetime is 7 days', sessBefore.expires_at - sessBefore.created_at === 7 * 86400 * 1000, `lifetime=${sessBefore.expires_at - sessBefore.created_at}ms`);
+    const sessAfter = dbGet('SELECT created_at, expires_at, token_hash FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
+    check('A6 expiry slides with activity (rolling session)', sessAfter.expires_at > sessBefore.expires_at, `expires ${sessBefore.expires_at} -> ${sessAfter.expires_at}`);
+    verify('A6 session lifetime is 7 days from last use', sessAfter.expires_at - Date.now() > 6 * 86400 * 1000 && sessAfter.expires_at - Date.now() <= 7 * 86400 * 1000, `expires in ${Math.round((sessAfter.expires_at - Date.now()) / 3600000)}h`);
+    // Rotation: age the token past the 3.5-day half-life; the next use
+    // must replace the token hash (same session row, new token).
+    {
+      const db = new DatabaseSync(DB);
+      db.prepare('UPDATE sessions SET rotated_at=?, created_at=? WHERE user_id=(SELECT id FROM users WHERE email=?)').run(Date.now() - 4 * 86400 * 1000, Date.now() - 4 * 86400 * 1000, 'shop-a@blancoo.dz');
+      db.close();
+    }
+    await req('shop', 'GET', '/api/me');
+    const sessRotated = dbGet('SELECT token_hash FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
+    check('A6 token rotates after the half-life (3.5 days)', sessRotated.token_hash !== sessBefore.token_hash, 'token hash unchanged after aged use');
   }
 
   // ---------- A7 no email verification ----------
