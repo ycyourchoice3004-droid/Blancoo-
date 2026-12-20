@@ -688,6 +688,19 @@ export async function handleApi(db, req, res, url) {
         if (q.status) rows = rows.filter(r => r.status === q.status);
         return json(res, 200, { ok: true, page, items: rows.map(o => orderView(db, o, viewer)) });
       }
+      // FINAL EXECUTION (20 Dec 2026): one-call merchant board, the twin
+      // of /api/courier/board. The Pages merchant app polls every cycle:
+      // listOrders (which re-called /me on EVERY call just to learn the
+      // role) + listNotifications = 3 Railway calls per cycle. This
+      // endpoint returns page 1 of the shop's orders + the notifications
+      // in ONE call. Pagination still uses /api/orders; the board is the
+      // polling cycle only.
+      if (p === '/api/shop/board' && req.method === 'GET') {
+        const rows = db.prepare('SELECT * FROM orders WHERE shop_id=? ORDER BY created_at DESC LIMIT 20').all(shopRow.id);
+        const notifRows = db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 20').all(me.id);
+        const unread = db.prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND is_read=0').get(me.id).c;
+        return json(res, 200, { ok: true, page: 1, orders: rows.map(o => orderView(db, o, viewer)), hasMore: rows.length === 20, unread, notifications: notifRows });
+      }
       if (p === '/api/orders' && req.method === 'POST') {
         const b = await readBody(req);
         if (shopRow.status !== 'approved') return err(res, 403, 'SHOP_NOT_APPROVED', 'Your shop must be approved by the admin first');
@@ -826,6 +839,26 @@ export async function handleApi(db, req, res, url) {
         const { page, limit, offset } = pageOf(q);
         const rows = db.prepare('SELECT * FROM orders WHERE courier_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?').all(courierId, limit, offset);
         return json(res, 200, { ok: true, page, items: rows.map(o => orderView(db, o, viewer)) });
+      }
+      // FINAL EXECUTION (20 Dec 2026): one-call courier board. The Pages
+      // courier app polls every cycle: the adapter's courierboard fanned
+      // out to 4 parallel Railway calls (available-orders + my orders +
+      // stats + /me) and refreshNotifications added a 5th — 5 requests
+      // per 4 s cycle per courier. At 100 users that is ~9M req/day
+      // against the Cloudflare Workers Free 100k/day quota. This endpoint
+      // returns the same pieces in ONE call (same queries, same shapes),
+      // so the cycle costs 1 request; the interval moves to 30 s as well.
+      if (p === '/api/courier/board' && req.method === 'GET') {
+        const offers = db.prepare(`SELECT * FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId);
+        const own = db.prepare('SELECT * FROM orders WHERE courier_id=? ORDER BY created_at DESC LIMIT 20').all(courierId);
+        const notifRows = db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 20').all(me.id);
+        const unread = db.prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND is_read=0').get(me.id).c;
+        return json(res, 200, { ok: true,
+          offers: offers.map(o => orderView(db, o, viewer)),
+          own: own.map(o => orderView(db, o, viewer)),
+          online: !!courierRow.online,
+          cancels_this_week: cancelsThisWeek(db, courierId),
+          unread, notifications: notifRows });
       }
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/accept$/) && req.method === 'POST') {
         const id = p.split('/')[4];

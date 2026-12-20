@@ -206,6 +206,26 @@ try {
   const st2 = await req('admin', 'GET', '/api/admin/settlements');
   check('ledger totals: shop fully paid, fee kept', st2.data.totals.paid_to_shops === 1200 && st2.data.totals.remaining_to_shops === 0 && st2.data.totals.fees_kept === entry.delivery_amount, JSON.stringify(st2.data.totals));
 
+  // ---- 3b. ONE-CALL BOARDS (polling reduction) ----
+  // Second order, approved -> searching, so the courier board has an offer.
+  r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568', idempotency_key: 'final-test-key-002' });
+  check('second order created', r.status === 200, JSON.stringify(r.data));
+  const order2Id = r.data.id;
+  await req('admin', 'POST', `/api/admin/orders/${order2Id}/decide`, { approve: true });
+  const cBoard = await req('courier', 'GET', '/api/courier/board');
+  check('courier board: one call returns offers + own + online + cancels + notifications',
+    cBoard.status === 200 && (cBoard.data.offers || []).length === 1 && (cBoard.data.own || []).some(o => o.id === orderId)
+    && cBoard.data.online === true && typeof cBoard.data.cancels_this_week === 'number'
+    && Array.isArray(cBoard.data.notifications), JSON.stringify({ status: cBoard.status, offers: cBoard.data.offers?.length, own: cBoard.data.own?.length, online: cBoard.data.online, unread: cBoard.data.unread }));
+  const sBoard = await req('shop', 'GET', '/api/shop/board');
+  check('merchant board: one call returns orders + notifications',
+    sBoard.status === 200 && (sBoard.data.orders || []).length === 2 && sBoard.data.hasMore === false
+    && Array.isArray(sBoard.data.notifications), JSON.stringify({ status: sBoard.status, orders: sBoard.data.orders?.length, unread: sBoard.data.unread }));
+  const wrongRole1 = await req('shop', 'GET', '/api/courier/board');
+  check('courier board rejects merchant role', wrongRole1.status !== 200, `status ${wrongRole1.status}`);
+  const wrongRole2 = await req('courier', 'GET', '/api/shop/board');
+  check('merchant board rejects courier role', wrongRole2.status !== 200, `status ${wrongRole2.status}`);
+
   // ---- 4. BACKUP still works with the new tables (snapshot + restore) ----
   r = await req('admin', 'POST', '/api/admin/backups', {});
   check('manual backup with ledger tables', r.status === 200, JSON.stringify(r.data));
@@ -222,7 +242,7 @@ try {
     delete snap.tables.settlement_ops;
     const db2 = openDb(path.join(TMP, 'restore-old.db'));
     const res = restoreSnapshot(db2, snap);
-    check('old-format snapshot restores under new code', res.restored.orders === 1, JSON.stringify(res.restored));
+    check('old-format snapshot restores under new code', res.restored.orders === 2, JSON.stringify(res.restored));
     const stRows = db2.prepare('SELECT COUNT(*) AS c FROM settlements').get().c;
     check('restore backfills settlement for delivered order', stRows === 1, `settlements=${stRows}`);
     const stRow = db2.prepare('SELECT * FROM settlements').get();
