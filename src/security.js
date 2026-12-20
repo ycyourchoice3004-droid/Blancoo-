@@ -1,7 +1,7 @@
 // Security: per-source rate limiting, arithmetic CAPTCHA, image magic bytes,
 // CSRF tokens. All state lives in the DB (survives restarts).
-import { randomBytes, randomInt, createHash } from 'node:crypto';
-import { randomId, hashCode, verifyCode } from './util.js';
+import { randomBytes, randomInt, createHash, createHmac } from 'node:crypto';
+import { randomId, hashCode, verifyCode, config } from './util.js';
 
 const FAIL_WINDOW_MS = 15 * 60 * 1000;   // 15 minutes
 const SOURCE_BLOCK_AFTER = 5;            // 5 failed auth attempts from one source -> block 15 min
@@ -164,8 +164,13 @@ export function imageBytesOk(buf) {
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB (reel rule)
 
 // ---- CSRF: double-submit token bound to the session ----
+// PHASE 3 (20 Dec 2026): the token used to be a bare SHA-256 of the
+// session id — deterministic and keyed by nothing. It is now an HMAC
+// keyed by SESSION_SECRET, so a token cannot be forged from a leaked or
+// guessed session id alone. Tokens are re-issued by /api/me on every
+// page load, so no live session is broken by the change.
 export function makeCsrfToken(sessionId) {
-  return createHash('sha256').update(sessionId + ':csrf').digest('hex').slice(0, 32);
+  return createHmac('sha256', config.sessionSecret).update(sessionId + ':csrf').digest('hex').slice(0, 32);
 }
 
 // ---- error-log flood cap ----

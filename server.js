@@ -57,6 +57,18 @@ const server = http.createServer(async (req, res) => {
 server.listen(config.port, () => {
   console.log(`Blancoo server listening on http://localhost:${config.port}`);
   console.log(`Database: ${config.dbPath} | Mail driver: ${config.mailDriver} | Admin 2FA: ${config.admin2fa ? 'on' : 'off'}`);
+  // PHASE 3 (20 Dec 2026): fail-open defaults must shout at boot.
+  // A default SESSION_SECRET means session-token HMACs use a value
+  // published in the repo; the 'log' mail driver writes 2FA/reset codes
+  // to the console and data/outbox/*.json. Both are survivable in local
+  // dev, dangerous in production — verify the live env (see the Phase 3
+  // report: SESSION_SECRET live check is a main-agent step).
+  if (config.sessionSecret === 'change-me-to-a-long-random-secret') {
+    console.warn('[security] WARNING: SESSION_SECRET is the published default — set a long random SESSION_SECRET in production.');
+  }
+  if (config.mailDriver === 'log') {
+    console.warn('[security] WARNING: MAIL_DRIVER=log — 2FA/reset codes are printed to the console and saved under data/outbox/. Use MAIL_DRIVER=resend in production.');
+  }
   const hasAdmin = db.prepare("SELECT COUNT(*) AS c FROM users WHERE role='admin'").get().c;
   if (!hasAdmin) console.log('No admin account yet — create one at /api/setup-admin or run: npm run seed:admin');
   scheduleDailyBackup(db);

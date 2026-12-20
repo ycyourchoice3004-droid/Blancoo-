@@ -243,11 +243,22 @@ function logRestore(line) {
   } catch { /* logging is best-effort */ }
 }
 
+// PHASE 3 (20 Dec 2026): column names in a restore are attacker
+// controlled (they come from the snapshot JSON). A crafted column such as
+// `x) VALUES (1); DROP TABLE users; --` used to be spliced straight into
+// the INSERT statement. Every column must exist in the real table schema;
+// anything else fails the restore before a single row is written.
+function tableColumns(db, table) {
+  return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+}
+
 // Restore into the CURRENT database, replacing the covered tables.
 // Returns a summary; throws on invalid snapshot (nothing is written then).
 export function restoreSnapshot(db, snap) {
   const err = validateSnapshot(snap);
   if (err) throw new Error('BACKUP_INVALID: ' + err);
+  const schemaCols = {};
+  for (const t of SNAPSHOT_TABLES) schemaCols[t] = tableColumns(db, t);
   const placeholder = hashPassword(randomId('unusable-'));
   const counts = {};
   const warnings = [];
@@ -292,6 +303,11 @@ export function restoreSnapshot(db, snap) {
       // NOT NULL, so a bad row fails the whole restore and rolls back).
       const cols = [];
       for (const row of rows) for (const k of Object.keys(row)) if (!cols.includes(k)) cols.push(k);
+      // PHASE 3: reject snapshot columns that are not real table columns
+      // (see tableColumns above) — column names are SQL text, not values.
+      for (const c of cols) {
+        if (!schemaCols[t].has(c)) throw new Error(`BACKUP_INVALID: Snapshot table ${t} has unknown column: ${c}`);
+      }
       // Backups never store password hashes: restore users with an unusable
       // placeholder hash and force a password reset before login.
       if (t === 'users' && !cols.includes('password_hash')) cols.push('password_hash');
