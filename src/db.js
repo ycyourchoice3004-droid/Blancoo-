@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS shops (
   open_hours TEXT NOT NULL DEFAULT '',
   register_number TEXT NOT NULL DEFAULT '',
   specialty TEXT NOT NULL DEFAULT 'fastfood',
+  is_open INTEGER NOT NULL DEFAULT 1,
+  logo_url TEXT NOT NULL DEFAULT '',
+  register_document TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','suspended')),
   created_at INTEGER NOT NULL
 );
@@ -54,6 +57,9 @@ CREATE TABLE IF NOT EXISTS couriers (
   declined_count INTEGER NOT NULL DEFAULT 0,
   cancels_week INTEGER NOT NULL DEFAULT 0,
   cancels_week_start INTEGER NOT NULL DEFAULT 0,
+  commune TEXT NOT NULL DEFAULT '',
+  offered_count INTEGER NOT NULL DEFAULT 0,
+  accepted_count INTEGER NOT NULL DEFAULT 0,
   referral_code TEXT NOT NULL DEFAULT '',
   referred_by TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
@@ -104,7 +110,8 @@ CREATE TABLE IF NOT EXISTS orders (
   code_attempts INTEGER NOT NULL DEFAULT 0,
   code_locked_until INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
+  updated_at INTEGER NOT NULL,
+  delivered_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_orders_shop ON orders(shop_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_courier ON orders(courier_id, created_at DESC);
@@ -155,6 +162,8 @@ CREATE TABLE IF NOT EXISTS notifications (
   title TEXT NOT NULL,
   body TEXT NOT NULL,
   order_id TEXT REFERENCES orders(id),
+  kind TEXT NOT NULL DEFAULT '',
+  order_code TEXT NOT NULL DEFAULT '',
   is_read INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL
 );
@@ -178,6 +187,7 @@ CREATE TABLE IF NOT EXISTS twofa_codes (
   expires_at INTEGER NOT NULL,
   attempts INTEGER NOT NULL DEFAULT 0,
   used INTEGER NOT NULL DEFAULT 0,
+  purpose TEXT NOT NULL DEFAULT 'login',
   created_at INTEGER NOT NULL
 );
 
@@ -226,6 +236,17 @@ CREATE TABLE IF NOT EXISTS security_events (
 );
 CREATE INDEX IF NOT EXISTS idx_sec_source ON security_events(source, at DESC);
 
+CREATE TABLE IF NOT EXISTS captchas (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  answer_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  used INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_captchas_source ON captchas(source, expires_at);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -246,7 +267,112 @@ export function openDb(dbPath) {
     const cols = db.prepare('PRAGMA table_info(backups)').all();
     if (!cols.some((c) => c.name === 'sha256')) db.exec('ALTER TABLE backups ADD COLUMN sha256 TEXT');
   } catch { /* checksum storage is best-effort; backups must never break on it */ }
+  migrateShops(db);
+  // Migration 002 (Phase 5, applied 20 Dec 2026): orders.delivered_at.
+  // The deliver handler sets updated_at at the same moment it sets
+  // status='delivered', so for existing delivered rows updated_at IS the
+  // delivery time — the backfill below is the best available value.
+  // Paired code change (Phase 11 wrong-day fix): the deliver handler sets
+  // delivered_at on new deliveries, and the admin/shop "delivered today"
+  // counts read delivered_at (falling back to created_at when NULL).
+  {
+    const cols = db.prepare('PRAGMA table_info(orders)').all();
+    if (!cols.some((c) => c.name === 'delivered_at')) {
+      db.exec('ALTER TABLE orders ADD COLUMN delivered_at INTEGER');
+      db.exec("UPDATE orders SET delivered_at = updated_at WHERE status = 'delivered'");
+    }
+  }
+  // D9 (20 Dec 2026): twofa_codes.purpose ('login' | 'restore'). A code
+  // minted for a restore step-up must not be usable at login, and a login
+  // code must not authorise a restore. Old DBs gain the column once.
+  {
+    const cols = db.prepare('PRAGMA table_info(twofa_codes)').all();
+    if (!cols.some((c) => c.name === 'purpose')) db.exec("ALTER TABLE twofa_codes ADD COLUMN purpose TEXT NOT NULL DEFAULT 'login'");
+  }
+  // Additive migration: notification kind + order code (patch 03).
+  // Idempotent; fresh DBs already have the columns from SCHEMA.
+  {
+    const cols = db.prepare('PRAGMA table_info(notifications)').all();
+    const has = (name) => cols.some((c) => c.name === name);
+    if (!has('kind')) db.exec("ALTER TABLE notifications ADD COLUMN kind TEXT NOT NULL DEFAULT ''");
+    if (!has('order_code')) db.exec("ALTER TABLE notifications ADD COLUMN order_code TEXT NOT NULL DEFAULT ''");
+  }
+  // Additive migration: courier commune + offer/accept counters (patch 04).
+  // Idempotent; fresh DBs already have the columns from SCHEMA.
+  // NOTE: the older cancels_week / cancels_week_start columns are DEAD —
+  // no code ever reads or writes them. cancelsThisWeek is computed from
+  // order_events (the same query the cancel handler already uses), so the
+  // dead columns are left untouched rather than removed.
+  {
+    const cols = db.prepare('PRAGMA table_info(couriers)').all();
+    const has = (name) => cols.some((c) => c.name === name);
+    if (!has('commune')) db.exec("ALTER TABLE couriers ADD COLUMN commune TEXT NOT NULL DEFAULT ''");
+    if (!has('offered_count')) db.exec('ALTER TABLE couriers ADD COLUMN offered_count INTEGER NOT NULL DEFAULT 0');
+    if (!has('accepted_count')) db.exec('ALTER TABLE couriers ADD COLUMN accepted_count INTEGER NOT NULL DEFAULT 0');
+  }
   return db;
+}
+
+// Additive migration, idempotent, runs on every open (fresh DBs already
+// have the columns from SCHEMA above, so this is a no-op for them).
+// 1) Adds shops.is_open / logo_url / register_document when missing.
+// 2) Makes shops.lat / shops.lng nullable: the Merchant app collects shop
+//    GPS AFTER signup (updateShopLocation step), so registration must not
+//    require GPS. SQLite cannot drop NOT NULL with ALTER TABLE, so the
+//    table is rebuilt (copy -> drop -> rename) only when lat is still
+//    NOT NULL. Existing rows keep their GPS values.
+// (Phase 3 patch 02, adapted 20 Dec 2026: the openDb call site moved
+// below the F4 sha256 block in main; the function itself is unchanged.)
+function migrateShops(db) {
+  const cols = db.prepare('PRAGMA table_info(shops)').all();
+  const has = (name) => cols.some((c) => c.name === name);
+  const latCol = cols.find((c) => c.name === 'lat');
+  if (latCol && latCol.notnull === 1) {
+    // A table rebuild must run with FK enforcement OFF: DROP TABLE shops
+    // fails with FOREIGN KEY constraint failed while any order references
+    // a shop (orders.shop_id -> shops.id) and FKs are ON. This is the
+    // documented SQLite rebuild pattern: disable FKs, rebuild, re-enable,
+    // then prove nothing was orphaned with foreign_key_check. (Caught by
+    // the migration test, 20 Dec 2026: the first version crashed the
+    // server at boot on any DB that already had a shop with orders.)
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec('BEGIN');
+    try {
+      db.exec(`CREATE TABLE shops_new (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL UNIQUE REFERENCES users(id),
+        trade_name TEXT NOT NULL,
+        shop_name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        street TEXT NOT NULL,
+        commune TEXT NOT NULL,
+        wilaya TEXT NOT NULL DEFAULT 'Oran',
+        lat REAL,
+        lng REAL,
+        open_hours TEXT NOT NULL DEFAULT '',
+        register_number TEXT NOT NULL DEFAULT '',
+        specialty TEXT NOT NULL DEFAULT 'fastfood',
+        is_open INTEGER NOT NULL DEFAULT 1,
+        logo_url TEXT NOT NULL DEFAULT '',
+        register_document TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','suspended')),
+        created_at INTEGER NOT NULL
+      )`);
+      db.exec(`INSERT INTO shops_new (id, user_id, trade_name, shop_name, phone, street, commune, wilaya, lat, lng, open_hours, register_number, specialty, status, created_at)
+        SELECT id, user_id, trade_name, shop_name, phone, street, commune, wilaya, lat, lng, open_hours, register_number, specialty, status, created_at FROM shops`);
+      db.exec('DROP TABLE shops');
+      db.exec('ALTER TABLE shops_new RENAME TO shops');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_shops_status ON shops(status)');
+      db.exec('COMMIT');
+    } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+    finally { db.exec('PRAGMA foreign_keys = ON'); }
+    const bad = db.prepare('PRAGMA foreign_key_check').all();
+    if (bad.length > 0) throw new Error('shops rebuild broke foreign keys: ' + JSON.stringify(bad.slice(0, 5)));
+  } else {
+    if (!has('is_open')) db.exec('ALTER TABLE shops ADD COLUMN is_open INTEGER NOT NULL DEFAULT 1');
+    if (!has('logo_url')) db.exec("ALTER TABLE shops ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''");
+    if (!has('register_document')) db.exec("ALTER TABLE shops ADD COLUMN register_document TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 export function nextOrderNumber(db) {

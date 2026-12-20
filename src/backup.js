@@ -36,7 +36,9 @@ export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courie
 
 // Tables restore clears even though they are NOT snapshotted: they reference
 // users (FK) and hold only ephemeral state (sessions / one-time codes / logs).
-export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes', 'audit_logs', 'error_logs'];
+// 'captchas' has no FK, but it is the same kind of ephemeral one-time
+// challenge state as twofa_codes: a restore is a fresh start for it too.
+export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes', 'audit_logs', 'error_logs', 'captchas'];
 // Tables deliberately NOT backed up and NOT cleared by restore: they have no
 // foreign keys, so they can neither block a restore nor be corrupted by one.
 //  backups         — the list of backup files; the files on disk are the record.
@@ -132,13 +134,38 @@ export function writeBackup(db, kind = 'manual') {
       // Fallback for a DB opened without openDb (no sha256 column yet).
       db.prepare('INSERT INTO backups (id, kind, filename, size, created_at) VALUES (?,?,?,?,?)')
         .run(id, kind, filename, size, Date.now());
+      try { pruneBackups(db); } catch { /* pruning must never break a backup */ }
       return { id, kind, filename, size, sha256: null };
     } catch (e2) {
       try { fs.unlinkSync(full); } catch { /* already gone */ }
       throw e2;
     }
   }
+  try { pruneBackups(db); } catch { /* pruning must never break a backup */ }
   return { id, kind, filename, size, sha256 };
+}
+
+// D5 (20 Dec 2026) — retention / pruning policy (owner-approved):
+// keep backups for 30 days, but ALWAYS keep the newest 3 backups even if
+// they are older than 30 days. Never deletes the newest backup. Runs at
+// the end of writeBackup (after the new row is recorded), so the backup
+// just written is always among the kept ones. Deletes both the DB row and
+// the file on disk. Pruning failures are swallowed by the caller.
+export const BACKUP_RETENTION_DAYS = 30;
+export const BACKUP_KEEP_NEWEST = 3;
+export function pruneBackups(db) {
+  const rows = db.prepare('SELECT * FROM backups ORDER BY created_at DESC').all();
+  const cutoff = Date.now() - BACKUP_RETENTION_DAYS * 86400 * 1000;
+  let pruned = 0;
+  for (let i = BACKUP_KEEP_NEWEST; i < rows.length; i++) {
+    const row = rows[i];
+    if (row.created_at >= cutoff) continue; // younger than 30 days: keep
+    db.prepare('DELETE FROM backups WHERE id=?').run(row.id);
+    try { fs.unlinkSync(path.join(config.backupDir, path.basename(row.filename))); } catch { /* file already gone */ }
+    pruned++;
+  }
+  if (pruned > 0) console.log(`[backup] pruned ${pruned} backup(s) older than ${BACKUP_RETENTION_DAYS} days (kept newest ${BACKUP_KEEP_NEWEST})`);
+  return pruned;
 }
 
 export function listBackupFiles(db) {

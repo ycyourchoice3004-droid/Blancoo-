@@ -1,5 +1,5 @@
 // Shared helpers: config, hashing, tokens, validation, geo, codes.
-import { randomBytes, scryptSync, timingSafeEqual, createHash, createHmac } from 'node:crypto';
+import { randomBytes, randomInt, scryptSync, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,10 +27,18 @@ export const config = {
   resendApiKey: process.env.RESEND_API_KEY || '',
   mailFrom: process.env.MAIL_FROM || 'Blancoo <no-reply@blancoo.xyz>',
   baseUrl: process.env.BASE_URL || 'http://localhost:3000',
+  trustProxy: process.env.TRUST_PROXY === '1', // only honour X-Forwarded-For behind a known trusted proxy
+  // CARTO basemap key (free, request at https://carto.com/basemaps/apikey).
+  // When set, maps use CARTO Positron tiles; when unset, they fall back to
+  // OpenStreetMap tiles. The key is a public client-side basemap key — it
+  // is served to the browser inside the tile URL, never treated as a secret.
+  cartoApiKey: process.env.CARTO_API_KEY || '',
 };
 
 // ---- password hashing: scrypt (Node built-in, stronger than SHA-256 x N) ----
 // Stored format: scrypt$<salt-hex>$<hash-hex>
+// Migrated Hub accounts use hubv2$<salt>$<hash-hex> / hubv1$<salt>$<hash-hex>
+// (see verifyPassword below). They are re-hashed to scrypt on first login.
 export function hashPassword(password) {
   const salt = randomBytes(16);
   const hash = scryptSync(password, salt, 64);
@@ -39,7 +47,8 @@ export function hashPassword(password) {
 export function verifyPassword(password, stored) {
   try {
     const [scheme, saltHex, hashHex] = stored.split('$');
-    if (scheme !== 'scrypt') return false; // legacy Hub v1/v2 hashes are NOT accepted: fresh start
+    if (scheme === 'hubv2' || scheme === 'hubv1') return verifyHubPassword(password, saltHex, hashHex, scheme);
+    if (scheme !== 'scrypt') return false;
     const salt = Buffer.from(saltHex, 'hex');
     const expected = Buffer.from(hashHex, 'hex');
     const actual = scryptSync(password, salt, 64);
@@ -47,13 +56,41 @@ export function verifyPassword(password, stored) {
   } catch { return false; }
 }
 
+// Hub password format (VERIFIED against Hub actions.ts hashPassword, L84-99):
+//   value_0 = "<salt>:<password>"
+//   value_{n+1} = hex( SHA-256( value_n ) ), repeated 20,000x (v2 salt,
+//   "v2:<uuid>") or 2,000x (v1 salt, plain uuid). The stored hash is the
+//   final hex string. The Hub stores hash + salt in SEPARATE columns
+//   (users.password_hash, users.salt); on Railway both travel in the one
+//   password_hash string as "hubv2$<salt>$<hash>".
+// WARNING: Hub backup JSON strips password hashes AND salts by design, so
+// a Hub backup CANNOT carry logins. Migrating passwords needs a read of
+// the live Hub database (users.password_hash + users.salt), never a backup.
+export function verifyHubPassword(password, salt, expectedHex, scheme) {
+  try {
+    const iterations = scheme === 'hubv2' ? 20000 : 2000;
+    let value = `${salt}:${password}`;
+    for (let i = 0; i < iterations; i++) {
+      value = createHash('sha256').update(value, 'utf8').digest('hex');
+    }
+    const expected = Buffer.from(expectedHex, 'hex');
+    const actual = Buffer.from(value, 'hex');
+    return expected.length === actual.length && timingSafeEqual(actual, expected);
+  } catch { return false; }
+}
+export function isHubPasswordHash(stored) {
+  return typeof stored === 'string' && (stored.startsWith('hubv2$') || stored.startsWith('hubv1$'));
+}
+
 // ---- 6-digit numeric codes (password reset / 2FA), stored only as hashes ----
 export function makeCode() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  // Cryptographically secure RNG: Math.random() is predictable and must
+  // never generate security codes (2FA / password reset).
+  return String(randomInt(100000, 1000000));
 }
 // ---- 4-digit delivery-proof code (given to the customer, typed by the courier) ----
 export function makeDeliveryCode() {
-  return String(Math.floor(1000 + Math.random() * 9000));
+  return String(randomInt(1000, 10000));
 }
 export function hashCode(code, salt = randomBytes(8).toString('hex')) {
   const h = createHash('sha256').update(salt + ':' + code).digest('hex');
@@ -75,6 +112,18 @@ export function makeToken() {
 }
 export function tokenHash(token) {
   return createHash('sha256').update(token).digest('hex');
+}
+// Verify the HMAC signature embedded in a session token (raw.sig).
+// getSession() MUST call this before trusting the token: previously the
+// signature was computed at login but never checked, so any 64-hex string
+// with any suffix passed the format check and reached the DB lookup.
+export function verifyTokenSignature(token) {
+  try {
+    const [raw, sig] = String(token).split('.');
+    if (!raw || !sig || !/^[0-9a-f]{64}$/.test(raw) || !/^[0-9a-f]{16}$/.test(sig)) return false;
+    const expected = createHmac('sha256', config.sessionSecret).update(raw).digest('hex').slice(0, 16);
+    return timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
+  } catch { return false; }
 }
 export function randomId(prefix = '') {
   return prefix + randomBytes(12).toString('hex');
