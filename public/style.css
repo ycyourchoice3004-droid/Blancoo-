@@ -212,3 +212,54 @@ body.login-page footer { display: none; }
   .logout-btn span { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------- ADMIN FEATURES-1 (20 Dec 2026): hopping rabbit, modal popup,
+   split maps, split alerts ---------- */
+/* 1. Interactive rabbit on the login screen — a SEPARATE small rabbit (the
+   hero image keeps its own baked-in rabbit untouched). Gentle infinite hop;
+   a tap adds .hop-big for one bigger hop. The global prefers-reduced-motion
+   rule at the end of this file stops both animations. */
+.login-rabbit { position: absolute; bottom: 18px; inset-inline-start: 18px; z-index: 3; width: 92px; height: 92px; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .92); box-shadow: 0 10px 26px -10px rgba(60, 0, 6, .55); cursor: pointer; animation: rabbitHop 1.8s ease-in-out infinite; }
+.login-rabbit img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.login-rabbit.hop-big { animation: rabbitBig .65s ease; }
+@keyframes rabbitHop { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+@keyframes rabbitBig { 0% { transform: translateY(0) scale(1, 1); } 35% { transform: translateY(-34px) scale(.96, 1.04); } 70% { transform: translateY(0) scale(1.05, .94); } 100% { transform: translateY(0) scale(1, 1); } }
+/* 2. Modal popup — model pattern (.overlay + .modal + head/body/foot).
+   Opened by openModal(); closed by [data-action="closeModal"], the X, or a
+   tap on the overlay. The courier popup uses it; shop pins keep their small
+   Leaflet popup (the real admin has no shop modal to mirror). */
+.overlay { position: fixed; inset: 0; background: rgba(10, 16, 34, .55); backdrop-filter: blur(3px); z-index: 90; display: flex; align-items: center; justify-content: center; padding: 18px; }
+.modal { background: #fff; border-radius: 20px; width: min(560px, 100%); max-height: min(88dvh, 900px); overflow-y: auto; box-shadow: var(--shadow-lg); animation: pop .2s ease; }
+@keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+.modal-head { padding: 22px 24px 0; display: flex; align-items: flex-start; gap: 14px; }
+.modal-head h3 { font-size: 19px; font-weight: 700; }
+.modal-head p { color: var(--muted); font-size: 13.5px; margin-top: 3px; }
+.modal-body { padding: 20px 24px; }
+.modal-foot { padding: 0 24px 24px; display: flex; gap: 10px; flex-wrap: wrap; }
+.modal-foot .btn { flex: 1; min-height: 48px; }
+/* 3. Split maps — floating list panel over the full-bleed map (model
+   .map-popup pattern, real tokens). A courier row opens the courier popup;
+   a shop row pans the map to that shop and opens its pin popup. */
+.map-wrap { position: relative; }
+.map-panel { position: absolute; top: 12px; inset-inline-end: 12px; z-index: 500; width: min(340px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow-y: auto; background: rgba(255, 255, 255, .98); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-lg); padding: 12px; }
+.map-panel h3 { font-size: 15px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+.map-row { display: block; width: 100%; text-align: start; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; cursor: pointer; }
+.map-row:hover { border-color: #cbd3e6; background: #f8faff; }
+.map-row b { font-size: 14px; display: block; }
+.map-row p { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.map-row .badge { margin-top: 6px; }
+/* 4. Split alerts — two columns (model .alerts-cols pattern, real tokens).
+   Shop alerts alone, courier alerts alone; each card's main title is the
+   real ticket kind (مشكلة طلب / مشكلة زبون), the real subject below it. */
+.alerts-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; margin-bottom: 8px; }
+.alerts-col-head { display: flex; align-items: center; gap: 11px; margin-bottom: 14px; padding: 16px 18px; border-radius: 16px; }
+.alerts-col-head .tile { width: 44px; height: 44px; border-radius: 13px; display: flex; align-items: center; justify-content: center; flex: none; background: #fff; font-size: 1.3rem; }
+.alerts-col-head h3 { font-size: 18px; font-weight: 700; }
+.alerts-col-head p { font-size: 13px; opacity: .85; }
+.alerts-col-head.shops { background: var(--red-soft); color: var(--red-dark); }
+.alerts-col-head.couriers { background: var(--blue-soft); color: #1d4390; }
+.alert-main-title { font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 9px; }
+.alert-subject { font-weight: 600; margin-top: 6px; }
+.alert-meta { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.alert-card.urgent { border-inline-start: 4px solid var(--red); }
+@media (max-width: 1100px) { .alerts-cols { grid-template-columns: minmax(0, 1fr); } }
