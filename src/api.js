@@ -885,6 +885,13 @@ export async function handleApi(db, req, res, url) {
         const now = Date.now();
         db.prepare('UPDATE orders SET code_attempts=0, code_locked_until=0, delivered_at=?, updated_at=? WHERE id=?').run(now, now, id);
         setOrderStatus(db, o, 'delivered', 'Delivered with customer code', now);
+        // FINAL EXECUTION (20 Dec 2026): a delivered order opens its
+        // settlement row — the ledger entry the admin settles against
+        // (food to the shop, delivery fee kept by Blancoo). INSERT OR
+        // IGNORE: the openDb backfill covers the same row if this ever
+        // runs twice, and the UNIQUE(order_id) keeps exactly one row.
+        db.prepare(`INSERT OR IGNORE INTO settlements (id, order_id, shop_id, courier_id, food_amount, delivery_amount, total_amount, created_at)
+          VALUES (?,?,?,?,?,?,?,?)`).run(randomId('st_'), o.id, o.shop_id, o.courier_id, o.food_amount, o.delivery_amount, o.total_amount, now);
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Order delivered', `Order #${o.number} was delivered — ${o.total_amount} DZD`, id, 'order_delivered');
         const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
@@ -1164,6 +1171,80 @@ export async function handleApi(db, req, res, url) {
         const perShop = db.prepare("SELECT s.trade_name, s.shop_name, COALESCE(SUM(o.food_amount),0) AS food, COALESCE(SUM(o.delivery_amount),0) AS fees, COUNT(*) AS orders FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.status='delivered' GROUP BY s.id ORDER BY food DESC").all();
         const totals = db.prepare("SELECT COALESCE(SUM(food_amount),0) AS food, COALESCE(SUM(delivery_amount),0) AS fees, COUNT(*) AS n FROM orders WHERE status='delivered'").get();
         return json(res, 200, { ok: true, totals, perShop });
+      }
+      // ---- FINAL EXECUTION (20 Dec 2026): settlement ledger. ----
+      // Money model (unchanged): customer pays courier the TOTAL; courier
+      // gives the shop the FOOD price; Blancoo keeps the DELIVERY fee.
+      // GET lists every settlement with totals + discrepancy detection
+      // (delivered orders with no ledger row, and rows whose amounts do
+      // not match their order). POST records a payment; the idempotency
+      // key makes a double-submit replay the original op instead of
+      // paying twice.
+      if (p === '/api/admin/settlements' && req.method === 'GET') {
+        const { page, limit, offset } = pageOf(q);
+        const totals = db.prepare(`SELECT COALESCE(SUM(food_amount),0) AS food_owed, COALESCE(SUM(paid_to_shop),0) AS paid_to_shops,
+          COALESCE(SUM(food_amount - paid_to_shop),0) AS remaining_to_shops, COALESCE(SUM(delivery_amount),0) AS fees_total,
+          COALESCE(SUM(kept_blancoo),0) AS fees_kept, COUNT(*) AS n FROM settlements`).get();
+        const items = db.prepare(`SELECT st.*, o.number AS order_number, s.trade_name, c.name AS courier_name
+          FROM settlements st JOIN orders o ON o.id=st.order_id JOIN shops s ON s.id=st.shop_id
+          LEFT JOIN couriers c ON c.id=st.courier_id ORDER BY st.created_at DESC LIMIT ? OFFSET ?`).all(limit, offset);
+        const total = db.prepare('SELECT COUNT(*) AS c FROM settlements').get().c;
+        const missing = db.prepare(`SELECT o.id, o.number FROM orders o WHERE o.status='delivered'
+          AND NOT EXISTS (SELECT 1 FROM settlements st WHERE st.order_id=o.id)`).all();
+        const mismatched = db.prepare(`SELECT st.id, o.number FROM settlements st JOIN orders o ON o.id=st.order_id
+          WHERE st.food_amount<>o.food_amount OR st.delivery_amount<>o.delivery_amount OR st.total_amount<>o.total_amount
+            OR st.paid_to_shop>st.food_amount OR st.kept_blancoo>st.delivery_amount`).all();
+        return json(res, 200, { ok: true, page, total, totals, items: items.map(s => ({ ...s, order_number: '#' + s.order_number })), discrepancies: { missing_settlements: missing, mismatched: mismatched } });
+      }
+      if (p.match(/^\/api\/admin\/settlements\/[^/]+$/) && req.method === 'GET') {
+        const id = p.split('/')[4];
+        const st = db.prepare(`SELECT st.*, o.number AS order_number, s.trade_name, c.name AS courier_name
+          FROM settlements st JOIN orders o ON o.id=st.order_id JOIN shops s ON s.id=st.shop_id
+          LEFT JOIN couriers c ON c.id=st.courier_id WHERE st.id=?`).get(id);
+        if (!st) return err(res, 404, 'NOT_FOUND', 'Settlement not found');
+        const ops = db.prepare('SELECT * FROM settlement_ops WHERE settlement_id=? ORDER BY at DESC').all(id);
+        return json(res, 200, { ok: true, settlement: { ...st, order_number: '#' + st.order_number }, ops });
+      }
+      if (p.match(/^\/api\/admin\/settlements\/[^/]+\/record$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const b = await readBody(req);
+        const key = cleanStr(b.idempotency_key || '', 128);
+        if (!key) return err(res, 400, 'INVALID_INPUT', 'idempotency_key is required');
+        const kind = b.kind;
+        if (!['pay_shop', 'keep_fee'].includes(kind)) return err(res, 400, 'INVALID_INPUT', 'kind must be pay_shop or keep_fee');
+        const amount = Math.round(Number(b.amount));
+        if (!isNum(amount) || amount <= 0) return err(res, 400, 'INVALID_INPUT', 'amount must be a positive number');
+        const existing = db.prepare('SELECT * FROM settlement_ops WHERE idempotency_key=?').get(key);
+        if (existing) {
+          const st0 = db.prepare('SELECT * FROM settlements WHERE id=?').get(existing.settlement_id);
+          return json(res, 200, { ok: true, replayed: true, op: existing, settlement: st0 });
+        }
+        const st = db.prepare('SELECT * FROM settlements WHERE id=?').get(id);
+        if (!st) return err(res, 404, 'NOT_FOUND', 'Settlement not found');
+        if (kind === 'pay_shop' && st.paid_to_shop + amount > st.food_amount) return err(res, 400, 'OVERPAY', `Shop is owed ${st.food_amount - st.paid_to_shop} DZD more, not ${amount}`);
+        if (kind === 'keep_fee' && st.kept_blancoo + amount > st.delivery_amount) return err(res, 400, 'OVERPAY', `Blancoo fee is ${st.delivery_amount} DZD, ${st.kept_blancoo} already kept`);
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          const opId = randomId('so_');
+          db.prepare('INSERT INTO settlement_ops (id, settlement_id, idempotency_key, kind, amount, note, by_admin, at) VALUES (?,?,?,?,?,?,?,?)')
+            .run(opId, id, key, kind, amount, cleanStr(b.note || '', 300), me.id, Date.now());
+          const paid = kind === 'pay_shop' ? st.paid_to_shop + amount : st.paid_to_shop;
+          const kept = kind === 'keep_fee' ? st.kept_blancoo + amount : st.kept_blancoo;
+          const status = paid >= st.food_amount ? 'paid' : paid > 0 ? 'partial' : 'unpaid';
+          const settledAt = status === 'paid' ? Date.now() : st.settled_at;
+          db.prepare('UPDATE settlements SET paid_to_shop=?, kept_blancoo=?, status=?, settled_at=? WHERE id=?').run(paid, kept, status, settledAt, id);
+          db.exec('COMMIT');
+          audit(db, me.id, 'settle_record', id, `${kind} ${amount} (key ${key.slice(0, 12)}…)`);
+          const updated = db.prepare('SELECT * FROM settlements WHERE id=?').get(id);
+          return json(res, 200, { ok: true, op: { id: opId, settlement_id: id, idempotency_key: key, kind, amount }, settlement: updated });
+        } catch (e) {
+          try { db.exec('ROLLBACK'); } catch {}
+          if (/UNIQUE constraint failed: settlement_ops\.idempotency_key/.test(e.message || '')) {
+            const again = db.prepare('SELECT * FROM settlement_ops WHERE idempotency_key=?').get(key);
+            if (again) return json(res, 200, { ok: true, replayed: true, op: again, settlement: db.prepare('SELECT * FROM settlements WHERE id=?').get(again.settlement_id) });
+          }
+          throw e;
+        }
       }
       // ---- ADMIN-PORT (i): rewards, read-only. One row per reward plus
       // per-courier totals (referral 2000 DZD rows exist today; the
