@@ -483,7 +483,10 @@ try {
     const row = dbGet('SELECT delivery_code_plain, delivery_code_hash FROM orders WHERE id=?', o.data.id);
     verify('A12 delivery_code_plain stored in plaintext in DB', row.delivery_code_plain === o.data.delivery_code, `plain=${row.delivery_code_plain} hash set=${!!row.delivery_code_hash}`);
     const tables = dbAll("SELECT name FROM sqlite_master WHERE type='table'").map(x => x.name);
-    verify('A13 no settlement ledger table exists (wallet is sums only)', !tables.some(t => /settle|ledger|payout/i.test(t)), `tables=${tables.join(',')}`);
+    // FINAL EXECUTION (20 Dec 2026): A13's gap is CLOSED — the settlement
+    // ledger now exists (settlements + settlement_ops). The old check
+    // asserted the gap; it now asserts the fix.
+    verify('A13 settlement ledger tables exist (settlements + settlement_ops)', tables.includes('settlements') && tables.includes('settlement_ops'), `tables=${tables.join(',')}`);
     const oneDoc = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'One Doc', email: 'onedoc@blancoo.dz', phone: '0550777888', password: 'OneDoc@2026',
       vehicle: 'motorbike', documents: [{ kind: 'id', data: jpegB64 }],

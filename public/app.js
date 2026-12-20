@@ -67,6 +67,18 @@ const T = {
     referralRewards: 'مكافآت الدعوة', createdAt: 'أُنشئ في', kind: 'النوع', at: 'التاريخ',
     note: 'ملاحظة', assignedTo: 'المندوب المعيّن', by: 'بواسطة', readOnly: 'عرض فقط — لا يمكن تغييره من هنا',
     accountReasonPrompt: 'السبب (يظهر للمستخدم ويُسجَّل)',
+    // FINAL EXECUTION keys — courier documents (one labelled input each)
+    docId: 'بطاقة التعريف الوطنية', docVehicle: 'صورة المركبة', docBag: 'صورة حقيبة التوصيل',
+    docLicence: 'رخصة السياقة', docFaceFront: 'صورة الوجه — من الأمام', docFaceRight: 'صورة الوجه — من اليمين',
+    docFaceLeft: 'صورة الوجه — من اليسار', docFaceUp: 'صورة الوجه — من الأعلى',
+    docIdSelfie: 'صورة سيلفي وأنت تحمل بطاقة التعريف', docsMissing: 'وثائق ناقصة',
+    docsHint: 'صورة لكل وثيقة (JPG/PNG/WebP، 5 MB كحد أقصى). كل الوثائق إلزامية.',
+    // FINAL EXECUTION keys — settlement ledger
+    settlements: 'التسويات المالية', paidToShops: 'دُفع للمحلات', remainingToShops: 'المتبقي للمحلات',
+    feesKept: 'رسوم Blancoo المحصّلة', feesTotal: 'مجموع رسوم Blancoo',
+    payShop: 'دفع للمحل', keepFee: 'تحصيل رسم Blancoo', recordPayment: 'تسجيل دفعة',
+    settlementOps: 'سجل العمليات', noDiscrepancy: 'لا يوجد فرق — السجل مطابق للطلبات المسلَّمة',
+    discrepancy: 'فرق مالي', missingSettlement: 'طلب مسلَّم بلا تسوية',
   },
   fr: {
     login: 'Connexion', email: 'E-mail', password: 'Mot de passe', name: 'Nom complet',
@@ -127,6 +139,18 @@ const T = {
     referralRewards: 'Bonus parrainage', createdAt: 'Créée le', kind: 'Type', at: 'Date',
     note: 'Note', assignedTo: 'Livreur assigné', by: 'par', readOnly: 'Lecture seule — non modifiable ici',
     accountReasonPrompt: 'Motif (visible par l’utilisateur et enregistré)',
+    // FINAL EXECUTION keys — courier documents (one labelled input each)
+    docId: 'Carte d’identité nationale', docVehicle: 'Photo du véhicule', docBag: 'Photo du sac de livraison',
+    docLicence: 'Permis de conduire', docFaceFront: 'Visage — de face', docFaceRight: 'Visage — de droite',
+    docFaceLeft: 'Visage — de gauche', docFaceUp: 'Visage — de dessus',
+    docIdSelfie: 'Selfie tenant la carte d’identité', docsMissing: 'Documents manquants',
+    docsHint: 'Une photo par document (JPG/PNG/WebP, max 5 Mo). Tous les documents sont obligatoires.',
+    // FINAL EXECUTION keys — settlement ledger
+    settlements: 'Règlements', paidToShops: 'Payé aux boutiques', remainingToShops: 'Reste aux boutiques',
+    feesKept: 'Frais Blancoo encaissés', feesTotal: 'Total frais Blancoo',
+    payShop: 'Payer la boutique', keepFee: 'Encaisser le frais Blancoo', recordPayment: 'Enregistrer un paiement',
+    settlementOps: 'Journal des opérations', noDiscrepancy: 'Aucun écart — le registre correspond aux commandes livrées',
+    discrepancy: 'Écart financier', missingSettlement: 'Commande livrée sans règlement',
   },
 };
 const t = (k) => (T[LANG] && T[LANG][k]) || T.ar[k] || k;
@@ -139,6 +163,22 @@ const act = (name, ...args) => args.length
   ? `data-action="${name}" data-args='${JSON.stringify(args).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;')}'`
   : `data-action="${name}"`;
 const dt = (ms) => new Date(ms).toLocaleString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR');
+// FINAL EXECUTION (20 Dec 2026): the 9 document kinds the server requires
+// at courier registration (src/api.js, /api/register). The old form had ONE
+// multi-file input and mapped files to kinds BY POSITION — pick 8 files, or
+// pick them in the wrong order, and the server answered 400
+// MISSING_DOCUMENT. Each kind now has its own labelled input, so the file
+// the user attaches is always sent under the right kind. 'licence' is not
+// required for a bicycle (the server only needs 8 kinds then).
+const DOC_KINDS = [['id', 'docId'], ['vehicle_photo', 'docVehicle'], ['bag_photo', 'docBag'], ['licence', 'docLicence'], ['face_front', 'docFaceFront'], ['face_right', 'docFaceRight'], ['face_left', 'docFaceLeft'], ['face_up', 'docFaceUp'], ['id_selfie', 'docIdSelfie']];
+// Chunked base64 (the old one-shot btoa(...spread) throws RangeError on a
+// multi-MB phone photo: the spread of a 5 MB Uint8Array blows the stack).
+async function fileToB64(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
 const STATUS_PILL = { pending_admin: 'orange', searching: 'blue', assigned: 'blue', arrived_shop: 'blue', picked_up: 'blue', arrived_customer: 'blue', delivered: 'green', rejected: 'red', cancelled: 'grey', pending: 'orange', approved: 'green', active: 'green', suspended: 'red', open: 'orange', closed: 'grey' };
 const pill = (s) => `<span class="pill ${STATUS_PILL[s] || ''}">${esc(s)}</span>`;
 
@@ -302,10 +342,13 @@ function registerForm() {
       <div class="row"><input name="lat" type="number" step="0.000001" placeholder="lat" required><input name="lng" type="number" step="0.000001" placeholder="lng" required>
       <button type="button" class="btn ghost small" id="gps-btn">GPS</button></div>` : `
       <label>${t('vehicle')}</label><select name="vehicle"><option value="motorbike">${t('motorbike')}</option><option value="car">${t('car')}</option><option value="bicycle">${t('bicycle')}</option></select>
-      <label>${t('documents')} — ID, ${t('vehicle')}, bag, face (4), ID selfie (JPG/PNG/WebP, max 5 MB)</label>
-      <input type="file" id="doc-files" multiple accept="image/*">
-      <p class="muted">Documents are checked as real images before the account is created.</p>`;
+      <label>${t('documents')}</label><p class="muted">${t('docsHint')}</p>
+      ${DOC_KINDS.map(([k, lk]) => `<div data-doc-row="${k}"><label>${t(lk)} *</label><input type="file" data-doc="${k}" accept="image/*"></div>`).join('')}`;
     const gb = $('#gps-btn'); if (gb) gb.onclick = async () => { try { const p = await gpsNow(); $('[name=lat]').value = p.lat.toFixed(6); $('[name=lng]').value = p.lng.toFixed(6); } catch { showMsg('#auth-msg', t('gpsNeeded')); } };
+    // Bicycle needs no licence: hide its row (and it is not required —
+    // see the submit handler). Motorbike/car show all 9 rows.
+    const vs = $('[name=vehicle]', $('#f-reg'));
+    if (vs) vs.onchange = () => { const lr = $('[data-doc-row="licence"]', $('#f-reg')); if (lr) lr.style.display = vs.value === 'bicycle' ? 'none' : ''; };
   };
   extra();
   $('[name=role]', $('#f-reg')).onchange = extra;
@@ -316,12 +359,19 @@ function registerForm() {
     if (body.role === 'merchant') Object.assign(body, { trade_name: f.get('trade_name'), shop_name: f.get('shop_name'), street: f.get('street'), commune: f.get('commune'), register_number: f.get('register_number'), open_hours: f.get('open_hours'), lat: Number(f.get('lat')), lng: Number(f.get('lng')) });
     else {
       body.vehicle = f.get('vehicle');
-      const files = [...($('#doc-files').files || [])];
+      // One file per kind, by name — never by position. Missing kinds are
+      // named to the user before anything is sent, instead of the server
+      // answering 400 MISSING_DOCUMENT after the upload.
+      const required = DOC_KINDS.filter(([k]) => k !== 'licence' || body.vehicle !== 'bicycle');
       body.documents = [];
-      const kinds = ['id', 'vehicle_photo', 'bag_photo', 'licence', 'face_front', 'face_right', 'face_left', 'face_up', 'id_selfie'];
-      for (let i = 0; i < files.length && i < kinds.length; i++) {
-        body.documents.push({ kind: kinds[i], data: (await files[i].arrayBuffer().then(b => btoa(String.fromCharCode(...new Uint8Array(b)))) ) });
+      const missing = [];
+      for (const [kind, labelKey] of required) {
+        const input = $(`[data-doc="${kind}"]`, $('#f-reg'));
+        const file = input && input.files && input.files[0];
+        if (!file) { missing.push(t(labelKey)); continue; }
+        body.documents.push({ kind, data: await fileToB64(file) });
       }
+      if (missing.length) { showMsg('#auth-msg', `${t('docsMissing')}: ${missing.join(', ')}`); return; }
     }
     if (f.get('captchaId')) { body.captchaId = f.get('captchaId'); body.captchaAnswer = f.get('captchaAnswer'); }
     try { await api('/api/register', 'POST', body); showMsg('#auth-msg', 'OK — ' + t('pendingApproval'), true); }
@@ -456,9 +506,17 @@ function merchantNew() {
   if (m) m.on('click', (e) => { $('[name=customer_lat]').value = e.latlng.lat.toFixed(6); $('[name=customer_lng]').value = e.latlng.lng.toFixed(6); if (marker) marker.setLatLng(e.latlng); else marker = L.marker(e.latlng).addTo(m); });
   $('#f-order').onsubmit = async (e) => {
     e.preventDefault(); const f = new FormData(e.target);
-    const body = { customer_name: f.get('customer_name'), customer_surname: f.get('customer_surname'), customer_phone: f.get('customer_phone'), customer_address: f.get('customer_address'), customer_commune: f.get('customer_commune'), customer_lat: Number(f.get('customer_lat')), customer_lng: Number(f.get('customer_lng')), food_amount: Number(f.get('food_amount')), items: String(f.get('items') || '').split(',').map(s => s.trim()).filter(Boolean), notes: f.get('notes'), prep_minutes: Number(f.get('prep_minutes')) };
+    // FINAL EXECUTION (20 Dec 2026): idempotency key. The server restores
+    // the original order when it sees the same key twice (Phase 13 F3),
+    // but the app never sent one — a double tap created two orders. One
+    // fresh key per submit attempt, and the button is disabled while the
+    // request is in flight so a double tap cannot even send twice.
+    const btn = $('#f-order button[type=submit], #f-order .btn.block');
+    if (btn) btn.disabled = true;
+    const body = { idempotency_key: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'k_' + Date.now() + '_' + Math.random().toString(36).slice(2)), customer_name: f.get('customer_name'), customer_surname: f.get('customer_surname'), customer_phone: f.get('customer_phone'), customer_address: f.get('customer_address'), customer_commune: f.get('customer_commune'), customer_lat: Number(f.get('customer_lat')), customer_lng: Number(f.get('customer_lng')), food_amount: Number(f.get('food_amount')), items: String(f.get('items') || '').split(',').map(s => s.trim()).filter(Boolean), notes: f.get('notes'), prep_minutes: Number(f.get('prep_minutes')) };
     try { const d = await api('/api/orders', 'POST', body); showMsg('#order-msg', `${t('waitingReview')} — ${d.number} · ${fmt(d.total_amount)} · ${t('deliveryCode')}: ${d.delivery_code}`, true); }
     catch (err) { showMsg('#order-msg', err.message); }
+    finally { if (btn) btn.disabled = false; }
   };
 }
 async function merchantWallet() {
@@ -737,13 +795,71 @@ async function adminPricing() {
 }
 async function adminFinance() {
   const d = await api('/api/admin/finance');
+  const s = await api('/api/admin/settlements');
+  const disc = s.discrepancies;
+  const hasDisc = disc.missing_settlements.length || disc.mismatched.length;
   app.innerHTML = `${adminNav()}<h1>${t('finance')}</h1>
   <div class="grid c3"><div class="card stat"><b>${fmt(d.totals.food)}</b><span>${t('food')} (shops)</span></div>
   <div class="card stat"><b>${fmt(d.totals.fees)}</b><span>${t('blancooFees')}</span></div>
   <div class="card stat"><b>${d.totals.n}</b><span>${t('deliveredCount')}</span></div></div>
   <div class="card"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
-  ${d.perShop.map(s => `<tr><td>${esc(s.trade_name)}</td><td>${fmt(s.food)}</td><td>${fmt(s.fees)}</td><td>${s.orders}</td></tr>`).join('')}</table></div>`;
+  ${d.perShop.map(s => `<tr><td>${esc(s.trade_name)}</td><td>${fmt(s.food)}</td><td>${fmt(s.fees)}</td><td>${s.orders}</td></tr>`).join('')}</table></div>
+  <h2>${t('settlements')}</h2>
+  <div class="grid c4">
+    <div class="card stat"><b>${fmt(s.totals.food_owed)}</b><span>${t('food')} — ${t('shops')}</span></div>
+    <div class="card stat"><b>${fmt(s.totals.paid_to_shops)}</b><span>${t('paidToShops')}</span></div>
+    <div class="card stat"><b>${fmt(s.totals.remaining_to_shops)}</b><span>${t('remainingToShops')}</span></div>
+    <div class="card stat"><b>${fmt(s.totals.fees_kept)} / ${fmt(s.totals.fees_total)}</b><span>${t('feesKept')}</span></div>
+  </div>
+  ${hasDisc ? `<div class="card"><b>${t('discrepancy')}</b>
+    ${disc.missing_settlements.map(o => `<p>${t('missingSettlement')}: ${esc(o.number)}</p>`).join('')}
+    ${disc.mismatched.map(o => `<p>${t('discrepancy')}: ${esc(o.number)}</p>`).join('')}</div>`
+    : `<p class="muted">${t('noDiscrepancy')}</p>`}
+  <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('shops')}</th><th>${t('couriers')}</th><th>${t('food')}</th><th>${t('delivery')}</th><th>${t('total')}</th><th>${t('paidToShops')}</th><th>${t('remaining')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
+  ${s.items.map(x => `<tr><td><a href="#" ${act('adminSettlementDetail', x.id)} data-prevent="1">${esc(x.order_number)}</a></td><td>${esc(x.trade_name)}</td><td>${esc(x.courier_name || '—')}</td><td>${fmt(x.food_amount)}</td><td>${fmt(x.delivery_amount)}</td><td>${fmt(x.total_amount)}</td><td>${fmt(x.paid_to_shop)}</td><td>${fmt(x.food_amount - x.paid_to_shop)}</td><td>${pill(x.status)}</td>
+  <td>${x.status !== 'paid' ? `<div class="row"><input id="settle-amt-${x.id}" type="number" min="1" max="${x.food_amount - x.paid_to_shop}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn small" ${act('adminSettleRecord', x.id, 'pay_shop')}>${t('payShop')}</button></div>` : ''}
+  ${x.kept_blancoo < x.delivery_amount ? `<div class="row" style="margin-top:4px"><input id="settle-fee-${x.id}" type="number" min="1" max="${x.delivery_amount - x.kept_blancoo}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn ghost small" ${act('adminSettleRecord', x.id, 'keep_fee')}>${t('keepFee')}</button></div>` : ''}
+  <div class="row" style="margin-top:4px"><input id="settle-note-${x.id}" placeholder="${t('note')}" style="max-width:180px"></div></td></tr>`).join('')}</table></div>`;
 }
+// FINAL EXECUTION (20 Dec 2026): record one settlement payment. The
+// idempotency key is generated per click; a double click is guarded by the
+// in-flight flag, and the server replays a repeated key instead of paying
+// twice. 'pay_shop' = money the courier gave the shop (food price);
+// 'keep_fee' = the delivery fee Blancoo kept.
+const SETTLE_BUSY = new Set();
+window.adminSettleRecord = async (id, kind) => {
+  if (SETTLE_BUSY.has(id + kind)) return;
+  const input = kind === 'pay_shop' ? $('#settle-amt-' + id) : $('#settle-fee-' + id);
+  const amount = Number(input?.value);
+  if (!amount || amount <= 0) return alert(t('amount'));
+  const note = $('#settle-note-' + id)?.value || '';
+  const key = (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'k_' + Date.now() + '_' + Math.random().toString(36).slice(2));
+  SETTLE_BUSY.add(id + kind);
+  try { await api(`/api/admin/settlements/${id}/record`, 'POST', { idempotency_key: key, kind, amount, note }); adminFinance(); }
+  catch (e) { alert(e.message); }
+  finally { SETTLE_BUSY.delete(id + kind); }
+};
+// FINAL EXECUTION (20 Dec 2026): one settlement + its operations log
+// (every payment, with date, kind, amount, note and who recorded it).
+window.adminSettlementDetail = async (id) => {
+  const d = await api(`/api/admin/settlements/${id}`);
+  const st = d.settlement;
+  app.innerHTML = `${adminNav()}<h1>${t('settlements')} — ${esc(st.order_number)}</h1>
+  <div class="card"><dl class="kv">
+    <dt>${t('shops')}</dt><dd>${esc(st.trade_name)}</dd>
+    <dt>${t('couriers')}</dt><dd>${esc(st.courier_name || '—')}</dd>
+    <dt>${t('food')}</dt><dd>${fmt(st.food_amount)} (${t('paidToShops')}: ${fmt(st.paid_to_shop)} · ${t('remaining')}: ${fmt(st.food_amount - st.paid_to_shop)})</dd>
+    <dt>${t('delivery')}</dt><dd>${fmt(st.delivery_amount)} (${t('feesKept')}: ${fmt(st.kept_blancoo)})</dd>
+    <dt>${t('total')}</dt><dd><b>${fmt(st.total_amount)}</b></dd>
+    <dt>${t('status')}</dt><dd>${pill(st.status)}</dd>
+    <dt>${t('createdAt')}</dt><dd>${dt(st.created_at)}</dd>
+    ${st.settled_at ? `<dt>${t('deliveredAt')}</dt><dd>${dt(st.settled_at)}</dd>` : ''}
+  </dl></div>
+  <h2>${t('settlementOps')}</h2>
+  <div class="card"><table><tr><th>${t('at')}</th><th>${t('kind')}</th><th>${t('amount')}</th><th>${t('note')}</th></tr>
+  ${d.ops.map(o => `<tr><td>${dt(o.at)}</td><td>${esc(o.kind)}</td><td>${fmt(o.amount)}</td><td>${esc(o.note || '')}</td></tr>`).join('') || `<tr><td colspan="4">${t('noData')}</td></tr>`}</table></div>
+  <button class="btn ghost" ${act('go', 'finance')}>${t('back')}</button>`;
+};
 async function adminBackups() {
   const d = await api('/api/admin/backups');
   app.innerHTML = `${adminNav()}<h1>${t('backups')}</h1>
@@ -849,7 +965,7 @@ const ACTIONS = {
   adminOrderPage, adminOrderDetail, adminDecide, adminAssign,
   adminAssignPicked, adminReassignPicked, adminCancelOrder, adminOrders,
   adminAccount, adminDocuments, adminAccounts, doBackup, doDownload,
-  doRestore,
+  doRestore, adminSettleRecord, adminSettlementDetail,
 };
 function handleActionClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('[data-action]') : null;

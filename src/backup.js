@@ -31,8 +31,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { config, randomId, hashPassword } from './util.js';
+import { backfillSettlements } from './db.js';
 
-export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'tickets', 'ticket_messages', 'notifications'];
+export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'tickets', 'ticket_messages', 'notifications', 'settlements', 'settlement_ops'];
 
 // Tables restore clears even though they are NOT snapshotted: they reference
 // users (FK) and hold only ephemeral state (sessions / one-time codes / logs).
@@ -328,8 +329,8 @@ export function restoreSnapshot(db, snap) {
   // F1: 'rewards' is deleted just before 'couriers' (its only parent) and
   // inserted just after it. Without the delete, any pre-existing reward row
   // blocks DELETE FROM couriers with FOREIGN KEY constraint failed.
-  const DELETE_ORDER = ['notifications', 'ticket_messages', 'tickets', 'declines', 'order_events', 'orders', 'courier_documents', 'rewards', 'couriers', 'shops', 'users'];
-  const INSERT_ORDER = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'tickets', 'ticket_messages', 'notifications'];
+  const DELETE_ORDER = ['notifications', 'ticket_messages', 'tickets', 'declines', 'settlement_ops', 'settlements', 'order_events', 'orders', 'courier_documents', 'rewards', 'couriers', 'shops', 'users'];
+  const INSERT_ORDER = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'settlements', 'settlement_ops', 'declines', 'tickets', 'ticket_messages', 'notifications'];
   const snapCounts = Object.fromEntries(Object.entries(snap.tables).map(([t, rows]) => [t, Array.isArray(rows) ? rows.length : 0]));
   logRestore(`${new Date().toISOString()} RESTORE_ATTEMPT snapshot_created_at=${snap.created_at || '?'} tables=${JSON.stringify(snapCounts)}`);
   db.exec('BEGIN');
@@ -391,6 +392,12 @@ export function restoreSnapshot(db, snap) {
     throw e;
   }
   logRestore(`${new Date().toISOString()} RESTORE_OK restored=${JSON.stringify(counts)}`);
+  // FINAL EXECUTION (20 Dec 2026): a snapshot that predates the ledger
+  // restores with empty settlements — rebuild the ledger rows for its
+  // delivered orders now, so the ledger is complete without waiting for
+  // the next server restart. Idempotent: rows already in the snapshot
+  // are left untouched.
+  backfillSettlements(db);
   // F6: verify uploads after the commit (missing files never fail a restore).
   const files = verifyUploadFiles(snap);
   warnings.push(...files.warnings);

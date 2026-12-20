@@ -247,11 +247,65 @@ CREATE TABLE IF NOT EXISTS captchas (
 );
 CREATE INDEX IF NOT EXISTS idx_captchas_source ON captchas(source, expires_at);
 
+CREATE TABLE IF NOT EXISTS settlement_ops (
+  id TEXT PRIMARY KEY,
+  settlement_id TEXT NOT NULL REFERENCES settlements(id),
+  idempotency_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL CHECK (kind IN ('pay_shop','keep_fee')),
+  amount INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  by_admin TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_settle_ops_settlement ON settlement_ops(settlement_id, at);
+
+-- FINAL EXECUTION (20 Dec 2026): settlement ledger. One row per delivered
+-- order, created by the backfill below (and by the deliver handler going
+-- forward — see src/api.js). Money model, unchanged: the customer pays the
+-- courier the TOTAL; the courier gives the shop the FOOD price; Blancoo
+-- keeps the DELIVERY fee. paid_to_shop / kept_blancoo are the running
+-- totals of the settlement_ops rows, so the ledger can never drift from
+-- its own log. status: unpaid (nothing paid to the shop yet) / partial /
+-- paid (food fully paid to the shop).
+CREATE TABLE IF NOT EXISTS settlements (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+  shop_id TEXT NOT NULL REFERENCES shops(id),
+  courier_id TEXT REFERENCES couriers(id),
+  food_amount INTEGER NOT NULL,
+  delivery_amount INTEGER NOT NULL,
+  total_amount INTEGER NOT NULL,
+  paid_to_shop INTEGER NOT NULL DEFAULT 0,
+  kept_blancoo INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'unpaid' CHECK (status IN ('unpaid','partial','paid')),
+  created_at INTEGER NOT NULL,
+  settled_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_settlements_shop ON settlements(shop_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_settlements_courier ON settlements(courier_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
 `;
+
+// FINAL EXECUTION (20 Dec 2026): settlement ledger backfill, shared by
+// openDb (every boot) and by restoreBackup (after a restore, so an old
+// snapshot that predates the ledger still leaves a complete ledger).
+// Every delivered order gets exactly one settlement row (UNIQUE on
+// order_id, so re-running is a no-op). This is what creates the ledger
+// entry for the already-delivered order #1001 (1585 = 1200 food + 385
+// fee) on the first boot after deploy — no data is deleted or rewritten.
+export function backfillSettlements(db) {
+  try {
+    db.exec(`INSERT INTO settlements (id, order_id, shop_id, courier_id, food_amount, delivery_amount, total_amount, created_at)
+      SELECT 'st_' || lower(hex(randomblob(8))), o.id, o.shop_id, o.courier_id, o.food_amount, o.delivery_amount, o.total_amount,
+        COALESCE(o.delivered_at, o.updated_at, o.created_at)
+      FROM orders o WHERE o.status='delivered'
+        AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.order_id = o.id)`);
+  } catch (e) { console.warn('[db] settlement backfill skipped:', e.message); }
+}
 
 export function openDb(dbPath) {
   const dir = path.dirname(dbPath);
@@ -297,6 +351,7 @@ export function openDb(dbPath) {
     const cols = db.prepare('PRAGMA table_info(orders)').all();
     if (!cols.some((c) => c.name === 'idempotency_key')) db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT');
   }
+  backfillSettlements(db);
   // PHASE 13 (20 Dec 2026): uniqueness backstops for the anti-fraud fixes.
   // Guarded + best-effort on purpose: a live DB that already contains
   // duplicate referral codes (or two referral rewards for one courier)
