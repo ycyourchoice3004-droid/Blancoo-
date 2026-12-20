@@ -208,7 +208,10 @@ try {
   const [o1, o2, o3, o4, o5, o6, o7] = orderIds;
   r = await req('admin', 'GET', `/api/admin/orders/${o1.id}`);
   check('order detail returns full order + timeline', r.status === 200 && r.data.order.id === o1.id && Array.isArray(r.data.order.events) && r.data.order.events.length >= 1, JSON.stringify(r.data).slice(0, 200));
-  check('order detail shows customer + amounts + code', r.data.order.customer_phone === '0661234567' && r.data.order.total_amount > 0 && !!r.data.order.delivery_code);
+  check('order detail shows customer + amounts', r.data.order.customer_phone === '0661234567' && r.data.order.total_amount > 0);
+  // CLOSURE 1 — F7: the admin order detail does NOT re-display the code
+  // (it comes only from the create response).
+  check('order detail does NOT re-display the delivery code (F7)', !('delivery_code' in (r.data.order || {})));
   check('order detail reject_reason null before rejection', r.data.order.reject_reason === null);
   check('order detail delivered_at null before delivery', r.data.order.delivered_at === null);
 

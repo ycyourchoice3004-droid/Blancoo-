@@ -28,6 +28,7 @@ const T = {
     customerPhone: 'هاتف الزبون', customerAddress: 'عنوان الزبون بالتفصيل', foodPrice: 'ثمن الأكل (دج)',
     items: 'محتوى الطلب', notes: 'ملاحظات', prep: 'وقت التجهيز', prepNow: 'جاهز الآن',
     submitOrder: 'إرسال الطلب', waitingReview: 'بانتظار مراجعة إدارة Blancoo',
+    emailVerified: 'البريد مؤكد', emailNotVerified: 'البريد غير مؤكد',
     goOnline: 'ابدأ العمل', goOffline: 'أوقف العمل', gpsNeeded: 'شارك موقع GPS داخل وهران لتبدأ العمل',
     availableOrders: 'طلبات متاحة', myOrders: 'طلباتي', rewards: 'المكافآت', accept: 'قبول', decline: 'رفض',
     arrivedShop: 'وصلت إلى المحل', pickedUp: 'استلمت الطلب', arrivedCustomer: 'وصلت إلى الزبون',
@@ -100,6 +101,7 @@ const T = {
     customerPhone: 'Téléphone du client', customerAddress: 'Adresse détaillée du client', foodPrice: 'Prix de la nourriture (DA)',
     items: 'Contenu de la commande', notes: 'Remarques', prep: 'Temps de préparation', prepNow: 'Prêt maintenant',
     submitOrder: 'Envoyer la commande', waitingReview: 'En attente de révision par Blancoo',
+    emailVerified: 'E-mail vérifié', emailNotVerified: 'E-mail non vérifié',
     goOnline: 'Commencer le travail', goOffline: 'Arrêter le travail', gpsNeeded: 'Partagez votre GPS à Oran pour commencer',
     availableOrders: 'Commandes disponibles', myOrders: 'Mes commandes', rewards: 'Récompenses', accept: 'Accepter', decline: 'Refuser',
     arrivedShop: 'Arrivé à la boutique', pickedUp: 'Commande récupérée', arrivedCustomer: 'Arrivé chez le client',
@@ -741,7 +743,7 @@ async function adminAccounts() {
   const d = await api(`/api/admin/accounts?role=${role || ''}`);
   const title = role === 'merchant' ? t('shops') : role === 'courier' ? t('couriers') : t('accounts');
   app.innerHTML = `${adminNav()}<h1>${title}</h1>
-  ${d.items.map(u => `<div class="card"><div class="row"><b>${esc(u.name)}</b> ${pill(u.status)}<span class="grow"></span><span class="muted">${esc(u.email)} · ${esc(u.phone)}</span></div>
+  ${d.items.map(u => `<div class="card"><div class="row"><b>${esc(u.name)}</b> ${pill(u.status)}<span class="muted">${u.email_verified_at ? '✓ ' + t('emailVerified') : '✗ ' + t('emailNotVerified')}</span><span class="grow"></span><span class="muted">${esc(u.email)} · ${esc(u.phone)}</span></div>
   <p class="muted">${esc(u.trade_name || u.vehicle || u.role || '')} ${esc(u.commune || '')} ${u.acceptance_rate != null ? '· ' + t('acceptance') + ': ' + u.acceptance_rate + '%' : ''}</p>
   <div class="row">
     ${u.status !== 'active' ? `<button class="btn small" ${act('adminAccount', u.id, 'approve')}>${t('approve')}</button>` : ''}

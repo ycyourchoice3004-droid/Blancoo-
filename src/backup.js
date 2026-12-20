@@ -39,7 +39,7 @@ export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courie
 // users (FK) and hold only ephemeral state (sessions / one-time codes / logs).
 // 'captchas' has no FK, but it is the same kind of ephemeral one-time
 // challenge state as twofa_codes: a restore is a fresh start for it too.
-export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes', 'audit_logs', 'error_logs', 'captchas'];
+export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes', 'email_verifications', 'audit_logs', 'error_logs', 'captchas'];
 // Tables deliberately NOT backed up and NOT cleared by restore: they have no
 // foreign keys, so they can neither block a restore nor be corrupted by one.
 //  backups         — the list of backup files; the files on disk are the record.
@@ -100,6 +100,13 @@ export function createSnapshot(db) {
       let rows = db.prepare(`SELECT * FROM ${t}`).all();
       if (t === 'users') {
         rows = rows.map(({ password_hash, ...rest }) => rest); // never store hashes
+      }
+      // CLOSURE 1 — F7: never store a plain delivery code in a snapshot.
+      // The column is dropped from the live schema, so this is defence in
+      // depth (a DB that still carries the column loses the plain codes
+      // from its backups from the first backup after deploy).
+      if (t === 'orders') {
+        rows = rows.map(({ delivery_code_plain, ...rest }) => rest);
       }
       snap.tables[t] = rows;
     }
@@ -307,6 +314,12 @@ function tableColumns(db, table) {
 export function restoreSnapshot(db, snap) {
   const err = validateSnapshot(snap);
   if (err) throw new Error('BACKUP_INVALID: ' + err);
+  // CLOSURE 1 — F7: snapshots written before the migration carry
+  // delivery_code_plain on their order rows. The column no longer exists,
+  // and the column check below would reject the whole snapshot for it —
+  // drop the key first so pre-migration backups still restore (the hash
+  // column carries the code; nothing is lost).
+  for (const row of (snap.tables.orders || [])) delete row.delivery_code_plain;
   const schemaCols = {};
   for (const t of SNAPSHOT_TABLES) schemaCols[t] = tableColumns(db, t);
   const placeholder = hashPassword(randomId('unusable-'));
@@ -340,7 +353,8 @@ export function restoreSnapshot(db, snap) {
     // audit log, which references users but is not part of a snapshot.
     // error_logs has no FK, but it is log state, not business data: a restore
     // is a fresh start for it too. Each clear is still needed:
-    //  sessions, password_resets, twofa_codes, audit_logs all reference
+    //  sessions, password_resets, twofa_codes, email_verifications,
+    //  audit_logs all reference
     //  users(id); error_logs is cleared by policy, not by FK.
     for (const t of RESTORE_CLEAR_TABLES) db.exec(`DELETE FROM ${t}`);
     for (const t of DELETE_ORDER) db.exec(`DELETE FROM ${t}`);

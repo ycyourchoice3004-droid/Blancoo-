@@ -2,10 +2,9 @@
 // Run: node test/final-phase13.mjs  (from a SCRATCH copy of the repo, never prod)
 // Port 3471 (unique — parallel workers use 3457/3459). Exits non-zero on ANY
 // failed check. This is the MERGED suite (Phase 13 fixes, 20 Dec 2026): the
-// 13 fixed gaps assert the fixed behaviour and must PASS. Two checks are
-// recorded [BLOCKED] (A6 session rotation, A7 email verification) — the fixes
-// need an owner decision, so those checks assert the CURRENT, known behaviour
-// and the report carries the exact question for the owner. F3 asserts the
+// 13 fixed gaps assert the fixed behaviour and must PASS. The A6
+// (session rotation) and A7 (email verification) gaps were closed by
+// CLOSURE 1 (20 Dec 2026): their checks now assert the fixed behaviour. F3 asserts the
 // idempotency-key fix (both submits carry the same key) plus backward
 // compatibility (no key -> two orders, as before). `verify()` checks confirm
 // a stated fact (PASS = the claim is true). The original Worker 9 file is
@@ -28,6 +27,10 @@ process.env.MAIL_DRIVER = 'log';
 process.env.BASE_URL = `http://localhost:${PORT}`;
 process.env.TRUST_PROXY = '1';
 fs.rmSync('./data/outbox', { recursive: true, force: true });
+// NOTE: src/util.js freezes process.env into `config` at import time and
+// static imports run before this module body sets the test env — so util
+// is imported dynamically, AFTER the env above.
+const { verifyCode } = await import('../src/util.js');
 
 const BASE = `http://localhost:${PORT}`;
 let failures = 0;
@@ -364,18 +367,26 @@ try {
     check('A5 Strict-Transport-Security header present [GAP: no HSTS]', !!headers['strict-transport-security']);
     verify('A5 no CORS headers (Pages proxy is the only path, by design)', !headers['access-control-allow-origin']);
     verify('A5 Referrer-Policy: no-referrer is set (OSM 403 factor)', headers['referrer-policy'] === 'no-referrer', `value=${headers['referrer-policy']}`);
-    // session rotation: repeated use must not extend expiry (7-day fixed session)
-    const sessBefore = dbGet('SELECT created_at, expires_at FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
+    // CLOSURE 1 — A6 (20 Dec 2026): the gap is CLOSED — sessions are
+    // rolling. Repeated use EXTENDS the expiry (sliding 7 days), and a
+    // token older than half the lifetime is rotated on use.
+    const sessBefore = dbGet('SELECT created_at, expires_at, token_hash FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
     await req('shop', 'GET', '/api/me');
     await req('shop', 'GET', '/api/me');
     await req('shop', 'GET', '/api/me');
-    const sessAfter = dbGet('SELECT created_at, expires_at FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
-    // [BLOCKED — owner decision, see the Phase 13 fixes report]: session
-    // rotation is NOT implemented (rotating could log users out; it needs a
-    // plan + a quiet moment). This check records the current, known behaviour
-    // (fixed 7-day expiry, unchanged by use) instead of asserting rotation.
-    check('A6 [BLOCKED] session rotation not implemented — expiry stays fixed (owner decision pending)', sessAfter.expires_at === sessBefore.expires_at, `expires ${sessBefore.expires_at} -> ${sessAfter.expires_at}`);
-    verify('A6 session lifetime is 7 days', sessBefore.expires_at - sessBefore.created_at === 7 * 86400 * 1000, `lifetime=${sessBefore.expires_at - sessBefore.created_at}ms`);
+    const sessAfter = dbGet('SELECT created_at, expires_at, token_hash FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
+    check('A6 expiry slides with activity (rolling session)', sessAfter.expires_at > sessBefore.expires_at, `expires ${sessBefore.expires_at} -> ${sessAfter.expires_at}`);
+    verify('A6 session lifetime is 7 days from last use', sessAfter.expires_at - Date.now() > 6 * 86400 * 1000 && sessAfter.expires_at - Date.now() <= 7 * 86400 * 1000, `expires in ${Math.round((sessAfter.expires_at - Date.now()) / 3600000)}h`);
+    // Rotation: age the token past the 3.5-day half-life; the next use
+    // must replace the token hash (same session row, new token).
+    {
+      const db = new DatabaseSync(DB);
+      db.prepare('UPDATE sessions SET rotated_at=?, created_at=? WHERE user_id=(SELECT id FROM users WHERE email=?)').run(Date.now() - 4 * 86400 * 1000, Date.now() - 4 * 86400 * 1000, 'shop-a@blancoo.dz');
+      db.close();
+    }
+    await req('shop', 'GET', '/api/me');
+    const sessRotated = dbGet('SELECT token_hash FROM sessions WHERE user_id=(SELECT id FROM users WHERE email=?) ORDER BY created_at DESC LIMIT 1', 'shop-a@blancoo.dz');
+    check('A6 token rotates after the half-life (3.5 days)', sessRotated.token_hash !== sessBefore.token_hash, 'token hash unchanged after aged use');
   }
 
   // ---------- A7 no email verification ----------
@@ -387,12 +398,13 @@ try {
     }, { captcha: true });
     const mails = fs.existsSync('./data/outbox') ? fs.readdirSync('./data/outbox').slice(before) : [];
     const verifyMail = mails.some(f => { try { return JSON.parse(fs.readFileSync(path.join('./data/outbox', f), 'utf8')).to === 'noverify@blancoo.dz'; } catch { return false; } });
-    // [BLOCKED — owner decision, see the Phase 13 fixes report]: email
-    // verification on registration is NOT implemented (it adds signup
-    // friction; the owner decides). This check records the current, known
-    // behaviour (registration accepted, no verification mail; admin approval
-    // remains the only gate) instead of asserting verification.
-    check('A7 [BLOCKED] email verification not implemented — no verification mail (owner decision pending)', r.status === 200 && !verifyMail, `register=${r.status} verification mail sent=${verifyMail}`);
+    // CLOSURE 1 — A7 (20 Dec 2026): the gap is CLOSED — a verification
+    // mail IS sent at registration (single-use link, 24 h). Registration
+    // still succeeds and admin approval remains the only gate: the
+    // account is pending and unverified until the owner clicks the link.
+    check('A7 verification mail IS sent at registration', r.status === 200 && verifyMail, `register=${r.status} verification mail sent=${verifyMail}`);
+    const nvRow = dbGet('SELECT email_verified_at FROM users WHERE email=?', 'noverify@blancoo.dz');
+    verify('A7 new account is unverified until the link is clicked', nvRow && nvRow.email_verified_at === null, `email_verified_at=${nvRow?.email_verified_at}`);
   }
 
   // ---------- A8 referral gaps ----------
@@ -480,8 +492,14 @@ try {
   // ---------- A12-A15 remaining verifications ----------
   {
     const o = await makeOrder('shop', { customer_phone: '0661000051' });
-    const row = dbGet('SELECT delivery_code_plain, delivery_code_hash FROM orders WHERE id=?', o.data.id);
-    verify('A12 delivery_code_plain stored in plaintext in DB', row.delivery_code_plain === o.data.delivery_code, `plain=${row.delivery_code_plain} hash set=${!!row.delivery_code_hash}`);
+    // CLOSURE 1 — F7 (20 Dec 2026): A12's gap is CLOSED — the delivery
+    // code is stored ONLY as a hash. The plain column is gone, the hash
+    // verifies the code from the create response, and no order view
+    // returns the code any more.
+    const orderCols = dbAll('PRAGMA table_info(orders)').map(x => x.name);
+    verify('A12 delivery_code_plain column is gone (F7 fixed)', !orderCols.includes('delivery_code_plain'), `columns=${orderCols.join(',')}`);
+    const row = dbGet('SELECT delivery_code_hash FROM orders WHERE id=?', o.data.id);
+    verify('A12 delivery code hash verifies the create-response code', !!row?.delivery_code_hash && verifyCode(o.data.delivery_code, row.delivery_code_hash), `hash set=${!!row?.delivery_code_hash}`);
     const tables = dbAll("SELECT name FROM sqlite_master WHERE type='table'").map(x => x.name);
     // FINAL EXECUTION (20 Dec 2026): A13's gap is CLOSED — the settlement
     // ledger now exists (settlements + settlement_ops). The old check
