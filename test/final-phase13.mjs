@@ -28,6 +28,10 @@ process.env.MAIL_DRIVER = 'log';
 process.env.BASE_URL = `http://localhost:${PORT}`;
 process.env.TRUST_PROXY = '1';
 fs.rmSync('./data/outbox', { recursive: true, force: true });
+// NOTE: src/util.js freezes process.env into `config` at import time and
+// static imports run before this module body sets the test env — so util
+// is imported dynamically, AFTER the env above.
+const { verifyCode } = await import('../src/util.js');
 
 const BASE = `http://localhost:${PORT}`;
 let failures = 0;
@@ -480,8 +484,14 @@ try {
   // ---------- A12-A15 remaining verifications ----------
   {
     const o = await makeOrder('shop', { customer_phone: '0661000051' });
-    const row = dbGet('SELECT delivery_code_plain, delivery_code_hash FROM orders WHERE id=?', o.data.id);
-    verify('A12 delivery_code_plain stored in plaintext in DB', row.delivery_code_plain === o.data.delivery_code, `plain=${row.delivery_code_plain} hash set=${!!row.delivery_code_hash}`);
+    // CLOSURE 1 — F7 (20 Dec 2026): A12's gap is CLOSED — the delivery
+    // code is stored ONLY as a hash. The plain column is gone, the hash
+    // verifies the code from the create response, and no order view
+    // returns the code any more.
+    const orderCols = dbAll('PRAGMA table_info(orders)').map(x => x.name);
+    verify('A12 delivery_code_plain column is gone (F7 fixed)', !orderCols.includes('delivery_code_plain'), `columns=${orderCols.join(',')}`);
+    const row = dbGet('SELECT delivery_code_hash FROM orders WHERE id=?', o.data.id);
+    verify('A12 delivery code hash verifies the create-response code', !!row?.delivery_code_hash && verifyCode(o.data.delivery_code, row.delivery_code_hash), `hash set=${!!row?.delivery_code_hash}`);
     const tables = dbAll("SELECT name FROM sqlite_master WHERE type='table'").map(x => x.name);
     // FINAL EXECUTION (20 Dec 2026): A13's gap is CLOSED — the settlement
     // ledger now exists (settlements + settlement_ops). The old check

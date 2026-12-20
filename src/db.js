@@ -106,7 +106,6 @@ CREATE TABLE IF NOT EXISTS orders (
   status TEXT NOT NULL DEFAULT 'pending_admin'
     CHECK (status IN ('pending_admin','searching','assigned','arrived_shop','picked_up','arrived_customer','delivered','rejected','cancelled')),
   delivery_code_hash TEXT NOT NULL,
-  delivery_code_plain TEXT NOT NULL DEFAULT '',
   code_attempts INTEGER NOT NULL DEFAULT 0,
   code_locked_until INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
@@ -352,6 +351,29 @@ export function openDb(dbPath) {
     if (!cols.some((c) => c.name === 'idempotency_key')) db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT');
   }
   backfillSettlements(db);
+  // CLOSURE 1 — F7 (20 Dec 2026): delivery codes are stored ONLY as
+  // hashes (orders.delivery_code_hash). The plain-text column is removed:
+  // 1) any order whose hash is missing but whose plain code survives gets
+  //    its hash computed from the plain code first, so old orders (#1001
+  //    delivered, #1002 pending_admin) still verify after the migration;
+  // 2) the plain column is dropped; 3) VACUUM rewrites the DB file so no
+  //    freed page still carries a plain code. Fresh DBs never have the
+  //    column (SCHEMA above). Old backup FILES on disk still contain plain
+  //    codes — they are scrubbed once, post-deploy, by
+  //    scripts/scrub-delivery-codes.mjs (see runbook); new snapshots never
+  //    contain the column (see createSnapshot in src/backup.js).
+  {
+    const cols = db.prepare('PRAGMA table_info(orders)').all();
+    if (cols.some((c) => c.name === 'delivery_code_plain')) {
+      const missing = db.prepare("SELECT id, delivery_code_plain FROM orders WHERE (delivery_code_hash IS NULL OR delivery_code_hash='') AND delivery_code_plain <> ''").all();
+      for (const row of missing) {
+        db.prepare('UPDATE orders SET delivery_code_hash=? WHERE id=?').run(hashCode(row.delivery_code_plain), row.id);
+      }
+      if (missing.length > 0) console.log(`[db] F7 migration: hashed ${missing.length} plain delivery code(s) before dropping the column`);
+      db.exec('ALTER TABLE orders DROP COLUMN delivery_code_plain');
+      db.exec('VACUUM');
+    }
+  }
   // PHASE 13 (20 Dec 2026): uniqueness backstops for the anti-fraud fixes.
   // Guarded + best-effort on purpose: a live DB that already contains
   // duplicate referral codes (or two referral rewards for one courier)
@@ -462,4 +484,4 @@ export function audit(db, userId, action, target = '', details = '') {
     .run(randomId('a_'), userId, action, target, details, Date.now());
 }
 
-import { randomId } from './util.js';
+import { randomId, hashCode } from './util.js';

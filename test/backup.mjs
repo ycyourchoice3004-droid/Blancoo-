@@ -80,10 +80,10 @@ function seed(db, { rewards = true, extraOrder = false } = {}) {
   const mkOrder = (id, n, status, courier) => db.prepare(`INSERT INTO orders
     (id, number, shop_id, courier_id, customer_name, customer_phone, customer_address, customer_commune,
      customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount,
-     status, delivery_code_hash, delivery_code_plain, created_at, updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+     status, delivery_code_hash, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     id, n, 's_1', courier, 'Test Customer', '+213500000011', '5 Rue Test', 'Oran',
-    35.71, -0.64, 3.2, 1200, 250, 1450, status, hashCode('1234'), '1234', T, T);
+    35.71, -0.64, 3.2, 1200, 250, 1450, status, hashCode('1234'), T, T);
   mkOrder('o_1', 1001, 'delivered', 'c_1');
   mkOrder('o_2', 1002, 'searching', null);
   if (extraOrder) mkOrder('o_9', 1009, 'pending_admin', null);

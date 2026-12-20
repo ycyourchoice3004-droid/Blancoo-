@@ -192,10 +192,12 @@ function orderView(db, o, viewer) {
     view.customer_phone = o.customer_phone; view.customer_address = o.customer_address;
     view.customer_commune = o.customer_commune; view.customer_lat = o.customer_lat; view.customer_lng = o.customer_lng;
   }
-  // The plain code is stored so the shop (who gives it to the customer) and the
-  // admin can see it again later. It is NEVER shown to a courier: the courier
-  // must type the code the customer gives them, and the server checks the hash.
-  if (viewer.role !== 'courier') view.delivery_code = o.delivery_code_plain || null;
+  // CLOSURE 1 — F7 (20 Dec 2026): the delivery code is NEVER stored or
+  // re-displayed in plain text. The shop gets the code ONCE, in the
+  // create-order response; afterwards only the hash lives in the DB and
+  // the courier proves delivery by typing the code the customer gives
+  // them (verified against delivery_code_hash). No order view carries
+  // the code any more — not for the shop, not for the admin.
   return view;
 }
 
@@ -725,10 +727,14 @@ export async function handleApi(db, req, res, url) {
         // notification). The key is OPTIONAL: without it behaviour is
         // unchanged and two identical submits still create two orders.
         const idemKey = cleanStr(b.idempotency_key || req.headers['idempotency-key'] || '', 128) || null;
+        // CLOSURE 1 — F7: a replayed order cannot return its code — the
+        // code was given once, in the original create response, and is
+        // never stored in plain text. The client already holds it from
+        // the first response.
         const orderReply = (o) => ({
           ok: true, id: o.id, number: '#' + o.number, distance_km: o.distance_km,
           food_amount: o.food_amount, delivery_amount: o.delivery_amount,
-          total_amount: o.total_amount, delivery_code: o.delivery_code_plain,
+          total_amount: o.total_amount, delivery_code: null,
           status: o.status, message: 'Order sent. Waiting for Blancoo admin review.',
         });
         // Order numbers were MAX(number)+1 read outside any transaction:
@@ -749,8 +755,8 @@ export async function handleApi(db, req, res, url) {
               if (existing) { replayOrder = existing; db.exec('COMMIT'); break; }
             }
             number = nextOrderNumber(db);
-            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, delivery_code_plain, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(code), code, idemKey, Date.now(), Date.now());
+            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(code), idemKey, Date.now(), Date.now());
             addEvent(db, id, 'pending_admin', 'Order created, waiting for admin review');
             db.exec('COMMIT');
             orderInserted = true;
