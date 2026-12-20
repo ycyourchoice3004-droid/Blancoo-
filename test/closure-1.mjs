@@ -286,6 +286,79 @@ try {
     await loginAs('shop', 'closure-shop@blancoo.dz', 'Closure@2026');
     await authed('shop');
   }
+
+  // =========================================================================
+  // A7 — email verification via Resend (log driver on scratch)
+  // =========================================================================
+  {
+    // Register a merchant: a verification mail must go out.
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'merchant', name: 'Verify Shop', email: 'verify-shop@blancoo.dz', phone: '0550111333', password: 'Verify@2026',
+      trade_name: 'Verify SARL', shop_name: 'Verify', street: 'Rue Z, Oran', commune: 'Oran',
+    }, { captcha: true });
+    check('A7 register merchant still succeeds', r.status === 200, JSON.stringify(r.data));
+    const mail = readMailTo('verify-shop@blancoo.dz', 'vérifiez');
+    check('A7 verification mail sent at registration', !!mail && /\/api\/verify-email\?token=[0-9a-f]{48}/.test(mail.text || ''), mail ? mail.subject : 'no mail');
+    const token = mail.text.match(/token=([0-9a-f]{48})/)[1];
+    check('A7 verification mail is NOT a gate: account pending, unverified', dbGet('SELECT email_verified_at FROM users WHERE email=?', 'verify-shop@blancoo.dz').email_verified_at === null);
+    // Click the link (GET, HTML page).
+    let vr = await fetch(`${BASE}/api/verify-email?token=${token}`);
+    const vhtml = await vr.text();
+    check('A7 verify link (GET) returns a success page', vr.status === 200 && /vérifié/.test(vhtml), `status=${vr.status}`);
+    check('A7 email_verified_at recorded', dbGet('SELECT email_verified_at FROM users WHERE email=?', 'verify-shop@blancoo.dz').email_verified_at !== null);
+    // Single-use: the same token again fails (POST JSON form).
+    r = await req('anon', 'POST', '/api/verify-email', { token });
+    check('A7 used token rejected on second use', r.status === 400 && r.data.error === 'INVALID_TOKEN', JSON.stringify(r.data));
+    r = await req('anon', 'POST', '/api/verify-email', { token: 'zz' });
+    check('A7 garbage token rejected', r.status === 400 && r.data.error === 'INVALID_TOKEN', JSON.stringify(r.data));
+    // Expired token: mint one directly, aged past 24 h.
+    const { tokenHash } = await import('../src/util.js');
+    const expiredToken = 'bb'.repeat(24);
+    const expUser = dbGet('SELECT id FROM users WHERE email=?', 'verify-shop@blancoo.dz').id;
+    dbRun('INSERT INTO email_verifications (id, user_id, token_hash, expires_at, created_at) VALUES (?,?,?,?,?)',
+      'ev_test_expired', expUser, tokenHash(expiredToken), Date.now() - 1000, Date.now() - 25 * 3600 * 1000);
+    vr = await fetch(`${BASE}/api/verify-email?token=${expiredToken}`);
+    check('A7 expired token rejected', vr.status === 400 && /expiré/.test(await vr.text()), `status=${vr.status}`);
+    // Admin panel shows the status; /api/me shows it too.
+    const vShop = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'verify-shop@blancoo.dz');
+    check('A7 admin accounts list shows email_verified_at', !!vShop && vShop.email_verified_at !== null && vShop.email_verified_at !== undefined, JSON.stringify(vShop && { email_verified_at: vShop.email_verified_at }));
+    await req('admin', 'POST', `/api/admin/accounts/${vShop.id}/decide`, { action: 'approve' });
+    await loginAs('verify-shop', 'verify-shop@blancoo.dz', 'Verify@2026');
+    const me = await req('verify-shop', 'GET', '/api/me');
+    check('A7 /me shows email_verified_at', me.status === 200 && me.data?.user?.email_verified_at !== null, JSON.stringify(me.data?.user));
+    // Unverified users can still log in after approval (approval is the gate).
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'merchant', name: 'No Verify Two', email: 'noverify2@blancoo.dz', phone: '0550111444', password: 'NoVer2@2026',
+      trade_name: 'NV2 SARL', shop_name: 'NV2', street: 'Rue Y, Oran', commune: 'Oran',
+    }, { captcha: true });
+    check('A7 second merchant registers', r.status === 200, JSON.stringify(r.data));
+    const nvShop = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'noverify2@blancoo.dz');
+    check('A7 admin list shows unverified status (null)', !!nvShop && nvShop.email_verified_at === null, JSON.stringify(nvShop && { email_verified_at: nvShop.email_verified_at }));
+    await req('admin', 'POST', `/api/admin/accounts/${nvShop.id}/decide`, { action: 'approve' });
+    await loginAs('noverify2', 'noverify2@blancoo.dz', 'NoVer2@2026');
+    await authed('noverify2');
+    // Resend: age the registration mail past the 1-minute window, then
+    // a fresh link is sent; an immediate second resend is rate-limited.
+    const nvId = dbGet('SELECT id FROM users WHERE email=?', 'noverify2@blancoo.dz').id;
+    dbRun('UPDATE email_verifications SET created_at=? WHERE user_id=?', Date.now() - 120 * 1000, nvId);
+    r = await req('noverify2', 'POST', '/api/resend-verification', {});
+    check('A7 resend-verification sends a fresh link', r.status === 200 && r.data.sent === true, JSON.stringify(r.data));
+    r = await req('noverify2', 'POST', '/api/resend-verification', {});
+    check('A7 resend rate-limited to 1/minute', r.status === 429 && r.data.error === 'TOO_FAST', JSON.stringify(r.data));
+    // FAIL-OPEN: break the mail outbox (log driver cannot write) — the
+    // registration must still succeed and the account must exist.
+    fs.rmSync('./data/outbox', { recursive: true, force: true });
+    fs.writeFileSync('./data/outbox', 'not-a-directory');
+    r = await req('anon', 'POST', '/api/register', {
+      role: 'merchant', name: 'Mail Broken', email: 'mailbroken@blancoo.dz', phone: '0550111555', password: 'MailBr@2026',
+      trade_name: 'MB SARL', shop_name: 'MB', street: 'Rue W, Oran', commune: 'Oran',
+    }, { captcha: true });
+    check('A7 registration succeeds even when mail sending fails (fail-open)', r.status === 200, JSON.stringify(r.data));
+    const mb = dbGet('SELECT id, email_verified_at FROM users WHERE email=?', 'mailbroken@blancoo.dz');
+    check('A7 fail-open account exists, verification pending (null)', !!mb && mb.email_verified_at === null);
+    fs.unlinkSync('./data/outbox');
+    fs.mkdirSync('./data/outbox', { recursive: true });
+  }
 } catch (e) {
   failures++;
   console.error('FAIL  closure-1 threw:', e);

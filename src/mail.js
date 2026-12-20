@@ -41,3 +41,12 @@ export function codeMail(kind, code, minutes) {
     : `Votre code de réinitialisation Blancoo est : ${code}\nIl expire dans ${minutes} minutes. Ne le partagez avec personne.`;
   return { title, body };
 }
+
+// CLOSURE 1 — A7: email-verification mail. The link carries a single-use
+// token (48 hex chars, valid 24 h). French, like the other Blancoo mails.
+export function verifyMail(link) {
+  return {
+    title: 'Blancoo — vérifiez votre adresse e-mail',
+    body: `Bienvenue sur Blancoo !\nPour vérifier votre adresse e-mail, ouvrez ce lien :\n${link}\nIl expire dans 24 heures. Si vous n'avez pas créé ce compte, ignorez ce message.`,
+  };
+}

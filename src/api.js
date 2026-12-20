@@ -2,14 +2,19 @@
 // Roles: admin / merchant (shop) / courier. Prices are ALWAYS computed server-side.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, makeDeliveryCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES } from './util.js';
 import { audit, nextOrderNumber } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
-import { sendMail, codeMail } from './mail.js';
+import { sendMail, codeMail, verifyMail } from './mail.js';
 import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, verifySnapshotChecksum, sha256File } from './backup.js';
 
 const SESSION_DAYS = 7;
+// CLOSURE 1 — A6: rotate the session token once it is older than half
+// the session lifetime (3.5 days). Rotation keeps the same session ROW
+// (same id), so the CSRF token — derived from the session id — stays
+// valid across a rotation and no client is logged out by it.
+const ROTATE_AFTER_MS = (SESSION_DAYS * 86400 * 1000) / 2;
 const DUMMY_HASH = hashPassword('dummy-password-for-timing');
 
 export function json(res, status, obj) {
@@ -49,20 +54,59 @@ export function clearSessionCookie(res) {
   res.setHeader('Set-Cookie', 'blancoo_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
 }
 
-export function getSession(db, req) {
+export function getSession(db, req, res = null) {
   const token = parseCookies(req).blancoo_session;
   if (!token) return null;
   // The HMAC signature embedded in the token was previously computed at
   // login but never verified here: any well-formed token string reached
   // the DB lookup. Reject a bad signature before touching the database.
   if (!verifyTokenSignature(token)) return null;
-  const row = db.prepare('SELECT s.*, u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?').get(tokenHash(token));
+  // CLOSURE 1 — A6: the old query was `SELECT s.*, u.*` — but BOTH
+  // tables have an `id` (and `created_at`), and node:sqlite lets the
+  // LATER column win, so row.id was the USER id, not the session id.
+  // Every `WHERE id=?` on sessions then silently matched nothing:
+  // logout never ended the session, change-password ended ALL sessions
+  // including the current one, and the A6 sliding/rotation UPDATEs below
+  // were no-ops. Columns are explicit now; the session id is aliased.
+  const row = db.prepare(`SELECT s.id AS session_id, s.token_hash, s.expires_at, s.created_at, s.rotated_at,
+    u.id AS user_id, u.role, u.email, u.name, u.phone, u.status, u.must_reset_password, u.twofa_enabled, u.email_verified_at
+    FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?`).get(tokenHash(token));
   if (!row || row.expires_at < Date.now() || row.status === 'suspended') return null;
-  return { user: { id: row.user_id, role: row.role, email: row.email, name: row.name, phone: row.phone, status: row.status, must_reset_password: row.must_reset_password, twofa_enabled: row.twofa_enabled }, sessionId: row.id, token };
+  // CLOSURE 1 — A6: rolling sessions.
+  // (a) Sliding expiry: every authenticated use extends the session by a
+  //     full 7 days, so an active user is never logged out mid-day and an
+  //     idle session still dies 7 days after its last use.
+  // (b) Rotation: once the token is older than half the lifetime
+  //     (3.5 days), it is replaced by a fresh token on the SAME session
+  //     row and the new token is sent back as the cookie. The old token
+  //     stops working immediately. No mass logout on deploy: existing
+  //     sessions keep working until their natural expiry or rotation.
+  // Race: two concurrent requests can both pass the age check. The
+  // UPDATE is conditional on the old token hash, so only one wins; the
+  // loser stays authenticated for THIS request but sets no cookie —
+  // only the winner's response carries the new token, and the client's
+  // cookie jar keeps it (the loser sends no Set-Cookie to overwrite it).
+  const now = Date.now();
+  const lastRotated = row.rotated_at || row.created_at;
+  let liveToken = token;
+  if (now - lastRotated >= ROTATE_AFTER_MS) {
+    const newToken = makeToken();
+    const r = db.prepare('UPDATE sessions SET token_hash=?, rotated_at=?, expires_at=? WHERE id=? AND token_hash=?')
+      .run(tokenHash(newToken), now, now + SESSION_DAYS * 86400 * 1000, row.session_id, tokenHash(token));
+    if (r.changes === 1) {
+      liveToken = newToken;
+      if (res) setSessionCookie(res, newToken);
+    } else {
+      db.prepare('UPDATE sessions SET expires_at=? WHERE id=?').run(now + SESSION_DAYS * 86400 * 1000, row.session_id);
+    }
+  } else {
+    db.prepare('UPDATE sessions SET expires_at=? WHERE id=?').run(now + SESSION_DAYS * 86400 * 1000, row.session_id);
+  }
+  return { user: { id: row.user_id, role: row.role, email: row.email, name: row.name, phone: row.phone, status: row.status, must_reset_password: row.must_reset_password, twofa_enabled: row.twofa_enabled, email_verified_at: row.email_verified_at ?? null }, sessionId: row.session_id, token: liveToken };
 }
 
 function requireAuth(db, req, res) {
-  const s = getSession(db, req);
+  const s = getSession(db, req, res);
   if (!s) { err(res, 401, 'UNAUTHORIZED', 'Login required'); return null; }
   if (s.user.must_reset_password) { err(res, 403, 'MUST_RESET_PASSWORD', 'Password reset required'); return null; }
   return s;
@@ -217,6 +261,43 @@ function saveUpload(kind, b64) {
   const name = `${randomId(safeKind + '_')}.${ext}`;
   fs.writeFileSync(path.join(config.uploadDir, name), buf);
   return name;
+}
+
+// CLOSURE 1 — A7: email verification. Mint a single-use token, email
+// the link, record email_verified_at on use. FAIL-OPEN BY DESIGN: a mail
+// failure is logged and leaves verification pending — it NEVER fails
+// registration and NEVER blocks login. Admin approval remains the only
+// gate. Verification is informational: the admin panel shows the status
+// (/api/admin/accounts returns email_verified_at) and the user sees it
+// in /api/me.
+async function sendVerificationEmail(db, user) {
+  try {
+    const token = randomBytes(24).toString('hex');
+    db.prepare('UPDATE email_verifications SET used=1 WHERE user_id=? AND used=0').run(user.id);
+    db.prepare('INSERT INTO email_verifications (id, user_id, token_hash, expires_at, created_at) VALUES (?,?,?,?,?)')
+      .run(randomId('ev_'), user.id, tokenHash(token), Date.now() + 24 * 3600 * 1000, Date.now());
+    const link = `${config.baseUrl.replace(/\/$/, '')}/api/verify-email?token=${token}`;
+    const { title, body } = verifyMail(link);
+    await sendMail(user.email, title, body);
+    return { sent: true };
+  } catch (e) {
+    console.error('[verify] verification mail failed (registration unaffected):', e.message);
+    return { sent: false };
+  }
+}
+function verifyEmailToken(db, token) {
+  if (!/^[0-9a-f]{48}$/.test(String(token || ''))) return { ok: false, error: 'INVALID_TOKEN' };
+  const row = db.prepare('SELECT * FROM email_verifications WHERE token_hash=? AND used=0').get(tokenHash(token));
+  if (!row) return { ok: false, error: 'INVALID_TOKEN' };
+  if (row.expires_at < Date.now()) return { ok: false, error: 'TOKEN_EXPIRED' };
+  db.prepare('UPDATE email_verifications SET used=1 WHERE id=?').run(row.id);
+  db.prepare('UPDATE users SET email_verified_at=? WHERE id=?').run(Date.now(), row.user_id);
+  return { ok: true, userId: row.user_id };
+}
+function htmlPage(res, status, title, body) {
+  const doc = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Blancoo — ${title}</title></head><body style="font-family:sans-serif;max-width:560px;margin:40px auto;padding:0 16px"><h1>${title}</h1><p>${body}</p><p><a href="${config.baseUrl}">Ouvrir Blancoo</a></p></body></html>`;
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(doc) });
+  res.end(doc);
 }
 
 // ---------------------------------------------------------------------------
@@ -377,7 +458,27 @@ export async function handleApi(db, req, res, url) {
       audit(db, userId, 'register', email, b.role);
       const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
       for (const a of admins) notify(db, a.id, 'New registration', `${b.role === 'merchant' ? 'Shop' : 'Courier'} ${b.name} is waiting for approval`, null, 'support_new');
+      // CLOSURE 1 — A7: verification mail. Fail-open (see helper): a
+      // mail failure never fails registration.
+      await sendVerificationEmail(db, { id: userId, email });
       return json(res, 200, { ok: true, message: 'Registration received. An admin must approve your account before you can log in.' });
+    }
+
+    // CLOSURE 1 — A7: email verification. The link in the registration
+    // mail lands here (GET, HTML page for a human click); the apps use
+    // the POST JSON form. Single-use, 24 h. Verification is NOT a login
+    // gate — admin approval is.
+    if (p === '/api/verify-email' && req.method === 'GET') {
+      const r = verifyEmailToken(db, q.token || '');
+      if (r.ok) return htmlPage(res, 200, 'E-mail vérifié', 'Votre adresse e-mail est vérifiée. Votre compte attend toujours l’approbation de l’administrateur avant la connexion.');
+      if (r.error === 'TOKEN_EXPIRED') return htmlPage(res, 400, 'Lien expiré', 'Ce lien de vérification a expiré. Connectez-vous et demandez un nouveau lien.');
+      return htmlPage(res, 400, 'Lien invalide', 'Ce lien de vérification est invalide ou déjà utilisé.');
+    }
+    if (p === '/api/verify-email' && req.method === 'POST') {
+      const b = await readBody(req);
+      const r = verifyEmailToken(db, b.token || '');
+      if (!r.ok) return err(res, 400, r.error === 'TOKEN_EXPIRED' ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN', r.error === 'TOKEN_EXPIRED' ? 'The verification link expired' : 'Invalid or already-used verification link');
+      return json(res, 200, { ok: true, message: 'Email verified.' });
     }
 
     // ---- login (with 2FA step for admins) ----
@@ -529,6 +630,14 @@ export async function handleApi(db, req, res, url) {
 
     if (p === '/api/me' && req.method === 'GET') {
       return json(res, 200, { ok: true, user: { ...me, csrf: makeCsrfToken(s.sessionId) }, shop: shopRow, courier: courierRow });
+    }
+    // CLOSURE 1 — A7: request a fresh verification link (logged-in user).
+    // At most one per minute; the mail send itself is fail-open.
+    if (p === '/api/resend-verification' && req.method === 'POST') {
+      const last = db.prepare('SELECT MAX(created_at) AS l FROM email_verifications WHERE user_id=?').get(me.id)?.l || 0;
+      if (Date.now() - last < 60 * 1000) return err(res, 429, 'TOO_FAST', 'Wait a minute before requesting another link');
+      const r = await sendVerificationEmail(db, me);
+      return json(res, 200, { ok: true, sent: r.sent });
     }
     if (p === '/api/logout' && req.method === 'POST') {
       db.prepare('DELETE FROM sessions WHERE id=?').run(s.sessionId);
@@ -1521,8 +1630,8 @@ export async function handleApi(db, req, res, url) {
 
 function finishLogin(db, res, user) {
   const token = makeToken();
-  db.prepare('INSERT INTO sessions (id, token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?,?)')
-    .run(randomId('se_'), tokenHash(token), user.id, Date.now() + SESSION_DAYS * 86400 * 1000, Date.now());
+  db.prepare('INSERT INTO sessions (id, token_hash, user_id, expires_at, created_at, rotated_at) VALUES (?,?,?,?,?,?)')
+    .run(randomId('se_'), tokenHash(token), user.id, Date.now() + SESSION_DAYS * 86400 * 1000, Date.now(), Date.now());
   setSessionCookie(res, token);
   audit(db, user.id, 'login', user.email);
   return json(res, 200, { ok: true, user: { id: user.id, role: user.role, email: user.email, name: user.name } });

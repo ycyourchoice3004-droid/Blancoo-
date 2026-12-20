@@ -2,10 +2,9 @@
 // Run: node test/final-phase13.mjs  (from a SCRATCH copy of the repo, never prod)
 // Port 3471 (unique — parallel workers use 3457/3459). Exits non-zero on ANY
 // failed check. This is the MERGED suite (Phase 13 fixes, 20 Dec 2026): the
-// 13 fixed gaps assert the fixed behaviour and must PASS. Two checks are
-// recorded [BLOCKED] (A6 session rotation, A7 email verification) — the fixes
-// need an owner decision, so those checks assert the CURRENT, known behaviour
-// and the report carries the exact question for the owner. F3 asserts the
+// 13 fixed gaps assert the fixed behaviour and must PASS. The A6
+// (session rotation) and A7 (email verification) gaps were closed by
+// CLOSURE 1 (20 Dec 2026): their checks now assert the fixed behaviour. F3 asserts the
 // idempotency-key fix (both submits carry the same key) plus backward
 // compatibility (no key -> two orders, as before). `verify()` checks confirm
 // a stated fact (PASS = the claim is true). The original Worker 9 file is
@@ -399,12 +398,13 @@ try {
     }, { captcha: true });
     const mails = fs.existsSync('./data/outbox') ? fs.readdirSync('./data/outbox').slice(before) : [];
     const verifyMail = mails.some(f => { try { return JSON.parse(fs.readFileSync(path.join('./data/outbox', f), 'utf8')).to === 'noverify@blancoo.dz'; } catch { return false; } });
-    // [BLOCKED — owner decision, see the Phase 13 fixes report]: email
-    // verification on registration is NOT implemented (it adds signup
-    // friction; the owner decides). This check records the current, known
-    // behaviour (registration accepted, no verification mail; admin approval
-    // remains the only gate) instead of asserting verification.
-    check('A7 [BLOCKED] email verification not implemented — no verification mail (owner decision pending)', r.status === 200 && !verifyMail, `register=${r.status} verification mail sent=${verifyMail}`);
+    // CLOSURE 1 — A7 (20 Dec 2026): the gap is CLOSED — a verification
+    // mail IS sent at registration (single-use link, 24 h). Registration
+    // still succeeds and admin approval remains the only gate: the
+    // account is pending and unverified until the owner clicks the link.
+    check('A7 verification mail IS sent at registration', r.status === 200 && verifyMail, `register=${r.status} verification mail sent=${verifyMail}`);
+    const nvRow = dbGet('SELECT email_verified_at FROM users WHERE email=?', 'noverify@blancoo.dz');
+    verify('A7 new account is unverified until the link is clicked', nvRow && nvRow.email_verified_at === null, `email_verified_at=${nvRow?.email_verified_at}`);
   }
 
   // ---------- A8 referral gaps ----------

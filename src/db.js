@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','active','suspended','rejected')),
   must_reset_password INTEGER NOT NULL DEFAULT 0,
   twofa_enabled INTEGER NOT NULL DEFAULT 0,
+  email_verified_at INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -167,6 +168,16 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notif_user ON notifications(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS email_verifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  token_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_verif_user ON email_verifications(user_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS password_resets (
   id TEXT PRIMARY KEY,
@@ -352,6 +363,15 @@ export function openDb(dbPath) {
     if (!cols.some((c) => c.name === 'idempotency_key')) db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT');
   }
   backfillSettlements(db);
+  // CLOSURE 1 — A7 (20 Dec 2026): users.email_verified_at — NULL until
+  // the owner clicks the verification link sent at registration. Old
+  // rows gain the column once (NULL = unverified; existing accounts are
+  // NOT retro-verified — the admin can see the status and the user can
+  // request a link from /api/resend-verification after login).
+  {
+    const cols = db.prepare('PRAGMA table_info(users)').all();
+    if (!cols.some((c) => c.name === 'email_verified_at')) db.exec('ALTER TABLE users ADD COLUMN email_verified_at INTEGER');
+  }
   // CLOSURE 1 — A6 (20 Dec 2026): sessions.rotated_at — the last time
   // the session token was rotated (see getSession in src/api.js). Old
   // rows gain the column once, backfilled to created_at so a session
