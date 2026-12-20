@@ -2,7 +2,7 @@
 // Roles: admin / merchant (shop) / courier. Prices are ALWAYS computed server-side.
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, hashPassword, verifyPassword, makeCode, makeDeliveryCode, hashCode, verifyCode, makeToken, tokenHash, randomId, haversineKm, deliveryPrice, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES } from './util.js';
+import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, makeDeliveryCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES } from './util.js';
 import { audit, nextOrderNumber } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail } from './mail.js';
@@ -51,6 +51,10 @@ export function clearSessionCookie(res) {
 export function getSession(db, req) {
   const token = parseCookies(req).blancoo_session;
   if (!token) return null;
+  // The HMAC signature embedded in the token was previously computed at
+  // login but never verified here: any well-formed token string reached
+  // the DB lookup. Reject a bad signature before touching the database.
+  if (!verifyTokenSignature(token)) return null;
   const row = db.prepare('SELECT s.*, u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?').get(tokenHash(token));
   if (!row || row.expires_at < Date.now() || row.status === 'suspended') return null;
   return { user: { id: row.user_id, role: row.role, email: row.email, name: row.name, phone: row.phone, status: row.status, must_reset_password: row.must_reset_password, twofa_enabled: row.twofa_enabled }, sessionId: row.id, token };
@@ -77,14 +81,34 @@ function pageOf(q) {
   return { page, limit: 20, offset: (page - 1) * 20 };
 }
 
-function notify(db, userId, title, body, orderId = null) {
-  db.prepare('INSERT INTO notifications (id, user_id, title, body, order_id, created_at) VALUES (?,?,?,?,?,?)')
-    .run(randomId('n_'), userId, title, body, orderId, Date.now());
+// kind: Hub notification kind the apps render (order_approved,
+// order_rejected, courier_assigned, courier_offer, courier_cancelled,
+// order_delivered, support_reply, support_new, ...). orderCode is the
+// human order number ("#1042") the apps show and tap through to.
+// When orderId is given and orderCode is not, it is looked up from the
+// orders table. Titles are unchanged (admin UI + adapter fallback parse).
+function notify(db, userId, title, body, orderId = null, kind = '', orderCode = '') {
+  if (orderId && !orderCode) {
+    const o = db.prepare('SELECT number FROM orders WHERE id=?').get(orderId);
+    if (o) orderCode = '#' + o.number;
+  }
+  db.prepare('INSERT INTO notifications (id, user_id, title, body, order_id, kind, order_code, created_at) VALUES (?,?,?,?,?,?,?,?)')
+    .run(randomId('n_'), userId, title, body, orderId, kind, orderCode, Date.now());
 }
 
 function addEvent(db, orderId, status, note = '') {
   db.prepare('INSERT INTO order_events (id, order_id, status, note, at) VALUES (?,?,?,?,?)')
     .run(randomId('e_'), orderId, status, note, Date.now());
+}
+
+// Cancels this week, computed from the order-event log (source of truth;
+// the cancels_week columns on couriers are dead — no code reads or writes
+// them). Same query the courier cancel handler uses for the 5/week limit.
+// (Phase 3 patch 04 defined this inside the register handler, where the
+// courier stats/available-orders handlers could not see it — ReferenceError
+// at runtime. Hoisted to module scope, 20 Dec 2026.)
+function cancelsThisWeek(db, courierId) {
+  return db.prepare("SELECT COUNT(*) AS c FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE courier_id=?) AND status='cancelled' AND at>=?").get(courierId, Date.now() - 7 * 86400 * 1000).c;
 }
 
 function setOrderStatus(db, order, status, note = '') {
@@ -97,17 +121,43 @@ function setOrderStatus(db, order, status, note = '') {
 function orderView(db, o, viewer) {
   const isCourier = viewer.role === 'courier';
   const assigned = isCourier && o.courier_id === viewer.courierId;
-  const shop = db.prepare('SELECT trade_name, shop_name, street, commune FROM shops WHERE id=?').get(o.shop_id);
+  const shop = db.prepare('SELECT trade_name, shop_name, street, commune, lat, lng, phone FROM shops WHERE id=?').get(o.shop_id);
   const view = {
     id: o.id, number: '#' + o.number, shop_id: o.shop_id,
     shop_name: shop?.shop_name || '', trade_name: shop?.trade_name || '',
     shop_address: shop ? `${shop.trade_name} — ${shop.street}, ${shop.commune}, Oran` : '',
+    shop_lat: shop?.lat ?? null, shop_lng: shop?.lng ?? null,
+    shop_phone: shop?.phone || '', shop_commune: shop?.commune || '',
     distance_km: o.distance_km, food_amount: o.food_amount,
     delivery_amount: o.delivery_amount, total_amount: o.total_amount,
     items: JSON.parse(o.items || '[]'), notes: o.notes, prep_minutes: o.prep_minutes,
     status: o.status, created_at: o.created_at, updated_at: o.updated_at,
     courier_id: o.courier_id || null,
   };
+  // Assigned-courier identity + live GPS (only for the admin, the owning
+  // shop, or the assigned courier himself — offers have no courier yet).
+  // Field names match what blancoo-adapter.js mapOrderView() reads.
+
+  const showCourier = viewer.role !== 'courier' || assigned;
+  if (o.courier_id && showCourier) {
+    const c = db.prepare('SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.id=?').get(o.courier_id);
+    if (c) {
+      view.courier_name = c.name || '';
+      view.courier_phone = c.phone || '';
+      view.courier_vehicle = c.vehicle || '';
+      view.courier_lat = c.last_lat ?? null;
+      view.courier_lng = c.last_lng ?? null;
+      view.courier_location_at = c.last_gps_at ?? null;
+    }
+  }
+  // deliveredAt: timestamp of the 'delivered' order event (orders table has
+  // no delivered_at column; the event log is the source of truth).
+  const deliveredAt = db.prepare("SELECT MAX(at) AS t FROM order_events WHERE order_id=? AND status='delivered'").get(o.id)?.t || null;
+  view.delivered_at = deliveredAt;
+  // rejectReason: the note stored on the 'rejected' event by the decide
+  // handler (setOrderStatus puts the admin's reason in the event note).
+  const rejectRow = db.prepare("SELECT note FROM order_events WHERE order_id=? AND status='rejected' ORDER BY at DESC LIMIT 1").get(o.id);
+  view.reject_reason = rejectRow ? rejectRow.note : null;
   if (!isCourier || assigned) {
     view.customer_name = o.customer_name; view.customer_surname = o.customer_surname;
     view.customer_phone = o.customer_phone; view.customer_address = o.customer_address;
@@ -137,7 +187,11 @@ function saveUpload(kind, b64) {
 export async function handleApi(db, req, res, url) {
   const p = url.pathname;
   const q = Object.fromEntries(url.searchParams);
-  const source = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || 'unknown';
+  // X-Forwarded-For is client-controlled input: honour it only when the
+  // server runs behind a known trusted proxy (TRUST_PROXY=1). Otherwise
+  // any client could spoof its source and evade (or trigger) the
+  // per-source rate limit / CAPTCHA / block for someone else's address.
+  const source = (config.trustProxy ? (req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '') || req.socket.remoteAddress || 'unknown';
   try {
     // ---- public ----
     if (p === '/api/health' && req.method === 'GET') return json(res, 200, { ok: true, app: 'blancoo-server', time: new Date().toISOString() });
@@ -146,7 +200,20 @@ export async function handleApi(db, req, res, url) {
       return json(res, 200, { ok: true, needed: c === 0 });
     }
     if (p === '/api/communes' && req.method === 'GET') return json(res, 200, { ok: true, communes: ORAN_COMMUNES });
-    if (p === '/api/captcha' && req.method === 'GET') return json(res, 200, { ok: true, ...makeCaptcha() });
+    // Map tile config, served as JS so the admin SPA (a plain <script>, not
+    // a module) can read it before any map is built: window.BLANC00_TILES.
+    // CARTO needs a free key (CARTO_API_KEY env); without one the maps fall
+    // back to OpenStreetMap tiles. The key is a public client-side basemap
+    // key — it is meant to be embedded in tile URLs, not kept secret.
+    if (p === '/api/map-tiles.js' && req.method === 'GET') {
+      const tiles = config.cartoApiKey
+        ? { provider: 'carto', url: `https://{s}.basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}.png?key=${encodeURIComponent(config.cartoApiKey)}`, maxZoom: 20, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>' }
+        : { provider: 'osm', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', maxZoom: 19, attribution: '© OpenStreetMap' };
+      const body = `window.BLANC00_TILES = ${JSON.stringify(tiles)};`;
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Length': Buffer.byteLength(body) });
+      return res.end(body);
+    }
+    if (p === '/api/captcha' && req.method === 'GET') return json(res, 200, { ok: true, ...makeCaptcha(db, source) });
     if (p === '/api/log-error' && req.method === 'POST') {
       const b = await readBody(req);
       if (!errorLogAllowed(db)) return err(res, 429, 'ERROR_LOG_FULL', 'Too many error reports');
@@ -173,8 +240,12 @@ export async function handleApi(db, req, res, url) {
     // ---- register (merchant / courier only; documents validated BEFORE the account is created) ----
     if (p === '/api/register' && req.method === 'POST') {
       const b = await readBody(req);
+      // Hub commune key ('oran', 'el_kerma', ...) -> Railway commune name
+      // ('Oran', 'Karma', ...). Same table as blancoo-adapter.js.
+      const COMMUNE_KEY_TO_NAME = { oran: 'Oran', bir_el_djir: 'Bir El Djir', es_senia: 'Es Senia', sidi_chami: 'Sidi Chami', ain_turk: 'Ain Turk', el_kerma: 'Karma', gdyel: 'Gdyel', hassi_bounif: 'Hassi Bounif' };
+      const communeName = (k) => COMMUNE_KEY_TO_NAME[k] || k;
       if (sourceBlocked(db, source)) return err(res, 429, 'SOURCE_BLOCKED', 'Too many attempts from this network. Try again in 15 minutes.');
-      if (captchaRequired(db, source) && !verifyCaptcha(b.captchaId, b.captchaAnswer)) {
+      if (captchaRequired(db, source) && !verifyCaptcha(db, b.captchaId, b.captchaAnswer, source)) {
         return json(res, 429, { ok: false, error: 'CAPTCHA_REQUIRED', message: 'Solve the CAPTCHA to continue' });
       }
       if (!['merchant', 'courier'].includes(b.role)) return err(res, 400, 'INVALID_ROLE', 'Role must be merchant or courier');
@@ -188,7 +259,12 @@ export async function handleApi(db, req, res, url) {
       if (b.role === 'merchant') {
         if (!b.trade_name || b.trade_name.trim().length < 2) return err(res, 400, 'INVALID_INPUT', 'Trade name is required (2+ characters)');
         if (!b.shop_name || !b.street || !ORAN_COMMUNES.includes(b.commune)) return err(res, 400, 'INVALID_INPUT', 'Shop name, street and an Oran commune are required');
-        if (!isNum(b.lat) || !isNum(b.lng) || !inOran(b.lat, b.lng)) return err(res, 400, 'GPS_OUT_OF_ORAN', 'The exact shop GPS location is mandatory and must be inside Oran');
+        // Shop GPS is OPTIONAL at registration now (the app collects it in
+        // the separate updateShopLocation step). When supplied it must be
+        // inside Oran; when missing it is stored NULL until the shop sets it.
+        if (b.lat !== undefined && b.lat !== null && b.lng !== undefined && b.lng !== null) {
+          if (!isNum(b.lat) || !isNum(b.lng) || !inOran(b.lat, b.lng)) return err(res, 400, 'GPS_OUT_OF_ORAN', 'The shop GPS location must be inside Oran');
+        }
         shop = b;
       } else {
         if (!['motorbike', 'car', 'bicycle'].includes(b.vehicle)) return err(res, 400, 'INVALID_INPUT', 'Vehicle is required (motorbike, car or bicycle)');
@@ -218,12 +294,12 @@ export async function handleApi(db, req, res, url) {
         if (shop) {
           const shopId = randomId('s_');
           db.prepare('INSERT INTO shops (id, user_id, trade_name, shop_name, phone, street, commune, lat, lng, open_hours, register_number, specialty, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-            .run(shopId, userId, cleanStr(shop.trade_name, 100), cleanStr(shop.shop_name, 100), cleanStr(shop.phone, 30), cleanStr(shop.street, 200), shop.commune, shop.lat, shop.lng, cleanStr(shop.open_hours || ''), cleanStr(shop.register_number || ''), cleanStr(shop.specialty || 'fastfood', 30), 'pending', Date.now());
+            .run(shopId, userId, cleanStr(shop.trade_name, 100), cleanStr(shop.shop_name, 100), cleanStr(shop.phone, 30), cleanStr(shop.street, 200), shop.commune, shop.lat ?? null, shop.lng ?? null, cleanStr(shop.open_hours || ''), cleanStr(shop.register_number || ''), cleanStr(shop.specialty || 'fastfood', 30), 'pending', Date.now());
         } else {
           const courierId = randomId('c_');
           const refCode = 'BLANCOO-' + String(b.phone).replace(/\D/g, '').slice(-4);
-          db.prepare('INSERT INTO couriers (id, user_id, name, phone, vehicle, status, referral_code, referred_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
-            .run(courierId, userId, cleanStr(courier.name, 100), cleanStr(courier.phone, 30), courier.vehicle, 'pending', refCode, cleanStr(courier.referred_by || ''), Date.now());
+          db.prepare('INSERT INTO couriers (id, user_id, name, phone, vehicle, status, commune, referral_code, referred_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+            .run(courierId, userId, cleanStr(courier.name, 100), cleanStr(courier.phone, 30), courier.vehicle, 'pending', communeName(courier.commune || b.commune || ''), refCode, cleanStr(courier.referred_by || ''), Date.now());
           for (const d of savedDocs) {
             db.prepare('INSERT INTO courier_documents (id, courier_id, kind, path, created_at) VALUES (?,?,?,?,?)')
               .run(randomId('d_'), courierId, d.kind, d.path, Date.now());
@@ -240,7 +316,7 @@ export async function handleApi(db, req, res, url) {
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       audit(db, userId, 'register', email, b.role);
       const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
-      for (const a of admins) notify(db, a.id, 'New registration', `${b.role === 'merchant' ? 'Shop' : 'Courier'} ${b.name} is waiting for approval`);
+      for (const a of admins) notify(db, a.id, 'New registration', `${b.role === 'merchant' ? 'Shop' : 'Courier'} ${b.name} is waiting for approval`, null, 'support_new');
       return json(res, 200, { ok: true, message: 'Registration received. An admin must approve your account before you can log in.' });
     }
 
@@ -248,7 +324,7 @@ export async function handleApi(db, req, res, url) {
     if (p === '/api/login' && req.method === 'POST') {
       const b = await readBody(req);
       if (sourceBlocked(db, source)) return err(res, 429, 'SOURCE_BLOCKED', 'Too many attempts from this network. Try again in 15 minutes.');
-      if (captchaRequired(db, source) && !verifyCaptcha(b.captchaId, b.captchaAnswer)) {
+      if (captchaRequired(db, source) && !verifyCaptcha(db, b.captchaId, b.captchaAnswer, source)) {
         return json(res, 429, { ok: false, error: 'CAPTCHA_REQUIRED', message: 'Solve the CAPTCHA to continue' });
       }
       const email = (b.email || '').toLowerCase();
@@ -259,10 +335,22 @@ export async function handleApi(db, req, res, url) {
         recordSecurityEvent(db, source, 'auth_fail', email);
         return err(res, 401, 'BAD_CREDENTIALS', 'Wrong email or password');
       }
+      // Transparent hash upgrade (same pattern as the Hub): a migrated Hub
+      // password that just verified is re-hashed to scrypt, so the Hub
+      // format is only ever checked once per account.
+      if (user && isHubPasswordHash(user.password_hash)) {
+        db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(b.password), user.id);
+      }
       if (!accountSpacingOk(db, email)) return err(res, 429, 'TOO_FAST', 'Wait a few seconds and try again');
       if (user.status !== 'active') return err(res, 403, 'ACCOUNT_NOT_ACTIVE', 'Your account is waiting for admin approval');
       if (user.must_reset_password) return err(res, 403, 'MUST_RESET_PASSWORD', 'Reset your password first');
-      if (user.role === 'admin' && (user.twofa_enabled || config.admin2fa)) {
+      // Honour the admin's 2FA toggle: previously `config.admin2fa`
+      // (default true) forced 2FA at every admin login even after the
+      // admin switched 2FA off in the interface. config.admin2fa now only
+      // sets the default for newly created admins (see setup-admin).
+      // SECURITY DECISION GATE: turning 2FA off weakens the admin account;
+      // apply this patch only with the owner's explicit approval.
+      if (user.role === 'admin' && user.twofa_enabled) {
         const code = makeCode();
         const rowId = randomId('t_');
         db.prepare('UPDATE twofa_codes SET used=1 WHERE user_id=? AND used=0').run(user.id);
@@ -278,7 +366,9 @@ export async function handleApi(db, req, res, url) {
     if (p === '/api/login/2fa' && req.method === 'POST') {
       const b = await readBody(req);
       const row = db.prepare('SELECT * FROM twofa_codes WHERE id=? AND used=0').get(b.twofaId || '');
-      if (!row || row.expires_at < Date.now()) return err(res, 401, 'CODE_EXPIRED', 'The code expired. Log in again to get a new one.');
+      // D9: a code minted for a restore step-up (purpose='restore') must
+      // never complete a login, and vice versa.
+      if (!row || row.purpose !== 'login' || row.expires_at < Date.now()) return err(res, 401, 'CODE_EXPIRED', 'The code expired. Log in again to get a new one.');
       if (row.attempts >= 5) { db.prepare('UPDATE twofa_codes SET used=1 WHERE id=?').run(row.id); return err(res, 401, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes. Log in again.'); }
       if (!verifyCode(String(b.code || ''), row.code_hash)) {
         db.prepare('UPDATE twofa_codes SET attempts=attempts+1 WHERE id=?').run(row.id);
@@ -288,6 +378,29 @@ export async function handleApi(db, req, res, url) {
       db.prepare('UPDATE twofa_codes SET used=1 WHERE id=?').run(row.id);
       const user = db.prepare('SELECT * FROM users WHERE id=?').get(row.user_id);
       return finishLogin(db, res, user);
+    }
+
+    // NEW: resend a fresh 2FA code (Hub action resendTwoFactorCode).
+    // Railway had no resend endpoint: an expired code forced a fresh login.
+    // The old challenge is invalidated; the new code is valid 30 minutes,
+    // single-use, max 5 attempts — same rules as the login 2FA step.
+    // Rate limit: max 10 codes per user per hour (same cap as the Hub).
+    if (p === '/api/login/2fa/resend' && req.method === 'POST') {
+      const b = await readBody(req);
+      const row = db.prepare('SELECT * FROM twofa_codes WHERE id=? AND used=0').get(b.twofaId || '');
+      // D9: only a login code can be resent as a login code.
+      if (!row || row.purpose !== 'login') return err(res, 401, 'CODE_EXPIRED', 'The code expired. Log in again to get a new one.');
+      const sentLastHour = db.prepare('SELECT COUNT(*) AS c FROM twofa_codes WHERE user_id=? AND created_at>=?').get(row.user_id, Date.now() - 3600 * 1000).c;
+      if (sentLastHour >= 10) return err(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many codes sent. Log in again later.');
+      const code = makeCode();
+      const newId = randomId('t_');
+      db.prepare('UPDATE twofa_codes SET used=1 WHERE user_id=? AND used=0').run(row.user_id);
+      db.prepare("INSERT INTO twofa_codes (id, user_id, code_hash, expires_at, purpose, created_at) VALUES (?,?,?,?,?,?)")
+        .run(newId, row.user_id, hashCode(code), Date.now() + 30 * 60 * 1000, 'login', Date.now());
+      const user = db.prepare('SELECT * FROM users WHERE id=?').get(row.user_id);
+      const { title, body } = codeMail('2fa', code, 30);
+      await sendMail(user.email, title, body);
+      return json(res, 200, { ok: true, twofaId: newId });
     }
 
     // ---- password reset ----
@@ -379,6 +492,12 @@ export async function handleApi(db, req, res, url) {
       db.prepare('UPDATE notifications SET is_read=1 WHERE id=? AND user_id=?').run(id, me.id);
       return json(res, 200, { ok: true });
     }
+    // NEW: mark ALL notifications read in one call (Hub markNotificationsRead).
+
+    if (p === '/api/notifications/read-all' && req.method === 'POST') {
+      db.prepare('UPDATE notifications SET is_read=1 WHERE user_id=?').run(me.id);
+      return json(res, 200, { ok: true });
+    }
 
     // ---- support tickets (all roles) ----
     if (p === '/api/support/tickets' && req.method === 'GET') {
@@ -396,7 +515,7 @@ export async function handleApi(db, req, res, url) {
       if (b.message) db.prepare('INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_role, body, at) VALUES (?,?,?,?,?,?)')
         .run(randomId('tm_'), id, me.id, me.role, cleanStr(b.message, 2000), Date.now());
       const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
-      for (const a of admins) notify(db, a.id, 'New support ticket', `${me.name}: ${cleanStr(b.subject || b.kind || '', 100)}`, b.orderId || null);
+      for (const a of admins) notify(db, a.id, 'New support ticket', `${me.name}: ${cleanStr(b.subject || b.kind || '', 100)}`, b.orderId || null, 'support_new');
       return json(res, 200, { ok: true, id });
     }
     if (p.match(/^\/api\/support\/tickets\/[^/]+\/messages$/) && req.method === 'GET') {
@@ -415,22 +534,73 @@ export async function handleApi(db, req, res, url) {
       db.prepare('INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_role, body, at) VALUES (?,?,?,?,?,?)')
         .run(randomId('tm_'), id, me.id, me.role, cleanStr(b.body, 2000), Date.now());
       const other = me.role === 'admin' ? t.user_id : db.prepare("SELECT id FROM users WHERE role='admin' AND status='active' LIMIT 1").get()?.id;
-      if (other) notify(db, other, 'Support reply', cleanStr(b.body, 100), t.order_id);
+      if (other) notify(db, other, 'Support reply', cleanStr(b.body, 100), t.order_id, 'support_reply');
       return json(res, 200, { ok: true });
     }
     if (p.match(/^\/api\/support\/tickets\/[^/]+\/close$/) && req.method === 'POST') {
-      if (!requireRole(s, res, 'admin')) return;
+      // ADMIN-PORT (h): close by the admin OR the ticket owner (Hub parity).
+      // Previously admin-only and silently ok on a missing ticket.
       const id = p.split('/')[4];
+      const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(id);
+      if (!t) return err(res, 404, 'NOT_FOUND', 'Ticket not found');
+      if (me.role !== 'admin' && t.user_id !== me.id) return err(res, 403, 'FORBIDDEN', 'Not your ticket');
       db.prepare("UPDATE tickets SET status='closed' WHERE id=?").run(id);
+      audit(db, me.id, 'close_ticket', t.subject || id, me.role);
       return json(res, 200, { ok: true });
     }
 
     // ================= MERCHANT =================
     if (me.role === 'merchant') {
+      // ---- NEW: shop profile endpoints (Hub actions updateShopLocation /
+      // updateShopDetails / uploadProfileImage / uploadDocument). Additive
+      // only; no existing route is changed. ----
+      if (p === '/api/shop/location' && req.method === 'POST') {
+        const b = await readBody(req);
+        if (!isNum(b.lat) || !isNum(b.lng) || !inOran(b.lat, b.lng)) return err(res, 400, 'GPS_OUT_OF_ORAN', 'The shop GPS location must be inside Oran');
+        db.prepare('UPDATE shops SET lat=?, lng=? WHERE id=?').run(b.lat, b.lng, shopRow.id);
+        return json(res, 200, { ok: true });
+      }
+      if (p === '/api/shop/details' && req.method === 'POST') {
+        const b = await readBody(req);
+        if (b.isOpen !== undefined) db.prepare('UPDATE shops SET is_open=? WHERE id=?').run(b.isOpen ? 1 : 0, shopRow.id);
+        if (typeof b.openingHours === 'string') db.prepare('UPDATE shops SET open_hours=? WHERE id=?').run(cleanStr(b.openingHours, 200), shopRow.id);
+        if (typeof b.commercialRegister === 'string') db.prepare('UPDATE shops SET register_number=? WHERE id=?').run(cleanStr(b.commercialRegister, 100), shopRow.id);
+        return json(res, 200, { ok: true });
+      }
+      if (p === '/api/shop/photo' && req.method === 'POST') {
+        const b = await readBody(req);
+        if (!b.dataBase64) return err(res, 400, 'INVALID_INPUT', 'No photo provided');
+        let name;
+        try { name = saveUpload('logo', b.dataBase64); }
+        catch (e) {
+          if (e.message === 'IMAGE_INVALID') return err(res, 400, 'IMAGE_INVALID', 'The photo is not a real image (JPEG, PNG or WebP only)');
+          if (e.message === 'FILE_TOO_LARGE') return err(res, 400, 'FILE_TOO_LARGE', 'The photo is larger than 5 MB');
+          throw e;
+        }
+        db.prepare('UPDATE shops SET logo_url=? WHERE id=?').run(name, shopRow.id);
+        return json(res, 200, { ok: true, url: '/api/files/' + name });
+      }
+      if (p === '/api/documents' && req.method === 'POST') {
+        const b = await readBody(req);
+        if (!b.dataBase64) return err(res, 400, 'INVALID_INPUT', 'No document provided');
+        let name;
+        try { name = saveUpload('doc', b.dataBase64); }
+        catch (e) {
+          if (e.message === 'IMAGE_INVALID') return err(res, 400, 'IMAGE_INVALID', 'The document is not a real image (JPEG, PNG or WebP only)');
+          if (e.message === 'FILE_TOO_LARGE') return err(res, 400, 'FILE_TOO_LARGE', 'The document is larger than 5 MB');
+          throw e;
+        }
+        db.prepare('UPDATE shops SET register_document=? WHERE id=?').run(name, shopRow.id);
+        return json(res, 200, { ok: true });
+      }
       if (p === '/api/shop/stats' && req.method === 'GET') {
         const day = Date.now() - 86400 * 1000;
         const orders = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(total_amount),0) AS t FROM orders WHERE shop_id=?').get(shopRow.id);
-        const today = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE shop_id=? AND created_at>=? AND status='delivered'").get(shopRow.id, day);
+        // Phase 11 wrong-day fix (migration 002): count by delivery day,
+        // not creation day. delivered_at is NULL only for rows delivered
+        // before this release that the backfill missed — fall back to
+        // created_at for those, so they are still counted once.
+        const today = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE shop_id=? AND status='delivered' AND (delivered_at>=? OR (delivered_at IS NULL AND created_at>=?))").get(shopRow.id, day, day);
         const active = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE shop_id=? AND status IN ('pending_admin','searching','assigned','arrived_shop','picked_up','arrived_customer')").get(shopRow.id).c;
         return json(res, 200, { ok: true, shop: shopRow, orders: orders.c, revenue: orders.t, deliveredToday: today.c, activeOrders: active });
       }
@@ -448,6 +618,7 @@ export async function handleApi(db, req, res, url) {
       if (p === '/api/orders' && req.method === 'POST') {
         const b = await readBody(req);
         if (shopRow.status !== 'approved') return err(res, 403, 'SHOP_NOT_APPROVED', 'Your shop must be approved by the admin first');
+        if (shopRow.lat === null || shopRow.lat === undefined || shopRow.lng === null || shopRow.lng === undefined) return err(res, 400, 'SHOP_GPS_REQUIRED', 'Set the exact shop GPS location before creating an order');
         if (!b.customer_name || !isPhone(b.customer_phone || '') || !b.customer_address || !ORAN_COMMUNES.includes(b.customer_commune)) {
           return err(res, 400, 'INVALID_INPUT', 'Customer name, phone, address and an Oran commune are required');
         }
@@ -460,13 +631,34 @@ export async function handleApi(db, req, res, url) {
         const delivery = deliveryPrice(distance); // server-side only — client prices are ignored
         const code = makeDeliveryCode();
         const id = randomId('o_');
-        const number = nextOrderNumber(db);
-        db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, delivery_code_plain, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(code), code, Date.now(), Date.now());
-        addEvent(db, id, 'pending_admin', 'Order created, waiting for admin review');
+        // Order numbers were MAX(number)+1 read outside any transaction:
+        // two orders created at the same instant got the same number and
+        // the second insert failed on the UNIQUE constraint (500). Allocate
+        // the number and insert the order inside one BEGIN IMMEDIATE
+        // transaction (write lock held for the whole step) and retry once
+        // on a UNIQUE collision, so concurrent orders get distinct numbers.
+        let number = null;
+        let orderInserted = false;
+        let lastNumberErr = null;
+        for (let attempt = 0; attempt < 3 && !orderInserted; attempt++) {
+          try {
+            db.exec('BEGIN IMMEDIATE');
+            number = nextOrderNumber(db);
+            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, delivery_code_plain, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(code), code, Date.now(), Date.now());
+            addEvent(db, id, 'pending_admin', 'Order created, waiting for admin review');
+            db.exec('COMMIT');
+            orderInserted = true;
+          } catch (e) {
+            try { db.exec('ROLLBACK'); } catch {}
+            if (e && /UNIQUE constraint failed: orders\.number/.test(e.message || '')) { lastNumberErr = e; continue; }
+            throw e;
+          }
+        }
+        if (!orderInserted) throw lastNumberErr || new Error('ORDER_NUMBER_FAILED');
         audit(db, me.id, 'create_order', '#' + number, `food ${food} + delivery ${delivery}`);
         const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
-        for (const a of admins) notify(db, a.id, 'New order to review', `Order #${number} from ${shopRow.trade_name} — ${food + delivery} DZD`, id);
+        for (const a of admins) notify(db, a.id, 'New order to review', `Order #${number} from ${shopRow.trade_name} — ${food + delivery} DZD`, id, 'order_new');
         return json(res, 200, { ok: true, id, number: '#' + number, distance_km: Math.round(distance * 10) / 10, food_amount: food, delivery_amount: delivery, total_amount: food + delivery, delivery_code: code, status: 'pending_admin', message: 'Order sent. Waiting for Blancoo admin review.' });
       }
       if (p.match(/^\/api\/orders\/[^/]+$/) && req.method === 'GET') {
@@ -478,7 +670,10 @@ export async function handleApi(db, req, res, url) {
         return json(res, 200, { ok: true, order: v });
       }
       if (p.match(/^\/api\/orders\/[^/]+\/cancel$/) && req.method === 'POST') {
-        const o = db.prepare('SELECT * FROM orders WHERE id=? AND shop_id=?').get(p.split('/')[4], shopRow.id);
+        // ADMIN-PORT fix (pre-existing bug in main): the id is segment [3]
+        // (…/orders/<id>/cancel), not [4] ('cancel') — the old code looked
+        // the order up as id='cancel' so every merchant cancel 404'd.
+        const o = db.prepare('SELECT * FROM orders WHERE id=? AND shop_id=?').get(p.split('/')[3], shopRow.id);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         if (!['pending_admin', 'searching'].includes(o.status)) return err(res, 400, 'CANNOT_CANCEL', 'This order can no longer be cancelled');
         setOrderStatus(db, o, 'cancelled', 'Cancelled by the shop');
@@ -499,7 +694,7 @@ export async function handleApi(db, req, res, url) {
         const weekStart = courierRow.created_at;
         const firstWeek = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE courier_id=? AND status='delivered' AND created_at<?").get(courierId, weekStart + 7 * 86400 * 1000).c;
         const rewards = db.prepare('SELECT COALESCE(SUM(amount),0) AS t FROM rewards WHERE courier_id=?').get(courierId).t;
-        return json(res, 200, { ok: true, courier: courierRow, delivered: delivered.c, earnings: delivered.e, acceptance_rate: courierRow.acceptance_rate, firstWeekOrders: firstWeek, firstWeekReward: firstWeek >= 10 ? 1500 : 0, referralCredits: rewards, referralCode: courierRow.referral_code });
+        return json(res, 200, { ok: true, courier: courierRow, delivered: delivered.c, earnings: delivered.e, acceptance_rate: courierRow.acceptance_rate, firstWeekOrders: firstWeek, firstWeekReward: firstWeek >= 10 ? 1500 : 0, referralCredits: rewards, referralCode: courierRow.referral_code, cancels_this_week: cancelsThisWeek(db, courierId), offered_count: courierRow.offered_count || 0, accepted_count: courierRow.accepted_count || 0 });
       }
       if (p === '/api/courier/gps' && req.method === 'POST') {
         const b = await readBody(req);
@@ -519,7 +714,7 @@ export async function handleApi(db, req, res, url) {
       }
       if (p === '/api/courier/available-orders' && req.method === 'GET') {
         const rows = db.prepare(`SELECT * FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId);
-        return json(res, 200, { ok: true, items: rows.map(o => orderView(db, o, viewer)) });
+        return json(res, 200, { ok: true, items: rows.map(o => orderView(db, o, viewer)), cancels_this_week: cancelsThisWeek(db, courierId) });
       }
       if (p === '/api/courier/orders' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
@@ -532,9 +727,10 @@ export async function handleApi(db, req, res, url) {
         const r = db.prepare("UPDATE orders SET courier_id=?, status='assigned', updated_at=? WHERE id=? AND status='searching'").run(courierId, Date.now(), id);
         if (r.changes === 0) return err(res, 409, 'ORDER_TAKEN', 'This order is no longer available');
         addEvent(db, id, 'assigned', `Accepted by ${courierRow.name}`);
+        db.prepare('UPDATE couriers SET accepted_count=accepted_count+1 WHERE id=?').run(courierId);
         const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
-        if (shopUser) notify(db, shopUser.user_id, 'Courier assigned', `Order #${o.number} — ${courierRow.name} is on the way to your shop`, id);
+        if (shopUser) notify(db, shopUser.user_id, 'Courier assigned', `Order #${o.number} — ${courierRow.name} is on the way to your shop`, id, 'courier_assigned');
         audit(db, me.id, 'accept_order', '#' + o.number);
         return json(res, 200, { ok: true });
       }
@@ -575,12 +771,12 @@ export async function handleApi(db, req, res, url) {
           db.prepare('UPDATE orders SET code_attempts=?, code_locked_until=? WHERE id=?').run(attempts, locked, id);
           return err(res, 401, attempts >= 5 ? 'DELIVERY_CODE_LOCKED' : 'BAD_CODE', attempts >= 5 ? 'Too many wrong codes. Locked for 15 minutes.' : 'Wrong code');
         }
-        db.prepare('UPDATE orders SET code_attempts=0, code_locked_until=0 WHERE id=?').run(id);
+        db.prepare('UPDATE orders SET code_attempts=0, code_locked_until=0, delivered_at=? WHERE id=?').run(Date.now(), id);
         setOrderStatus(db, o, 'delivered', 'Delivered with customer code');
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
-        if (shopUser) notify(db, shopUser.user_id, 'Order delivered', `Order #${o.number} was delivered — ${o.total_amount} DZD`, id);
+        if (shopUser) notify(db, shopUser.user_id, 'Order delivered', `Order #${o.number} was delivered — ${o.total_amount} DZD`, id, 'order_delivered');
         const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
-        for (const a of admins) notify(db, a.id, 'Order delivered', `Order #${o.number} delivered by ${courierRow.name}`, id);
+        for (const a of admins) notify(db, a.id, 'Order delivered', `Order #${o.number} delivered by ${courierRow.name}`, id, 'order_delivered');
         audit(db, me.id, 'deliver_order', '#' + o.number);
         return json(res, 200, { ok: true, status: 'delivered' });
       }
@@ -595,7 +791,7 @@ export async function handleApi(db, req, res, url) {
         db.prepare("UPDATE orders SET courier_id=NULL, status='searching', updated_at=? WHERE id=?").run(Date.now(), id);
         addEvent(db, id, 'cancelled', `Cancelled by courier ${courierRow.name} — back to searching`);
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
-        if (shopUser) notify(db, shopUser.user_id, 'Courier cancelled', `Order #${o.number} is searching for a courier again`, id);
+        if (shopUser) notify(db, shopUser.user_id, 'Courier cancelled', `Order #${o.number} is searching for a courier again`, id, 'courier_cancelled');
         return json(res, 200, { ok: true });
       }
     }
@@ -605,7 +801,10 @@ export async function handleApi(db, req, res, url) {
       if (p === '/api/admin/stats' && req.method === 'GET') {
         const day = Date.now() - 86400 * 1000;
         const ordersToday = db.prepare('SELECT COUNT(*) AS c FROM orders WHERE created_at>=?').get(day).c;
-        const deliveredToday = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE created_at>=? AND status='delivered'").get(day).c;
+        // Phase 11 wrong-day fix (migration 002): deliveredToday counts by
+        // delivery day (delivered_at), with a created_at fallback for rows
+        // whose delivered_at is NULL. ordersToday still counts creations.
+        const deliveredToday = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='delivered' AND (delivered_at>=? OR (delivered_at IS NULL AND created_at>=?))").get(day, day).c;
         const pendingOrders = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='pending_admin'").get().c;
         const shopsPending = db.prepare("SELECT COUNT(*) AS c FROM shops WHERE status='pending'").get().c;
         const couriersPending = db.prepare("SELECT COUNT(*) AS c FROM couriers WHERE status='pending'").get().c;
@@ -619,7 +818,9 @@ export async function handleApi(db, req, res, url) {
         if (q.status) { where = 'status=?'; args = [q.status]; }
         if (q.search) { where += ' AND (customer_phone LIKE ? OR CAST(number AS TEXT) LIKE ?)'; args.push('%' + q.search + '%', '%' + q.search + '%'); }
         rows = db.prepare(`SELECT * FROM orders WHERE ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...args, limit, offset);
-        return json(res, 200, { ok: true, page, items: rows.map(o => orderView(db, o, viewer)) });
+        // ADMIN-PORT (c): total matching rows so the UI can page for real.
+        const total = db.prepare(`SELECT COUNT(*) AS c FROM orders WHERE ${where}`).get(...args).c;
+        return json(res, 200, { ok: true, page, total, items: rows.map(o => orderView(db, o, viewer)) });
       }
       if (p.match(/^\/api\/admin\/orders\/[^/]+\/decide$/) && req.method === 'POST') {
         const id = p.split('/')[4];
@@ -629,13 +830,21 @@ export async function handleApi(db, req, res, url) {
         if (b.approve) {
           setOrderStatus(db, o, 'searching', 'Approved by admin — searching for a courier');
           const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
-          if (shopUser) notify(db, shopUser.user_id, 'Order approved', `Order #${o.number} approved — searching for a courier`, id);
+          if (shopUser) notify(db, shopUser.user_id, 'Order approved', `Order #${o.number} approved — searching for a courier`, id, 'order_approved');
           const online = db.prepare("SELECT user_id FROM couriers WHERE status='approved' AND online=1").all();
-          for (const c of online) notify(db, c.user_id, 'New order available', `Order #${o.number} — ${o.total_amount} DZD, ${o.distance_km} km`, id);
+          for (const c of online) notify(db, c.user_id, 'New order available', `Order #${o.number} — ${o.total_amount} DZD, ${o.distance_km} km`, id, 'courier_offer');
+          // Hub increments offeredCount for every online courier on approve.
+          db.prepare("UPDATE couriers SET offered_count=offered_count+1 WHERE status='approved' AND online=1").run();
         } else {
-          setOrderStatus(db, o, 'rejected', cleanStr(b.reason || 'Rejected by admin', 200));
+          // ADMIN-PORT (d): the reason travels with the rejection — stored as
+          // the event note (surfaced as reject_reason by orderView), sent to
+          // the shop in the notification body, and recorded in the audit log.
+          const reason = cleanStr(b.reason || 'Rejected by admin', 200);
+          setOrderStatus(db, o, 'rejected', reason);
           const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
-          if (shopUser) notify(db, shopUser.user_id, 'Order rejected', `Order #${o.number} was rejected by the admin`, id);
+          if (shopUser) notify(db, shopUser.user_id, 'Order rejected', `Order #${o.number} was rejected by the admin: ${reason}`, id, 'order_rejected');
+          audit(db, me.id, 'decide_order', '#' + o.number, 'rejected: ' + reason);
+          return json(res, 200, { ok: true });
         }
         audit(db, me.id, 'decide_order', '#' + o.number, b.approve ? 'approved' : 'rejected');
         return json(res, 200, { ok: true });
@@ -646,6 +855,17 @@ export async function handleApi(db, req, res, url) {
         const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
         if (!o || o.status !== 'searching') return err(res, 400, 'WRONG_STATE', 'This order is not searching for a courier');
         let courierId = b.courierId;
+        if (courierId) {
+          // ADMIN-PORT (e): a manually picked courier must be approved,
+          // online, and not have declined this order (Phase 7 N3 — the old
+          // code accepted any id, including pending/offline couriers).
+          const picked = db.prepare('SELECT * FROM couriers WHERE id=?').get(courierId);
+          if (!picked) return err(res, 404, 'NOT_FOUND', 'Courier not found');
+          if (picked.status !== 'approved') return err(res, 400, 'COURIER_NOT_APPROVED', 'This courier is not approved');
+          if (!picked.online) return err(res, 400, 'COURIER_OFFLINE', 'This courier is not online');
+          const declined = db.prepare('SELECT 1 FROM declines WHERE order_id=? AND courier_id=?').get(id, courierId);
+          if (declined) return err(res, 400, 'COURIER_DECLINED', 'This courier already declined this order');
+        }
         if (!courierId) {
           const shop = db.prepare('SELECT * FROM shops WHERE id=?').get(o.shop_id);
           const candidates = db.prepare("SELECT * FROM couriers WHERE status='approved' AND online=1 AND last_lat IS NOT NULL AND id NOT IN (SELECT courier_id FROM declines WHERE order_id=?)").all(id);
@@ -661,9 +881,110 @@ export async function handleApi(db, req, res, url) {
         if (r.changes === 0) return err(res, 409, 'ORDER_TAKEN', 'Order is no longer available');
         const c = db.prepare('SELECT * FROM couriers WHERE id=?').get(courierId);
         addEvent(db, id, 'assigned', `Assigned by admin to ${c.name}`);
-        notify(db, c.user_id, 'Order assigned to you', `Order #${o.number} — ${o.total_amount} DZD`, id);
+        notify(db, c.user_id, 'Order assigned to you', `Order #${o.number} — ${o.total_amount} DZD`, id, 'courier_assigned');
+        // ADMIN-PORT (Phase 13 §1.4): the shop is told a courier was assigned.
+        const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
+        if (shopUser) notify(db, shopUser.user_id, 'Courier assigned', `Order #${o.number} — ${c.name} is on the way to your shop`, id);
         audit(db, me.id, 'assign_order', '#' + o.number, 'to ' + c.name);
         return json(res, 200, { ok: true, courier: c.name });
+      }
+      // ---- ADMIN-PORT: order detail / reassign / admin cancel ----
+      // Order detail (a): full orderView + timeline events + courier/shop.
+      if (p.match(/^\/api\/admin\/orders\/[^/]+$/) && req.method === 'GET') {
+        const o = db.prepare('SELECT * FROM orders WHERE id=?').get(p.split('/')[4]);
+        if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
+        const events = db.prepare('SELECT * FROM order_events WHERE order_id=? ORDER BY at').all(o.id);
+        const v = orderView(db, o, viewer);
+        v.events = events;
+        return json(res, 200, { ok: true, order: v });
+      }
+      // Manual courier picker list (e): approved + online couriers, nearest
+      // first when ?orderId= is given, excluding couriers who declined it.
+      if (p === '/api/admin/couriers/online' && req.method === 'GET') {
+        let shop = null;
+        if (q.orderId) {
+          const o = db.prepare('SELECT * FROM orders WHERE id=?').get(q.orderId);
+          if (o) shop = db.prepare('SELECT * FROM shops WHERE id=?').get(o.shop_id);
+        }
+        const rows = db.prepare(`SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id
+          WHERE c.status='approved' AND c.online=1 AND c.last_lat IS NOT NULL
+          AND (? IS NULL OR c.id NOT IN (SELECT courier_id FROM declines WHERE order_id=?))`).all(q.orderId || null, q.orderId || null);
+        const items = rows.map(c => ({
+          id: c.id, name: c.name, phone: c.phone, vehicle: c.vehicle,
+          lat: c.last_lat, lng: c.last_lng,
+          gps_age_sec: c.last_gps_at ? Math.round((Date.now() - c.last_gps_at) / 1000) : null,
+          acceptance_rate: c.acceptance_rate,
+          distance_km: shop ? Math.round(haversineKm(shop.lat, shop.lng, c.last_lat, c.last_lng) * 10) / 10 : null,
+        })).sort((a, b) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
+        return json(res, 200, { ok: true, items });
+      }
+      // Reassign (e): change the courier of an order that is assigned or
+      // arrived at the shop. Not after pickup — the courier already has the
+      // food. A guarded UPDATE keeps two admins from reassigning at once.
+      if (p.match(/^\/api\/admin\/orders\/[^/]+\/reassign$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const b = await readBody(req);
+        const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+        if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
+        if (!['assigned', 'arrived_shop'].includes(o.status)) return err(res, 400, 'WRONG_STATE', 'Only an assigned order can be reassigned (not after pickup)');
+        let courierId = b.courierId;
+        if (courierId) {
+          const picked = db.prepare('SELECT * FROM couriers WHERE id=?').get(courierId);
+          if (!picked) return err(res, 404, 'NOT_FOUND', 'Courier not found');
+          if (picked.status !== 'approved') return err(res, 400, 'COURIER_NOT_APPROVED', 'This courier is not approved');
+          if (!picked.online) return err(res, 400, 'COURIER_OFFLINE', 'This courier is not online');
+          if (picked.id === o.courier_id) return err(res, 400, 'INVALID_INPUT', 'This courier already has the order');
+          const declined = db.prepare('SELECT 1 FROM declines WHERE order_id=? AND courier_id=?').get(id, courierId);
+          if (declined) return err(res, 400, 'COURIER_DECLINED', 'This courier already declined this order');
+        } else {
+          const shop = db.prepare('SELECT * FROM shops WHERE id=?').get(o.shop_id);
+          const candidates = db.prepare("SELECT * FROM couriers WHERE status='approved' AND online=1 AND last_lat IS NOT NULL AND id<>? AND id NOT IN (SELECT courier_id FROM declines WHERE order_id=?)").all(o.courier_id, id);
+          let best = null, bestD = Infinity;
+          for (const c of candidates) {
+            const d = haversineKm(shop.lat, shop.lng, c.last_lat, c.last_lng);
+            if (d < bestD) { bestD = d; best = c; }
+          }
+          if (!best) return err(res, 404, 'NO_COURIER', 'No other online courier is available');
+          courierId = best.id;
+        }
+        const oldCourier = o.courier_id ? db.prepare('SELECT * FROM couriers WHERE id=?').get(o.courier_id) : null;
+        const r = db.prepare("UPDATE orders SET courier_id=?, updated_at=? WHERE id=? AND status IN ('assigned','arrived_shop')").run(courierId, Date.now(), id);
+        if (r.changes === 0) return err(res, 409, 'WRONG_STATE', 'The order changed while reassigning');
+        const c = db.prepare('SELECT * FROM couriers WHERE id=?').get(courierId);
+        addEvent(db, id, o.status, `Reassigned by admin from ${oldCourier ? oldCourier.name : '—'} to ${c.name}`);
+        if (oldCourier) notify(db, oldCourier.user_id, 'Order reassigned', `Order #${o.number} was reassigned to another courier`, id);
+        notify(db, c.user_id, 'Order assigned to you', `Order #${o.number} — ${o.total_amount} DZD`, id);
+        const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
+        if (shopUser) notify(db, shopUser.user_id, 'Courier assigned', `Order #${o.number} — ${c.name} is on the way to your shop`, id);
+        audit(db, me.id, 'reassign_order', '#' + o.number, `from ${oldCourier ? oldCourier.name : '—'} to ${c.name}`);
+        return json(res, 200, { ok: true, courier: c.name });
+      }
+      // Admin cancel (f): any active order (pending review, searching, or
+      // with a courier up to arrival at the customer). Delivered, rejected
+      // and already-cancelled orders cannot be cancelled. The reason is
+      // stored on the event, sent to the shop (and courier, if assigned),
+      // and written to the audit log. NOTE: like the courier-cancel path,
+      // the 'cancelled' event counts in the courier's 5-per-week cancel
+      // tally query — an admin cancel of an assigned order is the one case
+      // where a non-courier cancel adds to that tally.
+      if (p.match(/^\/api\/admin\/orders\/[^/]+\/cancel$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const b = await readBody(req);
+        const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+        if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
+        if (!['pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer'].includes(o.status)) {
+          return err(res, 400, 'CANNOT_CANCEL', 'This order can no longer be cancelled');
+        }
+        const reason = cleanStr(b.reason || 'Cancelled by admin', 200);
+        setOrderStatus(db, o, 'cancelled', `Cancelled by admin: ${reason}`);
+        const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
+        if (shopUser) notify(db, shopUser.user_id, 'Order cancelled', `Order #${o.number} was cancelled by the admin: ${reason}`, id);
+        if (o.courier_id) {
+          const c = db.prepare('SELECT * FROM couriers WHERE id=?').get(o.courier_id);
+          if (c) notify(db, c.user_id, 'Order cancelled', `Order #${o.number} was cancelled by the admin: ${reason}`, id);
+        }
+        audit(db, me.id, 'admin_cancel_order', '#' + o.number, reason);
+        return json(res, 200, { ok: true });
       }
       if (p === '/api/admin/accounts' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
@@ -685,9 +1006,25 @@ export async function handleApi(db, req, res, url) {
         if (u.role === 'merchant') db.prepare('UPDATE shops SET status=? WHERE user_id=?').run(action === 'approve' || action === 'activate' ? 'approved' : action === 'reject' ? 'rejected' : 'suspended', userId);
         if (u.role === 'courier') db.prepare('UPDATE couriers SET status=? WHERE user_id=?').run(action === 'approve' || action === 'activate' ? 'approved' : action === 'reject' ? 'rejected' : 'suspended', userId);
         if (action === 'reject' || action === 'suspend') db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId); // end their sessions
-        notify(db, userId, 'Account ' + (status === 'active' ? 'approved' : status), status === 'active' ? 'Your Blancoo account was approved.' : `Your account was ${status}.`);
-        audit(db, me.id, 'decide_account', u.email, action);
+        // ADMIN-PORT (l): the "why" travels with the decision — the reason
+        // is told to the user and written to the audit log.
+        const reason = cleanStr(b.reason || '', 200);
+        notify(db, userId, 'Account ' + (status === 'active' ? 'approved' : status), status === 'active' ? 'Your Blancoo account was approved.' : `Your account was ${status}.` + (reason ? ` Reason: ${reason}` : ''), null, 'account_update');
+        audit(db, me.id, 'decide_account', u.email, action + (reason ? ': ' + reason : ''));
         return json(res, 200, { ok: true, status });
+      }
+      // ADMIN-PORT (g): a courier's verification documents for the admin
+      // reviewer. Merchants have no document slot on Railway, so they get
+      // an empty list. Files themselves are served by /api/files/:name
+      // (admin-or-owner only), which this endpoint's urls point to.
+      if (p.match(/^\/api\/admin\/accounts\/[^/]+\/documents$/) && req.method === 'GET') {
+        const userId = p.split('/')[4];
+        const u = db.prepare('SELECT * FROM users WHERE id=?').get(userId);
+        if (!u) return err(res, 404, 'NOT_FOUND', 'Account not found');
+        if (u.role !== 'courier') return json(res, 200, { ok: true, documents: [] });
+        const courier = db.prepare('SELECT id FROM couriers WHERE user_id=?').get(userId);
+        const docs = courier ? db.prepare('SELECT kind, path, created_at FROM courier_documents WHERE courier_id=? ORDER BY created_at').all(courier.id) : [];
+        return json(res, 200, { ok: true, documents: docs.map(d => ({ kind: d.kind, url: '/api/files/' + d.path, created_at: d.created_at })) });
       }
       if (p === '/api/admin/map' && req.method === 'GET') {
         const couriers = db.prepare("SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.status='approved'").all();
@@ -710,6 +1047,40 @@ export async function handleApi(db, req, res, url) {
         const totals = db.prepare("SELECT COALESCE(SUM(food_amount),0) AS food, COALESCE(SUM(delivery_amount),0) AS fees, COUNT(*) AS n FROM orders WHERE status='delivered'").get();
         return json(res, 200, { ok: true, totals, perShop });
       }
+      // ---- ADMIN-PORT (i): rewards, read-only. One row per reward plus
+      // per-courier totals (referral 2000 DZD rows exist today; the
+      // first-week 1500 DZD is display-only in /api/courier/stats and has
+      // no row — it is shown as first_week_reward on the per-courier line
+      // only when the courier has actually reached 10 first-week deliveries).
+      if (p === '/api/admin/rewards' && req.method === 'GET') {
+        const { page, limit, offset } = pageOf(q);
+        const rows = db.prepare(`SELECT r.id, r.kind, r.amount, r.at, c.id AS courier_id, c.name AS courier_name, c.phone AS courier_phone
+          FROM rewards r JOIN couriers c ON c.id=r.courier_id
+          ORDER BY r.at DESC LIMIT ? OFFSET ?`).all(limit, offset);
+        const total = db.prepare('SELECT COUNT(*) AS c FROM rewards').get().c;
+        const perCourier = db.prepare(`SELECT c.id AS courier_id, c.name AS courier_name, c.phone AS courier_phone,
+          COUNT(*) AS rewards_count, COALESCE(SUM(r.amount),0) AS total_amount,
+          COALESCE(SUM(CASE WHEN r.kind='referral' THEN r.amount ELSE 0 END),0) AS referral_amount,
+          COALESCE(SUM(CASE WHEN r.kind='referral' THEN 1 ELSE 0 END),0) AS referral_count
+          FROM rewards r JOIN couriers c ON c.id=r.courier_id
+          GROUP BY c.id ORDER BY total_amount DESC`).all();
+        // First-week progress per courier (same rule as /api/courier/stats):
+        // deliveries in the 7 days after the courier was created.
+        for (const pc of perCourier) {
+          const row = db.prepare('SELECT created_at FROM couriers WHERE id=?').get(pc.courier_id);
+          pc.first_week_orders = row ? db.prepare("SELECT COUNT(*) AS c FROM orders WHERE courier_id=? AND status='delivered' AND created_at<?").get(pc.courier_id, row.created_at + 7 * 86400 * 1000).c : 0;
+          pc.first_week_reward = pc.first_week_orders >= 10 ? 1500 : 0;
+        }
+        const grandTotal = db.prepare('SELECT COALESCE(SUM(amount),0) AS t FROM rewards').get().t;
+        return json(res, 200, { ok: true, page, total, grand_total: grandTotal, perCourier, items: rows });
+      }
+      // ---- ADMIN-PORT (j): pricing, READ-ONLY display. The price is a
+      // hardcoded constant (55 DZD/km, minimum 250 DZD — B18 recommends
+      // keeping it that way); this endpoint only shows it, it cannot
+      // change it. No pricing logic is touched anywhere.
+      if (p === '/api/admin/pricing' && req.method === 'GET') {
+        return json(res, 200, { ok: true, per_km: PRICE_PER_KM, min_delivery: MIN_DELIVERY, currency: 'DZD', formula: 'max(min_delivery, round(distance_km * per_km))', editable: false });
+      }
       if (p === '/api/admin/alerts' && req.method === 'GET') {
         const tickets = db.prepare("SELECT * FROM tickets WHERE status='open' ORDER BY created_at DESC LIMIT 20").all();
         const pendingShops = db.prepare("SELECT COUNT(*) AS c FROM shops WHERE status='pending'").get().c;
@@ -724,7 +1095,12 @@ export async function handleApi(db, req, res, url) {
       }
       if (p === '/api/admin/audit-log' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
-        return json(res, 200, { ok: true, page, items: db.prepare('SELECT * FROM audit_logs ORDER BY at DESC LIMIT ? OFFSET ?').all(limit, offset) });
+        // ADMIN-PORT (l): resolve the opaque user_id to a name/email so the
+        // "who" of each entry is readable (Phase 10 §1.13).
+        const items = db.prepare(`SELECT a.*, u.name AS user_name, u.email AS user_email
+          FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id
+          ORDER BY a.at DESC LIMIT ? OFFSET ?`).all(limit, offset);
+        return json(res, 200, { ok: true, page, items });
       }
       if (p === '/api/admin/backups' && req.method === 'GET') return json(res, 200, { ok: true, items: listBackupFiles(db) });
       if (p === '/api/admin/backups' && req.method === 'POST') {
@@ -732,8 +1108,80 @@ export async function handleApi(db, req, res, url) {
         audit(db, me.id, 'create_backup', b.filename);
         return json(res, 200, { ok: true, backup: b });
       }
+      // D6: download a backup file. Admin session + CSRF header are both
+      // required even though this is a GET (a plain link/img tag from any
+      // page the admin visits must not be able to pull a backup). The id
+      // is the backups-table row id; the filename always comes from that
+      // row and is passed through path.basename, never from the URL.
+      // Rate limit: max 10 downloads/hour per admin.
+      if (p.match(/^\/api\/admin\/backups\/[^/]+\/download$/) && req.method === 'GET') {
+        const sent = req.headers['x-csrf-token'];
+        if (!sent || sent !== makeCsrfToken(s.sessionId)) return err(res, 403, 'BAD_CSRF', 'Invalid request token');
+        const id = p.split('/')[4];
+        const row = db.prepare('SELECT * FROM backups WHERE id=?').get(id);
+        if (!row) return err(res, 404, 'NOT_FOUND', 'Backup not found');
+        const dlCount = db.prepare("SELECT COUNT(*) AS c FROM security_events WHERE kind='backup_download' AND account=? AND at>=?").get(me.email, Date.now() - 3600 * 1000).c;
+        if (dlCount >= 10) return err(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many backup downloads. Try again later.');
+        const filename = path.basename(row.filename);
+        const full = path.join(config.backupDir, filename);
+        if (!fs.existsSync(full)) return err(res, 404, 'NOT_FOUND', 'Backup file not found on disk');
+        recordSecurityEvent(db, source, 'backup_download', me.email);
+        const data = fs.readFileSync(full);
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${filename}"`, 'Content-Length': data.length });
+        return res.end(data);
+      }
+      // D9 — restore step-up (2FA), part 1: request a fresh restore code.
+      // Flow (see the restore handler below for part 2):
+      //   1. Admin (logged in, CSRF) calls this endpoint. The server mints
+      //      a 6-digit code (30 min, single-use, max 5 attempts, max 10
+      //      codes/hour/admin — same caps as login 2FA) and emails it.
+      //   2. The admin submits the code with the restore request.
+      // The code lives in twofa_codes with purpose='restore', so it can
+      // never be used to log in, and a login code can never authorise a
+      // restore. Earlier unused restore codes for this admin are retired.
+      if (p === '/api/admin/backups/restore/request-code' && req.method === 'POST') {
+        const sentLastHour = db.prepare("SELECT COUNT(*) AS c FROM twofa_codes WHERE user_id=? AND purpose='restore' AND created_at>=?").get(me.id, Date.now() - 3600 * 1000).c;
+        if (sentLastHour >= 10) return err(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many restore codes sent. Try again later.');
+        const code = makeCode();
+        const rowId = randomId('t_');
+        db.prepare("UPDATE twofa_codes SET used=1 WHERE user_id=? AND purpose='restore' AND used=0").run(me.id);
+        db.prepare("INSERT INTO twofa_codes (id, user_id, code_hash, expires_at, purpose, created_at) VALUES (?,?,?,?,?,?)")
+          .run(rowId, me.id, hashCode(code), Date.now() + 30 * 60 * 1000, 'restore', Date.now());
+        const { title, body } = codeMail('2fa', code, 30);
+        await sendMail(me.email, title, body);
+        return json(res, 200, { ok: true, restoreTwofaId: rowId });
+      }
+      // D9 — restore step-up (2FA), part 2: the restore itself.
+      // A restore now REQUIRES a fresh 2FA verification: the admin must
+      // submit { restoreTwofaId, code } from part 1 together with the
+      // snapshot/filename. A stolen 7-day admin session alone can no longer
+      // wipe the database. Restore attempts are rate-limited to 5/hour per
+      // admin (counted in security_events, which a restore does NOT clear).
+      // The admin can never be locked out of their own restore: the 5/hour
+      // cap is per-admin and time-limited (1 hour); a wrong code never
+      // counts as a restore attempt (it only burns one of the code's own 5
+      // tries); and the admin can always log in again — login 2FA is a
+      // separate flow with separate codes — and request a fresh restore
+      // code after the window. The restore itself ends all sessions
+      // (including the admin's own), so the UI reloads to login after it.
       if (p === '/api/admin/backups/restore' && req.method === 'POST') {
         const b = await readBody(req, 50 * 1024 * 1024);
+        const row = db.prepare('SELECT * FROM twofa_codes WHERE id=? AND used=0').get(b.restoreTwofaId || '');
+        if (!row || row.user_id !== me.id || row.purpose !== 'restore' || row.expires_at < Date.now()) {
+          return err(res, 401, 'CODE_EXPIRED', 'A fresh restore code is required. Request a new code and try again.');
+        }
+        if (row.attempts >= 5) { db.prepare('UPDATE twofa_codes SET used=1 WHERE id=?').run(row.id); return err(res, 401, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes. Request a new restore code.'); }
+        if (!verifyCode(String(b.code || ''), row.code_hash)) {
+          db.prepare('UPDATE twofa_codes SET attempts=attempts+1 WHERE id=?').run(row.id);
+          return err(res, 401, 'BAD_CODE', 'Wrong restore code');
+        }
+        // Rate limit BEFORE consuming the code: a refused attempt must not
+        // burn the admin's fresh code (they would otherwise be locked out
+        // of the restore they just proved with a valid code).
+        const attemptsLastHour = db.prepare("SELECT COUNT(*) AS c FROM security_events WHERE kind='restore_attempt' AND account=? AND at>=?").get(me.email, Date.now() - 3600 * 1000).c;
+        if (attemptsLastHour >= 5) return err(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many restores this hour. Try again later.');
+        db.prepare('UPDATE twofa_codes SET used=1 WHERE id=?').run(row.id);
+        recordSecurityEvent(db, source, 'restore_attempt', me.email);
         const snap = b.snapshot || (b.filename ? JSON.parse(fs.readFileSync(path.join(config.backupDir, path.basename(b.filename)), 'utf8')) : null);
         if (!snap) return err(res, 400, 'INVALID_INPUT', 'No snapshot provided');
         const vErr = validateSnapshot(snap);
@@ -754,9 +1202,15 @@ export async function handleApi(db, req, res, url) {
     if (p.startsWith('/api/files/') && req.method === 'GET') {
       const name = path.basename(p.slice('/api/files/'.length));
       const doc = db.prepare('SELECT * FROM courier_documents WHERE path=?').get(name);
-      if (!doc) return err(res, 404, 'NOT_FOUND', 'File not found');
-      const courier = db.prepare('SELECT * FROM couriers WHERE id=?').get(doc.courier_id);
-      if (me.role !== 'admin' && courier.user_id !== me.id) return err(res, 403, 'FORBIDDEN', 'Not your file');
+      // Shop logos / merchant documents live in shops.logo_url / register_document.
+      const shopFile = !doc ? db.prepare('SELECT * FROM shops WHERE logo_url=? OR register_document=?').get(name, name) : null;
+      if (!doc && !shopFile) return err(res, 404, 'NOT_FOUND', 'File not found');
+      if (doc) {
+        const courier = db.prepare('SELECT * FROM couriers WHERE id=?').get(doc.courier_id);
+        if (me.role !== 'admin' && courier.user_id !== me.id) return err(res, 403, 'FORBIDDEN', 'Not your file');
+      } else if (me.role !== 'admin' && shopFile.user_id !== me.id) {
+        return err(res, 403, 'FORBIDDEN', 'Not your file');
+      }
       const full = path.join(config.uploadDir, name);
       if (!fs.existsSync(full)) return err(res, 404, 'NOT_FOUND', 'File not found');
       const ext = name.split('.').pop();
