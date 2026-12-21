@@ -39,7 +39,7 @@ export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courie
 // users (FK) and hold only ephemeral state (sessions / one-time codes / logs).
 // 'captchas' has no FK, but it is the same kind of ephemeral one-time
 // challenge state as twofa_codes: a restore is a fresh start for it too.
-export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes', 'email_verifications', 'audit_logs', 'error_logs', 'captchas'];
+export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes', 'email_verifications', 'admin_invites', 'audit_logs', 'error_logs', 'captchas'];
 // Tables deliberately NOT backed up and NOT cleared by restore: they have no
 // foreign keys, so they can neither block a restore nor be corrupted by one.
 //  backups         — the list of backup files; the files on disk are the record.

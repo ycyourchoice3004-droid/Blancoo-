@@ -3,13 +3,83 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES } from './util.js';
+import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES, ORAN_COMMUNE_DAIRA, esc } from './util.js';
 import { audit, nextOrderNumber } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
+import { notifyTelegram } from './telegram.js';
 import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, verifySnapshotChecksum, sha256File } from './backup.js';
 
 const SESSION_DAYS = 7;
+// 21 Dec 2026 (note #19): AI support chatbot — RULE-BASED ONLY.
+// Every reply below comes from Blancoo's REAL rules only: the order-flow
+// stages (accept → arrived_shop → picked_up → arrived_customer → photo
+// delivery), the delivery price (55 DZD/km, minimum 250 DZD), the GPS
+// requirements (go-online needs fresh GPS in Oran; arrival at the customer
+// is GPS-gated to 200 m), the prep times (ready now / 20 / 30 / 40 min),
+// the courier cancel limit (5/week), and admin cancel/reassign. NOTHING
+// is invented: a problem with no matching rule escalates to a real agent.
+// Replies are French, or Arabic when the request is written in Arabic
+// (the apps send the suggested problem in the user's language).
+const SUPPORT_AR = /[\u0600-\u06FF]/;
+function supportChatReply(role, problem, message) {
+  const text = `${problem || ''} ${message || ''}`;
+  const norm = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const ar = SUPPORT_AR.test(text);
+  const R = {
+    courier_order: ar
+      ? 'مراحل الطلب هي: اقبل الطلب، اذهب إلى المحل، اضغط «استلمت الطلب»، ثم اذهب إلى الزبون، واضغط «وصلت إلى الزبون» (GPS إلزامي، على بعد أقل من 200 متر من الزبون)، ثم صوّر الطلب لتأكيد التسليم. إذا كانت هناك مشكلة في الطلب (العنوان، المبلغ، الزبون)، اكتب للدعم — يمكن للإدارة إلغاء الطلب أو تعيين مندوب آخر.'
+      : 'Voici le déroulement d’une commande : acceptez-la, allez à la boutique, touchez « J’ai récupéré la commande », puis allez chez le client, touchez « Je suis arrivé chez le client » (GPS obligatoire, à moins de 200 m du client), puis photographiez la commande pour confirmer la livraison. Si la commande a un problème (adresse, montant, client), écrivez au support — l’admin peut annuler la commande ou la réassigner.',
+    courier_vehicle: ar
+      ? 'إذا كانت دراجتك أو سيارتك لا تستطيع السير بأمان، لا تأخذ الطريق. يمكنك إلغاء الطلب (5 إلغاءات كحد أقصى في الأسبوع) أو الكتابة للدعم — يمكن للإدارة تعيين الطلب لمندوب آخر.'
+      : 'Si votre moto, votre voiture ou votre vélo ne peut pas rouler en sécurité, ne prenez pas la route. Vous pouvez annuler la commande (maximum 5 annulations par semaine) ou écrire au support — l’admin peut réassigner la commande à un autre livreur.',
+    courier_customer: ar
+      ? 'اتصل بالزبون على الرقم الموجود في الطلب. إذا لم تستطع الوصول إليه، اكتب للدعم — يمكن للإدارة إلغاء الطلب أو إعطاؤك تعليمات.'
+      : 'Appelez le client au numéro indiqué sur la commande. Si vous ne pouvez pas le joindre, écrivez au support — l’admin peut annuler la commande ou vous donner des instructions.',
+    courier_location: ar
+      ? 'يجب أن يكون GPS الخاص بك مشارَكاً وداخل وهران. فعّل الموقع في الهاتف، ثم شارك موقعك في التطبيق: لبدء العمل يلزم GPS حديث (أقل من 5 دقائق) داخل وهران، ولتأكيد الوصول إلى الزبون يجب أن تكون على بعد أقل من 200 متر منه.'
+      : 'Votre GPS doit être partagé et situé dans Oran. Activez la localisation du téléphone, puis partagez votre position dans l’application : pour passer en ligne il faut un GPS frais (moins de 5 minutes) dans Oran, et pour confirmer l’arrivée chez le client il faut être à moins de 200 m de lui.',
+    courier_shop: ar
+      ? 'إذا كان المحل مغلقاً أو الطلب غير جاهز، انتظر وقت التجهيز الموجود في الطلب (جاهز الآن، 20، 30 أو 40 دقيقة). إذا كان المحل لا يستطيع تجهيز الطلب، اكتب للدعم — يمكن للإدارة إلغاء الطلب.'
+      : 'Si la boutique est fermée ou la commande pas prête, attendez le temps de préparation indiqué sur la commande (prêt maintenant, 20, 30 ou 40 minutes). Si la boutique ne peut pas préparer la commande, écrivez au support — l’admin peut annuler la commande.',
+    shop_courier: ar
+      ? 'بعد قبول الطلب، يبحث الطلب عن مندوب متصل في وهران؛ ويمكن للإدارة أيضاً تعيين أقرب مندوب متصل. إذا لم يكن أي مندوب متصلاً، ينتظر الطلب — اكتب للدعم وستخبرك الإدارة أين وصل البحث.'
+      : 'Une fois la commande approuvée, elle cherche un livreur en ligne dans Oran ; l’admin peut aussi assigner le livreur en ligne le plus proche. Si aucun livreur n’est en ligne, la commande attend — écrivez au support et l’admin vous dira où en est la recherche.',
+    shop_not_ready: ar
+      ? 'وقت التجهيز يُحدَّد عند إنشاء الطلب (جاهز الآن، 20، 30 أو 40 دقيقة) ويراه المندوب. إذا تأخر الطلب أكثر، اكتب للدعم حتى تُعلم الإدارة المندوب.'
+      : 'Le temps de préparation est fixé à la création de la commande (prêt maintenant, 20, 30 ou 40 minutes) et le livreur le voit. Si la commande prend plus de temps, écrivez au support pour que l’admin prévienne le livreur.',
+    shop_customer: ar
+      ? 'اتصل بالزبون على الرقم الموجود في الطلب. إذا لم تستطع الوصول إليه، اكتب للدعم — يمكن للإدارة إلغاء الطلب.'
+      : 'Appelez le client au numéro indiqué sur la commande. Si vous ne pouvez pas le joindre, écrivez au support — l’admin peut annuler la commande.',
+    shop_address: ar
+      ? 'تحقق من عنوان الزبون وبلديته في الطلب. إذا كان العنوان خاطئاً، صحّحه مع الزبون بالهاتف، أو اكتب للدعم حتى تلغي الإدارة الطلب وتُنشئ طلباً جديداً.'
+      : 'Vérifiez l’adresse et la commune du client sur la commande. Si l’adresse est fausse, corrigez-la avec le client par téléphone, ou écrivez au support pour que l’admin annule la commande et que vous en créiez une nouvelle.',
+    shop_amount: ar
+      ? 'سعر التوصيل يحسبه الخادم: 55 دج لكل كم، والحد الأدنى 250 دج، من المسافة الظاهرة. ثمن الأكل هو الذي أدخلته أنت. إذا كان هناك مبلغ خاطئ، اكتب للدعم قبل أن ينطلق المندوب.'
+      : 'Le prix de la livraison est calculé par le serveur : 55 DA par km, minimum 250 DA, à partir de la distance affichée. Le montant de la nourriture est celui que vous avez saisi. Si un montant est faux, écrivez au support avant que le livreur parte.',
+    escalate: ar
+      ? 'ليس لدي جواب لهذه المشكلة. اضغط «الاتصال بوكيل حقيقي» — سيرد عليك وكيل Blancoo قريباً.'
+      : 'Je n’ai pas de réponse pour ce problème. Touchez « Contacter un agent réel » — un agent Blancoo va vous répondre vite.',
+  };
+  const has = (...res) => res.some((re) => re.test(norm));
+  if (role === 'courier') {
+    if (has(/velo|voiture|moto|bike|car|دراجة|سيارة/)) return { reply: R.courier_vehicle, escalate: false };
+    if (has(/client|زبون/)) return { reply: R.courier_customer, escalate: false };
+    if (has(/localisation|gps|موقع/)) return { reply: R.courier_location, escalate: false };
+    if (has(/magasin ferm|boutique ferm|ferme|مغلق/)) return { reply: R.courier_shop, escalate: false };
+    if (has(/pas prete|pas encore prete|غير جاهز/)) return { reply: R.courier_shop, escalate: false };
+    if (has(/commande|طلب/)) return { reply: R.courier_order, escalate: false };
+  } else {
+    if (has(/ou est le livreur|livreur en retard|retard|متاخر|وين.*مندوب|livreur/)) return { reply: R.shop_courier, escalate: false };
+    if (has(/pas encore prete|pas prete|غير جاهز/)) return { reply: R.shop_not_ready, escalate: false };
+    if (has(/injoignable|لا.*يرد|زبون/)) return { reply: R.shop_customer, escalate: false };
+    if (has(/adresse incorrect|عنوان/)) return { reply: R.shop_address, escalate: false };
+    if (has(/montant incorrect|مبلغ/)) return { reply: R.shop_amount, escalate: false };
+    if (has(/commande|طلب|مشكلة/)) return { reply: R.shop_courier, escalate: false };
+  }
+  return { reply: R.escalate, escalate: true };
+}
+
 // CLOSURE 1 — A6: rotate the session token once it is older than half
 // the session lifetime (3.5 days). Rotation keeps the same session ROW
 // (same id), so the CSRF token — derived from the session id — stays
@@ -139,6 +209,25 @@ function notify(db, userId, title, body, orderId = null, kind = '', orderCode = 
   }
   db.prepare('INSERT INTO notifications (id, user_id, title, body, order_id, kind, order_code, created_at) VALUES (?,?,?,?,?,?,?,?)')
     .run(randomId('n_'), userId, title, body, orderId, kind, orderCode, Date.now());
+}
+
+// 21 Dec 2026 (note #21): admin alert on ALL channels. In-app notification
+// + email (Resend, or the log driver in dev/tests) to EVERY active admin +
+// Telegram (skipped + logged when TELEGRAM_BOT_TOKEN / TELEGRAM_ADMIN_CHAT_ID
+// are unset — see src/telegram.js). Mail/Telegram failures are logged and
+// NEVER fail the request that triggered the alert (fail-open, like the
+// verification mail). Events: new shop/courier needing approval, new
+// support ticket, AI-support escalation.
+async function alertAdmins(db, { title, body, orderId = null, kind = '', emailSubject, emailBody, telegramText }) {
+  const admins = db.prepare("SELECT id, email FROM users WHERE role='admin' AND status='active'").all();
+  for (const a of admins) {
+    notify(db, a.id, title, body, orderId, kind);
+    if (emailSubject) {
+      try { await sendMail(a.email, emailSubject, emailBody || body); }
+      catch (e) { console.error('[admin-alert] mail failed:', e.message); }
+    }
+  }
+  if (telegramText) await notifyTelegram(telegramText);
 }
 
 function addEvent(db, orderId, status, note = '', now = Date.now()) {
@@ -345,7 +434,7 @@ export async function handleApi(db, req, res, url) {
       const c = db.prepare("SELECT COUNT(*) AS c FROM users WHERE role='admin'").get().c;
       return json(res, 200, { ok: true, needed: c === 0 });
     }
-    if (p === '/api/communes' && req.method === 'GET') return json(res, 200, { ok: true, communes: ORAN_COMMUNES });
+    if (p === '/api/communes' && req.method === 'GET') return json(res, 200, { ok: true, communes: ORAN_COMMUNES, dairas: ORAN_COMMUNE_DAIRA });
     // Map tile config, served as JS so the admin SPA (a plain <script>, not
     // a module) can read it before any map is built: window.BLANC00_TILES.
     // CARTO needs a free key (CARTO_API_KEY env); without one the maps fall
@@ -383,12 +472,64 @@ export async function handleApi(db, req, res, url) {
       return json(res, 200, { ok: true, message: 'Admin account created. Two-factor authentication is ON: a code will be emailed at each login.' });
     }
 
+    // ---- admin invite acceptance (note #12, public) ----
+    // GET serves the form (plain HTML, no JS — CSP has no inline scripts);
+    // POST creates the admin account. The invitee sets their OWN password
+    // here — the inviter never knows it and the account holder holds it.
+    // The token is single-use, 72 h, stored only as a hash. The new admin
+    // logs in with the same email 2FA as the existing admin (twofa_enabled=1).
+    if (p === '/api/admin-invite/accept' && req.method === 'GET') {
+      const token = String(q.token || '');
+      if (!/^[0-9a-f]{48}$/.test(token)) return htmlPage(res, 400, 'Invitation invalide', 'Ce lien d’invitation est invalide ou déjà utilisé.');
+      const row = db.prepare('SELECT * FROM admin_invites WHERE token_hash=? AND used=0').get(tokenHash(token));
+      if (!row || row.expires_at < Date.now()) return htmlPage(res, 400, 'Invitation expirée', 'Ce lien d’invitation a expiré ou a déjà été utilisé. Demandez à l’administrateur de vous envoyer une nouvelle invitation.');
+      const doc = `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Blancoo — Invitation administrateur</title></head><body style="font-family:sans-serif;max-width:560px;margin:40px auto;padding:0 16px"><h1>Devenir administrateur Blancoo</h1><p>Invitation pour <b>${esc(row.email)}</b>. Choisissez votre nom et votre mot de passe (8 caractères minimum) — c’est vous qui les détenez, personne d’autre ne les connaît.</p><form method="POST" action="/api/admin-invite/accept"><input type="hidden" name="token" value="${esc(token)}"><p><label>Nom complet<br><input name="name" required style="width:100%;padding:8px"></label></p><p><label>Mot de passe (8+ caractères)<br><input name="password" type="password" required minlength="8" style="width:100%;padding:8px"></label></p><p><button type="submit" style="padding:10px 20px">Créer mon compte administrateur</button></p></form></body></html>`;
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(doc) });
+      return res.end(doc);
+    }
+    if (p === '/api/admin-invite/accept' && req.method === 'POST') {
+      // The invite form posts application/x-www-form-urlencoded, not JSON.
+      const raw = await new Promise((resolve, reject) => {
+        const chunks = [];
+        req.on('data', (c) => chunks.push(c));
+        req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        req.on('error', reject);
+      });
+      const form = Object.fromEntries(new URLSearchParams(raw));
+      const token = String(form.token || '');
+      if (!/^[0-9a-f]{48}$/.test(token)) return htmlPage(res, 400, 'Invitation invalide', 'Ce lien d’invitation est invalide ou déjà utilisé.');
+      const row = db.prepare('SELECT * FROM admin_invites WHERE token_hash=? AND used=0').get(tokenHash(token));
+      if (!row || row.expires_at < Date.now()) return htmlPage(res, 400, 'Invitation expirée', 'Ce lien d’invitation a expiré ou a déjà été utilisé. Demandez à l’administrateur de vous envoyer une nouvelle invitation.');
+      const name = cleanStr(form.name || '', 100);
+      const password = String(form.password || '');
+      if (!name || password.length < 8) return htmlPage(res, 400, 'Informations invalides', 'Le nom est requis et le mot de passe doit contenir au moins 8 caractères. Revenez en arrière et réessayez.');
+      if (db.prepare('SELECT 1 FROM users WHERE email=?').get(row.email)) return htmlPage(res, 400, 'Compte existant', 'Un compte existe déjà pour cette adresse e-mail.');
+      const id = randomId('u_');
+      db.prepare('INSERT INTO users (id, role, email, name, phone, password_hash, status, twofa_enabled, created_at) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(id, 'admin', row.email, name, '', hashPassword(password), 'active', 1, Date.now());
+      db.prepare('UPDATE admin_invites SET used=1 WHERE id=?').run(row.id);
+      audit(db, id, 'accept_admin_invite', row.email);
+      return htmlPage(res, 200, 'Compte administrateur créé', 'Votre compte administrateur est créé. Connectez-vous : un code de vérification vous sera envoyé par e-mail à chaque connexion (vérification en deux étapes).');
+    }
+
     // ---- register (merchant / courier only; documents validated BEFORE the account is created) ----
     if (p === '/api/register' && req.method === 'POST') {
       const b = await readBody(req);
       // Hub commune key ('oran', 'el_kerma', ...) -> Railway commune name
       // ('Oran', 'Karma', ...). Same table as blancoo-adapter.js.
-      const COMMUNE_KEY_TO_NAME = { oran: 'Oran', bir_el_djir: 'Bir El Djir', es_senia: 'Es Senia', sidi_chami: 'Sidi Chami', ain_turk: 'Ain Turk', el_kerma: 'Karma', gdyel: 'Gdyel', hassi_bounif: 'Hassi Bounif' };
+      // 21 Dec 2026 (note #23): all 26 communes, same values as
+      // ORAN_COMMUNES in src/util.js.
+      const COMMUNE_KEY_TO_NAME = {
+        oran: 'Oran',
+        bir_el_djir: 'Bir El Djir', hassi_ben_okba: 'Hassi Ben Okba', hassi_bounif: 'Hassi Bounif',
+        es_senia: 'Es Senia', el_kerma: 'Karma', sidi_chami: 'Sidi Chami',
+        ain_turk: 'Ain Turk', el_ancor: 'El Ancor', mers_el_kebir: 'Mers El Kebir', bousfer: 'Bousfer',
+        gdyel: 'Gdyel', ben_freha: 'Ben Freha', hassi_mefsoukh: 'Hassi Mefsoukh',
+        arzew: 'Arzew', sidi_ben_yebka: 'Sidi Ben Yebka',
+        ain_bia: 'Ain Bia', bethioua: 'Bethioua', marsa_el_hadjadj: 'Marsa El Hadjadj',
+        ain_el_kerma: 'Ain El Kerma', boutlelis: 'Boutlelis', misserghin: 'Misserghin',
+        boufatis: 'Boufatis', el_braya: 'El Braya', oued_tlelat: 'Oued Tlelat', tafraoui: 'Tafraoui',
+      };
       const communeName = (k) => COMMUNE_KEY_TO_NAME[k] || k;
       if (sourceBlocked(db, source)) return err(res, 429, 'SOURCE_BLOCKED', 'Too many attempts from this network. Try again in 15 minutes.');
       if (captchaRequired(db, source) && !verifyCaptcha(db, b.captchaId, b.captchaAnswer, source)) {
@@ -483,8 +624,16 @@ export async function handleApi(db, req, res, url) {
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       audit(db, userId, 'register', email, b.role);
-      const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
-      for (const a of admins) notify(db, a.id, 'New registration', `${b.role === 'merchant' ? 'Shop' : 'Courier'} ${b.name} is waiting for approval`, null, 'support_new');
+      // 21 Dec 2026 (note #21): a new shop/courier waiting for approval
+      // alerts the admin on every channel (in-app + email + Telegram).
+      await alertAdmins(db, {
+        title: 'New registration',
+        body: `${b.role === 'merchant' ? 'Shop' : 'Courier'} ${b.name} is waiting for approval`,
+        kind: 'support_new',
+        emailSubject: `Blancoo — ${b.role === 'merchant' ? 'nouvelle boutique' : 'nouveau livreur'} en attente`,
+        emailBody: `${b.role === 'merchant' ? 'Une nouvelle boutique' : 'Un nouveau livreur'} attend votre approbation :\n${b.name} (${email})\nOuvrez l’administration Blancoo pour accepter ou refuser.`,
+        telegramText: `Blancoo — ${b.role === 'merchant' ? 'nouvelle boutique' : 'nouveau livreur'} en attente : ${b.name} (${email})`,
+      });
       // CLOSURE 1 — A7: verification mail. Fail-open (see helper): a
       // mail failure never fails registration.
       await sendVerificationEmail(db, { id: userId, email });
@@ -721,8 +870,17 @@ export async function handleApi(db, req, res, url) {
         .run(id, me.id, me.role, cleanStr(b.kind || 'other', 50), b.orderId || null, cleanStr(b.subject || b.message || 'Support', 200), Date.now());
       if (b.message) db.prepare('INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_role, body, at) VALUES (?,?,?,?,?,?)')
         .run(randomId('tm_'), id, me.id, me.role, cleanStr(b.message, 2000), Date.now());
-      const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
-      for (const a of admins) notify(db, a.id, 'New support ticket', `${me.name}: ${cleanStr(b.subject || b.kind || '', 100)}`, b.orderId || null, 'support_new');
+      // 21 Dec 2026 (note #21): a support request alerts the admin on
+      // every channel (in-app + email + Telegram) so the reply is fast.
+      await alertAdmins(db, {
+        title: 'New support ticket',
+        body: `${me.name}: ${cleanStr(b.subject || b.kind || '', 100)}`,
+        orderId: b.orderId || null,
+        kind: 'support_new',
+        emailSubject: `Blancoo — demande de support (${me.role === 'merchant' ? 'boutique' : me.role === 'courier' ? 'livreur' : me.role})`,
+        emailBody: `${me.name} (${me.email}) demande de l’aide :\n${cleanStr(b.subject || b.kind || '', 200)}\n${cleanStr(b.message || '', 500)}\nOuvrez l’administration Blancoo pour répondre.`,
+        telegramText: `Blancoo — support : ${me.name} (${me.role}) — ${cleanStr(b.subject || b.kind || '', 100)}`,
+      });
       return json(res, 200, { ok: true, id });
     }
     if (p.match(/^\/api\/support\/tickets\/[^/]+\/messages$/) && req.method === 'GET') {
@@ -754,6 +912,42 @@ export async function handleApi(db, req, res, url) {
       db.prepare("UPDATE tickets SET status='closed' WHERE id=?").run(id);
       audit(db, me.id, 'close_ticket', t.subject || id, me.role);
       return json(res, 200, { ok: true });
+    }
+
+    // 21 Dec 2026 (note #19): AI support chatbot — the endpoint the
+    // merchant app already calls (POST /api/support/chat, role + problem +
+    // message) and the courier app calls via its adapter. Rule-based
+    // replies only (see supportChatReply above) — never invented. The
+    // conversation is stored as a ticket + messages so the admin can see
+    // it and reply: an escalated chat stays OPEN and alerts the admin on
+    // every channel (note #21); an answered chat is stored CLOSED.
+    if (p === '/api/support/chat' && req.method === 'POST') {
+      const b = await readBody(req);
+      const role = me.role === 'courier' ? 'courier' : me.role === 'merchant' ? 'shop'
+        : (b.role === 'courier' ? 'courier' : 'shop');
+      const problem = cleanStr(b.problem || '', 200);
+      const message = cleanStr(b.message || '', 2000);
+      if (!problem && !message) return err(res, 400, 'INVALID_INPUT', 'Describe the problem');
+      const { reply, escalate } = supportChatReply(role, problem, message);
+      const ticketId = randomId('tk_');
+      db.prepare('INSERT INTO tickets (id, user_id, role, kind, order_id, subject, status, created_at) VALUES (?,?,?,?,?,?,?,?)')
+        .run(ticketId, me.id, me.role, 'ai_chat', b.orderId || null, problem || 'Support', escalate ? 'open' : 'closed', Date.now());
+      if (message) db.prepare('INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_role, body, at) VALUES (?,?,?,?,?,?)')
+        .run(randomId('tm_'), ticketId, me.id, me.role, message, Date.now());
+      db.prepare('INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_role, body, at) VALUES (?,?,?,?,?,?)')
+        .run(randomId('tm_'), ticketId, me.id, 'assistant', reply, Date.now());
+      if (escalate) {
+        await alertAdmins(db, {
+          title: 'Support escalation',
+          body: `${me.name} needs a real agent: ${problem || message}`,
+          orderId: b.orderId || null,
+          kind: 'support_new',
+          emailSubject: 'Blancoo — un client demande un agent réel',
+          emailBody: `${me.name} (${me.email}, ${role === 'courier' ? 'livreur' : 'boutique'}) demande un agent réel :\n${problem}\n${message}\nOuvrez l’administration Blancoo pour répondre.`,
+          telegramText: `Blancoo — support : ${me.name} demande un agent réel — ${problem || message}`,
+        });
+      }
+      return json(res, 200, { ok: true, reply, escalate, ticket_id: ticketId });
     }
 
     // ================= MERCHANT =================
@@ -1149,7 +1343,13 @@ export async function handleApi(db, req, res, url) {
       if (p === '/api/admin/orders' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
         let rows, where = '1=1', args = [];
-        if (q.status) { where = 'status=?'; args = [q.status]; }
+        // 21 Dec 2026 (note #8): the orders section is split in two —
+        // scope=shop (all shop orders, the default) and scope=courier
+        // (orders with a courier assigned — the courier side).
+        const clauses = [];
+        if (q.scope === 'courier') clauses.push('courier_id IS NOT NULL');
+        if (q.status) { clauses.push('status=?'); args = [q.status]; }
+        if (clauses.length) where = clauses.join(' AND ');
         // PHASE 13 A4: escape LIKE wildcards in the search term (see
         // escapeLike above) so q=% cannot match every row.
         if (q.search) { where += " AND (customer_phone LIKE ? ESCAPE '\\' OR CAST(number AS TEXT) LIKE ? ESCAPE '\\')"; args.push('%' + escapeLike(q.search) + '%', '%' + escapeLike(q.search) + '%'); }
@@ -1322,6 +1522,54 @@ export async function handleApi(db, req, res, url) {
         audit(db, me.id, 'admin_cancel_order', '#' + o.number, reason);
         return json(res, 200, { ok: true });
       }
+      // 21 Dec 2026 (note #8): admin DELETE. Only a terminal order
+      // (cancelled, rejected) or one that never started (pending_admin)
+      // can be deleted — an active order must be cancelled first. The row
+      // is removed entirely (events, declines, notifications, ticket
+      // links), so the next poll of the courier app and the shop app no
+      // longer returns it: the order disappears from both apps
+      // automatically. A cancelled (not deleted) order stays visible in
+      // both apps with status 'cancelled' — the apps render that state
+      // in their history, so it is already out of the active view.
+      if (p.match(/^\/api\/admin\/orders\/[^/]+\/delete$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+        if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
+        if (!['pending_admin', 'rejected', 'cancelled'].includes(o.status)) {
+          return err(res, 400, 'CANNOT_DELETE', 'Cancel this order first — only cancelled, rejected or pending orders can be deleted');
+        }
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          db.prepare('UPDATE tickets SET order_id=NULL WHERE order_id=?').run(id);
+          db.prepare('DELETE FROM order_events WHERE order_id=?').run(id);
+          db.prepare('DELETE FROM declines WHERE order_id=?').run(id);
+          db.prepare('DELETE FROM notifications WHERE order_id=?').run(id);
+          db.prepare('DELETE FROM orders WHERE id=?').run(id);
+          db.exec('COMMIT');
+        } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+        audit(db, me.id, 'admin_delete_order', '#' + o.number, o.status);
+        return json(res, 200, { ok: true });
+      }
+      // 21 Dec 2026 (note #10): "تفاصيل المبلغ" — the money breakdown of
+      // one order, from RECORDED data only. Shop price = food_amount (the
+      // price of the goods); delivery price = delivery_amount (the
+      // courier's fee, 55 DZD/km, min 250 DZD); our profit = kept_blancoo
+      // from the settlement ledger (what Blancoo actually kept so far —
+      // recorded only when the admin books a keep_fee op in Finance, so
+      // it is 0 until then; the delivery fee is what Blancoo keeps in
+      // full once settled). No profit split is invented.
+      if (p.match(/^\/api\/admin\/orders\/[^/]+\/money$/) && req.method === 'GET') {
+        const id = p.split('/')[4];
+        const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+        if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
+        const st = db.prepare('SELECT * FROM settlements WHERE order_id=?').get(id);
+        return json(res, 200, {
+          ok: true, order_number: '#' + o.number, status: o.status,
+          food_amount: o.food_amount, delivery_amount: o.delivery_amount, total_amount: o.total_amount,
+          kept_blancoo: st ? st.kept_blancoo : 0, paid_to_shop: st ? st.paid_to_shop : 0,
+          settlement_status: st ? st.status : null, settlement_id: st ? st.id : null,
+        });
+      }
       if (p === '/api/admin/accounts' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
         let rows;
@@ -1365,6 +1613,104 @@ export async function handleApi(db, req, res, url) {
         // with a quote broke out of the quoted JS string = stored XSS in
         // the admin's browser). The UI renders it with esc() in HTML.
         return json(res, 200, { ok: true, name: u.name, documents: docs.map(d => ({ kind: d.kind, url: '/api/files/' + d.path, created_at: d.created_at })) });
+      }
+      // 21 Dec 2026 (note #11): "الوثائق" — the admin DOCUMENTS section,
+      // split in two: courier documents and shop documents. Couriers: the
+      // 9 verification photos saved at registration (courier_documents,
+      // served by /api/files/:name). Shops: the commercial-register
+      // document + the shop photo (façade/logo) saved in shops.
+      if (p === '/api/admin/documents' && req.method === 'GET') {
+        const role = q.role || 'all';
+        const out = { ok: true, couriers: [], shops: [] };
+        if (role === 'all' || role === 'courier') {
+          const rows = db.prepare(`SELECT c.id AS courier_id, c.user_id, u.name, u.email, c.phone, c.status,
+            d.kind, d.path, d.created_at AS doc_at
+            FROM couriers c JOIN users u ON u.id=c.user_id
+            LEFT JOIN courier_documents d ON d.courier_id=c.id
+            ORDER BY u.created_at DESC, d.created_at`).all();
+          const byId = new Map();
+          for (const r of rows) {
+            if (!byId.has(r.courier_id)) byId.set(r.courier_id, { courier_id: r.courier_id, user_id: r.user_id, name: r.name, email: r.email, phone: r.phone, status: r.status, documents: [] });
+            if (r.kind) byId.get(r.courier_id).documents.push({ kind: r.kind, url: '/api/files/' + r.path, created_at: r.doc_at });
+          }
+          out.couriers = [...byId.values()];
+        }
+        if (role === 'all' || role === 'shop') {
+          out.shops = db.prepare(`SELECT s.id AS shop_id, s.user_id, s.shop_name, s.trade_name, s.phone, s.commune, s.status,
+            s.register_document, s.logo_url, u.name, u.email
+            FROM shops s JOIN users u ON u.id=s.user_id ORDER BY u.created_at DESC`).all()
+            .map(s => ({
+              shop_id: s.shop_id, user_id: s.user_id, shop_name: s.shop_name, trade_name: s.trade_name,
+              phone: s.phone, commune: s.commune, status: s.status, name: s.name, email: s.email,
+              register_document_url: s.register_document ? '/api/files/' + s.register_document : null,
+              logo_url: s.logo_url ? '/api/files/' + s.logo_url : null,
+            }));
+        }
+        return json(res, 200, out);
+      }
+      // 21 Dec 2026 (note #19): admin support threads — every support
+      // ticket (human tickets + AI chats) with the user, the last message
+      // and the message count, so the admin can reply fast. Replying
+      // reopens the thread and notifies the owner.
+      if (p === '/api/admin/support' && req.method === 'GET') {
+        const { page, limit, offset } = pageOf(q);
+        const rows = db.prepare(`SELECT t.*, u.name AS user_name, u.email AS user_email,
+          (SELECT COUNT(*) FROM ticket_messages m WHERE m.ticket_id=t.id) AS messages_count,
+          (SELECT body FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY at DESC LIMIT 1) AS last_message,
+          (SELECT at FROM ticket_messages m WHERE m.ticket_id=t.id ORDER BY at DESC LIMIT 1) AS last_at
+          FROM tickets t JOIN users u ON u.id=t.user_id ORDER BY t.created_at DESC LIMIT ? OFFSET ?`).all(limit, offset);
+        const total = db.prepare('SELECT COUNT(*) AS c FROM tickets').get().c;
+        return json(res, 200, { ok: true, page, total, items: rows });
+      }
+      if (p.match(/^\/api\/admin\/support\/[^/]+\/reply$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const b = await readBody(req);
+        const t = db.prepare('SELECT * FROM tickets WHERE id=?').get(id);
+        if (!t) return err(res, 404, 'NOT_FOUND', 'Ticket not found');
+        if (!b.body) return err(res, 400, 'INVALID_INPUT', 'Message is empty');
+        db.prepare('INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_role, body, at) VALUES (?,?,?,?,?,?)')
+          .run(randomId('tm_'), id, me.id, 'admin', cleanStr(b.body, 2000), Date.now());
+        db.prepare("UPDATE tickets SET status='open' WHERE id=?").run(id);
+        notify(db, t.user_id, 'Support reply', cleanStr(b.body, 100), t.order_id, 'support_reply');
+        audit(db, me.id, 'reply_support', t.subject || id, 'admin');
+        return json(res, 200, { ok: true });
+      }
+      // 21 Dec 2026 (note #12): invite another admin. The admin creates
+      // an invite (email via Resend, or the log driver in dev); the
+      // invitee opens the link and sets their OWN password (see the
+      // public /api/admin-invite/accept routes above). The invite is
+      // single-use, 72 h, stored only as a hash. The link is also
+      // returned so the admin can share it by hand if the mail fails.
+      if (p === '/api/admin/invites' && req.method === 'POST') {
+        const b = await readBody(req);
+        const email = (b.email || '').toLowerCase();
+        if (!isEmail(email)) return err(res, 400, 'INVALID_INPUT', 'A valid email is required');
+        if (db.prepare('SELECT 1 FROM users WHERE email=?').get(email)) return err(res, 409, 'EMAIL_TAKEN', 'This email already has an account');
+        const existing = db.prepare('SELECT * FROM admin_invites WHERE email=? AND used=0 AND expires_at>?').get(email, Date.now());
+        if (existing) return err(res, 409, 'INVITE_EXISTS', 'An invite for this email is already waiting');
+        const token = randomBytes(24).toString('hex');
+        const id = randomId('iv_');
+        db.prepare('INSERT INTO admin_invites (id, email, token_hash, expires_at, invited_by, created_at) VALUES (?,?,?,?,?,?)')
+          .run(id, email, tokenHash(token), Date.now() + 72 * 3600 * 1000, me.id, Date.now());
+        const link = `${config.baseUrl.replace(/\/$/, '')}/api/admin-invite/accept?token=${token}`;
+        try {
+          await sendMail(email, 'Blancoo — invitation administrateur',
+            `Bonjour,\n${me.name} vous invite à devenir administrateur Blancoo.\nOuvrez ce lien pour créer votre compte (vous choisirez votre propre mot de passe) :\n${link}\nLe lien expire dans 72 heures. Si vous n’attendiez pas cette invitation, ignorez ce message.`);
+        } catch (e) { console.error('[admin-invite] mail failed:', e.message); }
+        audit(db, me.id, 'invite_admin', email);
+        return json(res, 200, { ok: true, id, email, link, expires_at: Date.now() + 72 * 3600 * 1000 });
+      }
+      if (p === '/api/admin/invites' && req.method === 'GET') {
+        const rows = db.prepare('SELECT id, email, expires_at, used, invited_by, created_at FROM admin_invites ORDER BY created_at DESC LIMIT 50').all();
+        return json(res, 200, { ok: true, items: rows });
+      }
+      if (p.match(/^\/api\/admin\/invites\/[^/]+\/revoke$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const row = db.prepare('SELECT * FROM admin_invites WHERE id=?').get(id);
+        if (!row) return err(res, 404, 'NOT_FOUND', 'Invite not found');
+        db.prepare('UPDATE admin_invites SET used=1 WHERE id=?').run(id);
+        audit(db, me.id, 'revoke_admin_invite', row.email);
+        return json(res, 200, { ok: true });
       }
       if (p === '/api/admin/map' && req.method === 'GET') {
         const couriers = db.prepare("SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.status='approved'").all();

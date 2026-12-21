@@ -33,6 +33,11 @@ export const config = {
   // OpenStreetMap tiles. The key is a public client-side basemap key — it
   // is served to the browser inside the tile URL, never treated as a secret.
   cartoApiKey: process.env.CARTO_API_KEY || '',
+  // Telegram admin notifications (note #21): a bot token from @BotFather
+  // and the admin's chat id. When either is unset, Telegram alerts are
+  // skipped (logged) — email + in-app notifications still fire.
+  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  telegramAdminChatId: process.env.TELEGRAM_ADMIN_CHAT_ID || '',
 };
 
 // ---- password hashing: scrypt (Node built-in, stronger than SHA-256 x N) ----
@@ -152,7 +157,42 @@ export function esc(s) {
 }
 
 // ---- Oran communes (launch scope: Oran only) ----
-export const ORAN_COMMUNES = ['Oran', 'Bir El Djir', 'Es Senia', 'Sidi Chami', 'Ain Turk', 'Karma', 'Gdyel', 'Hassi Bounif'];
+// 21 Dec 2026 (note #23): ALL 26 communes of Oran wilaya (9 daïras).
+// Values MUST match the merchant adapter's COMMUNE_KEY_TO_RAILWAY values
+// exactly (blancoo-merchant/blancoo-adapter.js) — the apps send those
+// names, the server validates against this list. Old list had only 8.
+export const ORAN_COMMUNES = [
+  // Daïra Oran
+  'Oran',
+  // Daïra Bir El Djir
+  'Bir El Djir', 'Hassi Ben Okba', 'Hassi Bounif',
+  // Daïra Es Sénia
+  'Es Senia', 'Karma', 'Sidi Chami',
+  // Daïra Aïn El Turk
+  'Ain Turk', 'El Ancor', 'Mers El Kebir', 'Bousfer',
+  // Daïra Gdyel
+  'Gdyel', 'Ben Freha', 'Hassi Mefsoukh',
+  // Daïra Arzew
+  'Arzew', 'Sidi Ben Yebka',
+  // Daïra Bethioua
+  'Ain Bia', 'Bethioua', 'Marsa El Hadjadj',
+  // Daïra Boutlélis
+  'Ain El Kerma', 'Boutlelis', 'Misserghin',
+  // Daïra Oued Tlélat
+  'Boufatis', 'El Braya', 'Oued Tlelat', 'Tafraoui',
+];
+// Commune -> daïra (same 26, wilaya 31). Served by GET /api/communes.
+export const ORAN_COMMUNE_DAIRA = {
+  'Oran': 'Oran',
+  'Bir El Djir': 'Bir El Djir', 'Hassi Ben Okba': 'Bir El Djir', 'Hassi Bounif': 'Bir El Djir',
+  'Es Senia': 'Es Sénia', 'Karma': 'Es Sénia', 'Sidi Chami': 'Es Sénia',
+  'Ain Turk': 'Aïn El Turk', 'El Ancor': 'Aïn El Turk', 'Mers El Kebir': 'Aïn El Turk', 'Bousfer': 'Aïn El Turk',
+  'Gdyel': 'Gdyel', 'Ben Freha': 'Gdyel', 'Hassi Mefsoukh': 'Gdyel',
+  'Arzew': 'Arzew', 'Sidi Ben Yebka': 'Arzew',
+  'Ain Bia': 'Bethioua', 'Bethioua': 'Bethioua', 'Marsa El Hadjadj': 'Bethioua',
+  'Ain El Kerma': 'Boutlélis', 'Boutlelis': 'Boutlélis', 'Misserghin': 'Boutlélis',
+  'Boufatis': 'Oued Tlélat', 'El Braya': 'Oued Tlélat', 'Oued Tlelat': 'Oued Tlélat', 'Tafraoui': 'Oued Tlélat',
+};
 // Rough bounding box of Oran wilaya — GPS outside it is rejected (Oran only)
 export const ORAN_BBOX = { latMin: 35.55, latMax: 35.85, lngMin: -0.85, lngMax: -0.35 };
 export function inOran(lat, lng) {
