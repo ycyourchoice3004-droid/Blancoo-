@@ -117,6 +117,15 @@ const T = {
     noShopAlerts: 'لا تنبيهات من المحلات الآن', noCourierAlerts: 'لا تنبيهات من المندوبين الآن',
     fromMerchant: 'من محل', fromCourier: 'من مندوب', inboxTitle: 'الإشعارات الواردة',
     rabbitAlt: 'أرنب Blancoo',
+    // NOTES 21 DEC 2026 — admin map (#6/#9): richer courier popup + route
+    contactInfo: 'معلومات الاتصال', doingNow: 'ماذا يفعل الآن', noCurrentOrder: 'لا يوجد طلب حالي',
+    orderStages: 'مراحل الطلب', stagePending: 'لم يتم بعد', declinedByCourier: 'رفضه المندوب',
+    routeTitle: 'مسار الطلب', showRoute: 'عرض المسار على الخريطة', closeViewMap: 'إغلاق وعرض الخريطة',
+    routeOnMap: 'المسار مرسوم على الخريطة — أغلق هذه النافذة لرؤيته',
+    routeRoad: 'مسار الطريق (OSRM)', routeDirect: 'مسار مباشر — خدمة الطرق غير متوفرة، الخطوط مستقيمة بين النقاط',
+    routeNoPoints: 'لا يمكن رسم المسار — موقع ناقص',
+    shopPosition: 'موقع المحل', customerPosition: 'موقع الزبون', courierPosition: 'موقع المندوب',
+    positionMissing: 'الموقع غير مسجّل بعد', clearRoute: 'مسح المسار',
     st_pending_admin: 'جديد', st_searching: 'جاه طلب', st_assigned: 'تم تعيين مندوب',
     st_arrived_shop: 'عند المحل', st_picked_up: 'استُلم', st_arrived_customer: 'عند الزبون',
     st_delivered: 'تم التسليم', st_rejected: 'رفضته الإدارة', st_cancelled: 'ملغى',
@@ -233,6 +242,15 @@ const T = {
     noShopAlerts: 'Aucune alerte des commerces', noCourierAlerts: 'Aucune alerte des livreurs',
     fromMerchant: 'De la boutique', fromCourier: 'Du livreur', inboxTitle: 'Notifications reçues',
     rabbitAlt: 'Lapin Blancoo',
+    // NOTES 21 DEC 2026 — admin map (#6/#9): richer courier popup + route
+    contactInfo: 'Coordonnées', doingNow: 'En ce moment', noCurrentOrder: 'Aucune commande en cours',
+    orderStages: 'Étapes de la commande', stagePending: 'Pas encore', declinedByCourier: 'Refusée par le livreur',
+    routeTitle: 'Itinéraire de la commande', showRoute: 'Voir l’itinéraire sur la carte', closeViewMap: 'Fermer et voir la carte',
+    routeOnMap: 'Itinéraire tracé sur la carte — fermez cette fenêtre pour le voir',
+    routeRoad: 'Itinéraire routier (OSRM)', routeDirect: 'Itinéraire direct — service routier indisponible, lignes droites entre les points',
+    routeNoPoints: 'Impossible de tracer l’itinéraire — position manquante',
+    shopPosition: 'Position de la boutique', customerPosition: 'Position du client', courierPosition: 'Position du livreur',
+    positionMissing: 'Position non enregistrée', clearRoute: 'Effacer l’itinéraire',
     st_pending_admin: 'Nouvelle', st_searching: 'Recherche livreur', st_assigned: 'Livreur assigné',
     st_arrived_shop: 'Chez la boutique', st_picked_up: 'Récupérée', st_arrived_customer: 'Chez le client',
     st_delivered: 'Livrée', st_rejected: 'Refusée par l’admin', st_cancelled: 'Annulée',
@@ -1081,10 +1099,51 @@ let CURRENT_MAP = null;
 const MAP_MARKERS = {};
 const COURIER_COLOR_HEX = { green: '#0e9f6e', blue: '#2563eb', amber: '#d97706', grey: '#9ca3af' };
 const vehicleLabel = (v) => ({ motorbike: t('motorbike'), car: t('car'), bicycle: t('bicycle') })[v] || v || '—';
+// NOTES 21 DEC 2026 (#6/#9): route courier -> shop -> customer on the admin
+// map. Geometry comes from the server (GET /api/admin/route): a real road
+// route from the free OSRM demo server (kind 'road'), or straight segments
+// through the same real points when OSRM is unreachable (kind 'direct').
+// Points that do not exist are skipped and named in the popup — never
+// guessed. The layer is cleared when the map is rebuilt or another
+// courier is opened, so a stale route never lingers.
+let ROUTE_LAYER = null;
+function clearRoute() {
+  if (ROUTE_LAYER && CURRENT_MAP) { try { CURRENT_MAP.removeLayer(ROUTE_LAYER); } catch {} }
+  ROUTE_LAYER = null;
+}
+async function drawCourierRoute(c) {
+  clearRoute();
+  const o = c.current_order;
+  if (!o || !CURRENT_MAP || c.lat == null) return null;
+  const pts = [{ lat: c.lat, lng: c.lng, kind: 'courier' }];
+  const shopPt = o.shop && o.shop.lat != null && o.shop.lng != null
+    ? { lat: o.shop.lat, lng: o.shop.lng, kind: 'shop' }
+    : (o.pickup && o.pickup.lat != null && o.pickup.lng != null ? { lat: o.pickup.lat, lng: o.pickup.lng, kind: 'shop' } : null);
+  if (shopPt) pts.push(shopPt);
+  if (o.customer && o.customer.lat != null && o.customer.lng != null) pts.push({ lat: o.customer.lat, lng: o.customer.lng, kind: 'customer' });
+  if (pts.length < 2) return null;
+  let coords = pts.map(p => [p.lat, p.lng]);
+  let kind = 'direct';
+  try {
+    const r = await api('/api/admin/route?points=' + pts.map(p => `${p.lat},${p.lng}`).join(';'));
+    if (r && Array.isArray(r.coordinates) && r.coordinates.length >= 2) { coords = r.coordinates; kind = r.kind === 'road' ? 'road' : 'direct'; }
+  } catch { /* straight segments through the same real points */ }
+  const group = L.layerGroup();
+  L.polyline(coords, { color: '#2563eb', weight: 4, opacity: 0.9 }).addTo(group);
+  for (const p of pts.slice(1)) {
+    L.marker([p.lat, p.lng], { icon: L.divIcon({ html: `<span class="map-pin ${p.kind}">${p.kind === 'shop' ? '🏪' : '📍'}</span>`, className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(group);
+  }
+  group.addTo(CURRENT_MAP);
+  ROUTE_LAYER = group;
+  CURRENT_MAP.fitBounds(L.latLngBounds(coords), { padding: [40, 40] });
+  return { kind, missingShop: !shopPt };
+}
+window.mapCloseViewRoute = () => { closeModal(); };
 const mapLegend = (kind) => kind === 'couriers'
   ? `<p class="muted map-legend"><span><span class="dot" style="background:#0e9f6e"></span>${t('st_green')}</span><span><span class="dot" style="background:#2563eb"></span>${t('st_blue')}</span><span><span class="dot" style="background:#d97706"></span>${t('st_amber')}</span><span><span class="dot" style="background:#9ca3af"></span>${t('st_grey')}</span></p>`
   : `<p class="muted map-legend"><span>🏪 ${t('st_approved')}</span></p>`;
 async function adminMapCouriers() {
+  clearRoute();
   const d = await api('/api/admin/map');
   MAP_DATA = d;
   const withGps = d.couriers.filter(c => c.lat != null);
@@ -1103,13 +1162,14 @@ async function adminMapCouriers() {
   if (m) {
     for (const c of list) {
       const color = COURIER_COLOR_HEX[c.color] || '#9ca3af';
-      const mk = L.circleMarker([c.lat, c.lng], { color: '#fff', weight: 2, fillColor: color, fillOpacity: 0.95, radius: 9 }).addTo(m);
+      const mk = L.marker([c.lat, c.lng], { icon: L.divIcon({ html: `<span class="map-pin courier" style="--pin:${color}">🛵</span>`, className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(m);
       mk.on('click', () => mapCourierPopup(c.id));
       MAP_MARKERS['courier:' + c.id] = mk;
     }
   }
 }
 async function adminMapShops() {
+  clearRoute();
   const d = await api('/api/admin/map');
   MAP_DATA = d;
   const withGps = d.shops.filter(s => s.lat != null);
@@ -1128,35 +1188,80 @@ async function adminMapShops() {
   CURRENT_MAP = m;
   if (m) {
     for (const s of list) {
-      const mk = L.marker([s.lat, s.lng], { icon: L.divIcon({ html: '🏪', className: '', iconSize: [24, 24] }) }).addTo(m).bindPopup(`<b>${esc(s.trade_name)}</b><br>${esc(s.commune)}`);
+      const mk = L.marker([s.lat, s.lng], { icon: L.divIcon({ html: '<span class="map-pin shop">🏪</span>', className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(m).bindPopup(`<b>${esc(s.trade_name)}</b><br>${esc(s.commune)}`);
       MAP_MARKERS['shop:' + s.id] = mk;
     }
   }
 }
 // ADMIN FEATURES-1: courier click → MODAL POPUP (the owner remembers a
 // popup, not the full page the model opens). Same .modal pattern as the
-// model's shop modal. Shows only what /api/admin/map really returns:
-// name, phone, vehicle, status, current order (+ its commune), GPS and
-// its age. The endpoint has NO distance/time/amounts and NO courier
-// commune, so none is shown. The full view the admin already has is the
-// couriers accounts list (there is no per-courier detail page in the real
-// admin) — the foot button goes there.
+// model's shop modal.
+// NOTES 21 DEC 2026 (#9): the popup now shows the FULL picture from
+// /api/admin/map — contact info, what the courier is doing now, the order
+// stage timeline (assigned → arrived at shop → picked up → arrived at
+// customer → delivered, with times), whether she declined this order, and
+// the three route points (courier / shop / customer). The route itself is
+// drawn on the map behind the modal (drawCourierRoute: road via OSRM or
+// straight segments); the foot button closes the modal so the admin sees
+// it. A missing position is shown as "not saved yet" — never guessed.
+// The full view the admin already has is the couriers accounts list
+// (there is no per-courier detail page in the real admin) — the foot
+// button goes there.
 window.mapCourierPopup = (id) => {
   const c = (MAP_DATA.couriers || []).find(x => String(x.id) === String(id));
   if (!c) return;
+  const o = c.current_order || null;
+  const fmtTime = (at) => at ? new Date(at).toLocaleTimeString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR', { hour: '2-digit', minute: '2-digit' }) : null;
+  const pos = (lat, lng) => (lat != null && lng != null)
+    ? `<span dir="ltr" class="num">${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}</span>`
+    : `<span class="muted">${esc(t('positionMissing'))}</span>`;
+  const stages = ['assigned', 'arrived_shop', 'picked_up', 'arrived_customer', 'delivered'];
+  const stageRows = o ? stages.map(s => {
+    const at = o.stage_at && o.stage_at[s];
+    return `<li class="${at ? 'done' : ''}"><span aria-hidden="true">${at ? '✓' : '○'}</span> ${esc(t('st_' + s))}${at ? ` — <span dir="ltr" class="num">${fmtTime(at)}</span>` : ` — ${esc(t('stagePending'))}`}</li>`;
+  }).join('') : '';
+  const shopPos = o ? (o.shop && o.shop.lat != null ? pos(o.shop.lat, o.shop.lng) : pos(o.pickup.lat, o.pickup.lng)) : '';
   openModal(modalHead(c.name, t('couriers')) +
   `<div class="modal-body"><div style="margin-bottom:12px">${pill(c.color)}</div>
+  <h4>${esc(t('contactInfo'))}</h4>
   <dl class="kv">
     <dt>${t('phone')}</dt><dd><a href="tel:${esc(c.phone)}">${esc(c.phone)}</a></dd>
+    ${c.email ? `<dt>${t('email')}</dt><dd><a href="mailto:${esc(c.email)}">${esc(c.email)}</a></dd>` : ''}
     <dt>${t('vehicle')}</dt><dd>${esc(vehicleLabel(c.vehicle))}</dd>
     <dt>${t('status')}</dt><dd>${esc(t('st_' + c.color))}</dd>
-    <dt>${t('currentOrder')}</dt><dd>${c.current_order ? `${esc(c.current_order.number)} — ${pill(c.current_order.status)}${c.current_order.commune ? ` · ${esc(c.current_order.commune)}` : ''}` : '—'}</dd>
-    <dt>GPS</dt><dd><span dir="ltr">${esc(c.lat)}, ${esc(c.lng)}</span></dd>
+    <dt>GPS</dt><dd>${pos(c.lat, c.lng)}</dd>
     <dt>${t('gpsAge')}</dt><dd>${c.gps_age_sec ?? '—'} s</dd>
-  </dl></div>
+  </dl>
+  <h4>${esc(t('doingNow'))}</h4>
+  ${o ? `<p><b>${esc(o.number)}</b> — ${pill(o.status)}${o.commune ? ` · ${esc(o.commune)}` : ''}</p>
+  ${o.declined ? `<p class="error">${esc(t('declinedByCourier'))}</p>` : ''}
+  <h4>${esc(t('orderStages'))}</h4>
+  <ul class="stage-list">${stageRows}</ul>`
+  : `<p class="muted">${esc(t('noCurrentOrder'))}</p>`}
+  ${o ? `<h4>${esc(t('routeTitle'))}</h4>
+  <dl class="kv">
+    <dt>${t('courierPosition')}</dt><dd>${pos(c.lat, c.lng)}</dd>
+    <dt>${t('shopPosition')}</dt><dd>${o.shop ? `${esc(o.shop.trade_name || o.shop.name || '')}${o.shop.commune ? ` · ${esc(o.shop.commune)}` : ''}<br>` : ''}${shopPos}</dd>
+    <dt>${t('customerPosition')}</dt><dd>${esc(o.customer.name || '')}${o.customer.surname ? ` ${esc(o.customer.surname)}` : ''}${o.customer.commune ? ` · ${esc(o.customer.commune)}` : ''}<br>${pos(o.customer.lat, o.customer.lng)}</dd>
+  </dl>
+  <p id="route-note" class="muted">${esc(t('showRoute'))}…</p>` : ''}
+  </div>
   <div class="modal-foot"><a class="btn" href="tel:${esc(c.phone)}">${t('call')}</a>
+  ${o ? `<button type="button" class="btn" ${act('mapCloseViewRoute')}>${t('closeViewMap')}</button>` : ''}
   <button type="button" class="btn ghost" ${act('mapCourierFull')}>${t('viewFullDetails')}</button>
   <button type="button" class="btn ghost" ${act('closeModal')}>${t('close')}</button></div>`);
+  // Draw the route behind the modal, then name its kind in the note.
+  if (o) {
+    drawCourierRoute(c).then(res => {
+      const el = document.getElementById('route-note');
+      if (!el) return;
+      if (!res) { el.textContent = t('routeNoPoints'); return; }
+      el.textContent = (res.kind === 'road' ? t('routeRoad') : t('routeDirect')) + ' — ' + t('routeOnMap');
+    }).catch(() => {
+      const el = document.getElementById('route-note');
+      if (el) el.textContent = t('routeNoPoints');
+    });
+  }
 };
 window.mapCourierFull = () => { closeModal(); go('couriers'); };
 window.mapShopFocus = (id) => {
@@ -1491,7 +1596,7 @@ const ACTIONS = {
   adminAssignPicked, adminReassignPicked, adminCancelOrder, adminOrders,
   adminAccount, adminDocuments, adminAccounts, doBackup, doDownload,
   doRestore, adminSettleRecord, adminSettlementDetail, toggleMore,
-  rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull,
+  rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull, mapCloseViewRoute,
   adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke,
 };
 function handleActionClick(e) {
