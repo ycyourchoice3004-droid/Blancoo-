@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, makeDeliveryCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES } from './util.js';
+import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES } from './util.js';
 import { audit, nextOrderNumber } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
@@ -161,6 +161,26 @@ function setOrderStatus(db, order, status, note = '', now = Date.now()) {
   addEvent(db, order.id, status, note, now);
 }
 
+// 21 Dec 2026 (notes #17/#18): the shared delivery moment — used by the
+// plain deliver endpoint AND the photo-delivery endpoint. One timestamp
+// for delivered_at / updated_at / the event (Phase 13 C-11), the
+// settlement row (INSERT OR IGNORE: the openDb backfill covers the same
+// row if this ever runs twice), the shop + admin notifications, and the
+// audit entry. There is NO code check any more: delivery proof is the
+// photo (deliver-photo) or nothing at all (plain deliver).
+function markOrderDelivered(db, o, courierRow, userId, note) {
+  const now = Date.now();
+  db.prepare('UPDATE orders SET code_attempts=0, code_locked_until=0, delivered_at=?, updated_at=? WHERE id=?').run(now, now, o.id);
+  setOrderStatus(db, o, 'delivered', note, now);
+  db.prepare(`INSERT OR IGNORE INTO settlements (id, order_id, shop_id, courier_id, food_amount, delivery_amount, total_amount, created_at)
+    VALUES (?,?,?,?,?,?,?,?)`).run(randomId('st_'), o.id, o.shop_id, o.courier_id, o.food_amount, o.delivery_amount, o.total_amount, now);
+  const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
+  if (shopUser) notify(db, shopUser.user_id, 'Order delivered', `Order #${o.number} was delivered — ${o.total_amount} DZD`, o.id, 'order_delivered');
+  const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
+  for (const a of admins) notify(db, a.id, 'Order delivered', `Order #${o.number} delivered by ${courierRow.name}`, o.id, 'order_delivered');
+  audit(db, userId, 'deliver_order', '#' + o.number);
+}
+
 // Escape LIKE wildcards in a user search term: % and _ (and the escape
 // character itself) must match literally, or q=% returns every row
 // (Phase 13 A4). Used with `LIKE ? ESCAPE '\'` at every call site.
@@ -203,6 +223,8 @@ function orderView(db, o, viewer) {
     shop_phone: shop?.phone || '', shop_commune: shop?.commune || '',
     distance_km: o.distance_km, food_amount: o.food_amount,
     delivery_amount: o.delivery_amount, total_amount: o.total_amount,
+    pickup_lat: o.pickup_lat ?? null, pickup_lng: o.pickup_lng ?? null,
+    delivery_photo_url: o.delivery_photo ? '/api/files/' + o.delivery_photo : null,
     items: JSON.parse(o.items || '[]'), notes: o.notes, prep_minutes: o.prep_minutes,
     status: o.status, created_at: o.created_at, updated_at: o.updated_at,
     courier_id: o.courier_id || null,
@@ -236,12 +258,17 @@ function orderView(db, o, viewer) {
     view.customer_phone = o.customer_phone; view.customer_address = o.customer_address;
     view.customer_commune = o.customer_commune; view.customer_lat = o.customer_lat; view.customer_lng = o.customer_lng;
   }
-  // CLOSURE 1 — F7 (20 Dec 2026): the delivery code is NEVER stored or
-  // re-displayed in plain text. The shop gets the code ONCE, in the
-  // create-order response; afterwards only the hash lives in the DB and
-  // the courier proves delivery by typing the code the customer gives
-  // them (verified against delivery_code_hash). No order view carries
-  // the code any more — not for the shop, not for the admin.
+  // CLOSURE 1 — F7 (20 Dec 2026), superseded 21 Dec 2026 (notes #17/#18):
+  // the delivery code was removed ENTIRELY — no code is generated, sent,
+  // stored as a usable value, or verified anywhere. The shop gets no code
+  // in the create-order response (delivery_code: null); the
+  // delivery_code_hash column is kept (NOT NULL) but holds the hash of an
+  // unguessable random value nobody knows, and it is never verified.
+  // Delivery proof is the photo: the courier photographs the order at the
+  // customer's door (POST /api/courier/orders/:id/deliver-photo), which
+  // marks the order delivered and stores the filename in
+  // orders.delivery_photo (exposed above as delivery_photo_url). No order
+  // view carries a code any more — not for the shop, not for the admin.
   return view;
 }
 
@@ -826,24 +853,38 @@ export async function handleApi(db, req, res, url) {
         if (!isNum(food) || food <= 0) return err(res, 400, 'INVALID_INPUT', 'Food price must be a positive number');
         const distance = haversineKm(shopRow.lat, shopRow.lng, b.customer_lat, b.customer_lng);
         const delivery = deliveryPrice(distance); // server-side only — client prices are ignored
-        const code = makeDeliveryCode();
+        // 21 Dec 2026 (note #5): the shop GPS snapshot at order time. The
+        // app may send pickup_lat/pickup_lng (its live GPS at the shop);
+        // when present they must be numeric and inside Oran, else 400.
+        // When absent the shop's saved GPS is the pickup point anyway, so
+        // the stored value is that snapshot. Pricing still uses the
+        // shop's saved GPS -> customer GPS (unchanged).
+        let pickupLat = shopRow.lat, pickupLng = shopRow.lng;
+        if ((b.pickup_lat !== undefined && b.pickup_lat !== null) || (b.pickup_lng !== undefined && b.pickup_lng !== null)) {
+          if (!isNum(b.pickup_lat) || !isNum(b.pickup_lng) || !inOran(b.pickup_lat, b.pickup_lng)) {
+            return err(res, 400, 'GPS_OUT_OF_ORAN', 'Pickup location must be inside Oran');
+          }
+          pickupLat = b.pickup_lat; pickupLng = b.pickup_lng;
+        }
         const id = randomId('o_');
         // PHASE 13 F3 — idempotency key (double-submit protection). The
         // client may send a key (body `idempotency_key` or the
         // `Idempotency-Key` header); the key is stored on the order and
         // unique per shop. A repeat with the same key returns the ORIGINAL
-        // order (same id, number, code — no second order, no second
+        // order (same id and number — no second order, no second
         // notification). The key is OPTIONAL: without it behaviour is
         // unchanged and two identical submits still create two orders.
         const idemKey = cleanStr(b.idempotency_key || req.headers['idempotency-key'] || '', 128) || null;
         // CLOSURE 1 — F7: a replayed order cannot return its code — the
         // code was given once, in the original create response, and is
         // never stored in plain text. The client already holds it from
-        // the first response.
+        // the first response. 21 Dec 2026 (notes #17/#18): there IS no
+        // code any more — every create returns delivery_code: null.
         const orderReply = (o) => ({
           ok: true, id: o.id, number: '#' + o.number, distance_km: o.distance_km,
           food_amount: o.food_amount, delivery_amount: o.delivery_amount,
           total_amount: o.total_amount, delivery_code: null,
+          pickup_lat: o.pickup_lat ?? null, pickup_lng: o.pickup_lng ?? null,
           status: o.status, message: 'Order sent. Waiting for Blancoo admin review.',
         });
         // Order numbers were MAX(number)+1 read outside any transaction:
@@ -864,8 +905,12 @@ export async function handleApi(db, req, res, url) {
               if (existing) { replayOrder = existing; db.exec('COMMIT'); break; }
             }
             number = nextOrderNumber(db);
-            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(code), idemKey, Date.now(), Date.now());
+            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+              // 21 Dec 2026 (notes #17/#18): delivery_code_hash is kept
+              // (NOT NULL) but holds the hash of an unguessable random
+              // value nobody knows — the column is never verified, never
+              // displayed, and no code exists to match it.
+              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, pickupLat, pickupLng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(randomId('unused_')), idemKey, Date.now(), Date.now());
             addEvent(db, id, 'pending_admin', 'Order created, waiting for admin review');
             db.exec('COMMIT');
             orderInserted = true;
@@ -886,7 +931,7 @@ export async function handleApi(db, req, res, url) {
         audit(db, me.id, 'create_order', '#' + number, `food ${food} + delivery ${delivery}`);
         const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
         for (const a of admins) notify(db, a.id, 'New order to review', `Order #${number} from ${shopRow.trade_name} — ${food + delivery} DZD`, id, 'order_new');
-        return json(res, 200, { ok: true, id, number: '#' + number, distance_km: Math.round(distance * 10) / 10, food_amount: food, delivery_amount: delivery, total_amount: food + delivery, delivery_code: code, status: 'pending_admin', message: 'Order sent. Waiting for Blancoo admin review.' });
+        return json(res, 200, { ok: true, id, number: '#' + number, distance_km: Math.round(distance * 10) / 10, food_amount: food, delivery_amount: delivery, total_amount: food + delivery, delivery_code: null, pickup_lat: pickupLat, pickup_lng: pickupLng, status: 'pending_admin', message: 'Order sent. Waiting for Blancoo admin review.' });
       }
       if (p.match(/^\/api\/orders\/[^/]+$/) && req.method === 'GET') {
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND shop_id=?').get(p.split('/')[3], shopRow.id);
@@ -1009,6 +1054,25 @@ export async function handleApi(db, req, res, url) {
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         const next = { assigned: 'arrived_shop', arrived_shop: 'picked_up', picked_up: 'arrived_customer' }[o.status];
         if (b.stage !== next) return err(res, 400, 'WRONG_STAGE', `Expected stage: ${next || 'delivered'}`);
+        // 21 Dec 2026 (note #16): "arrived at the customer" is GPS-gated
+        // — it must only be tappable when the courier is actually at the
+        // customer. Resolve the courier's position from the stage body
+        // (lat/lng) when given, else the courier's last shared GPS when
+        // fresh (< 5 min, the same freshness rule as go-online). No GPS
+        // at all -> 400 GPS_REQUIRED. Over 200 m from the customer
+        // (customer_lat/customer_lng are NOT NULL on every order) ->
+        // 400 TOO_FAR_FROM_CUSTOMER with the distance in metres.
+        if (b.stage === 'arrived_customer') {
+          let lat = null, lng = null;
+          if (isNum(b.lat) && isNum(b.lng)) { lat = b.lat; lng = b.lng; }
+          else if (courierRow.last_lat !== null && courierRow.last_lat !== undefined && courierRow.last_lng !== null && courierRow.last_lng !== undefined
+            && courierRow.last_gps_at && Date.now() - courierRow.last_gps_at < 5 * 60 * 1000) {
+            lat = courierRow.last_lat; lng = courierRow.last_lng;
+          }
+          if (lat === null || lng === null) return err(res, 400, 'GPS_REQUIRED', 'Share your GPS position to confirm arrival at the customer');
+          const distM = Math.round(haversineKm(lat, lng, o.customer_lat, o.customer_lng) * 1000);
+          if (distM > 200) return json(res, 400, { ok: false, error: 'TOO_FAR_FROM_CUSTOMER', message: 'You are too far from the customer to mark arrival', distance_m: distM });
+        }
         setOrderStatus(db, o, b.stage, 'Courier stage update');
         return json(res, 200, { ok: true, status: b.stage });
       }
@@ -1018,34 +1082,37 @@ export async function handleApi(db, req, res, url) {
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND courier_id=?').get(id, courierId);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         if (o.status !== 'arrived_customer') return err(res, 400, 'WRONG_STAGE', 'You must arrive at the customer first');
-        if (o.code_locked_until > Date.now()) return err(res, 429, 'DELIVERY_CODE_LOCKED', 'Too many wrong codes. Try again in 15 minutes.');
-        if (!verifyCode(String(b.code || ''), o.delivery_code_hash)) {
-          const attempts = o.code_attempts + 1;
-          const locked = attempts >= 5 ? Date.now() + 15 * 60 * 1000 : 0;
-          db.prepare('UPDATE orders SET code_attempts=?, code_locked_until=? WHERE id=?').run(attempts, locked, id);
-          return err(res, 401, attempts >= 5 ? 'DELIVERY_CODE_LOCKED' : 'BAD_CODE', attempts >= 5 ? 'Too many wrong codes. Locked for 15 minutes.' : 'Wrong code');
-        }
-        // PHASE 13 C-11: ONE shared timestamp for the whole delivery
-        // moment. The old code called Date.now() twice — once for
-        // delivered_at, once inside setOrderStatus for updated_at (plus a
-        // third for the event) — so a 1 ms rollover made delivered_at !=
-        // updated_at and broke the strict equality check.
-        const now = Date.now();
-        db.prepare('UPDATE orders SET code_attempts=0, code_locked_until=0, delivered_at=?, updated_at=? WHERE id=?').run(now, now, id);
-        setOrderStatus(db, o, 'delivered', 'Delivered with customer code', now);
-        // FINAL EXECUTION (20 Dec 2026): a delivered order opens its
-        // settlement row — the ledger entry the admin settles against
-        // (food to the shop, delivery fee kept by Blancoo). INSERT OR
-        // IGNORE: the openDb backfill covers the same row if this ever
-        // runs twice, and the UNIQUE(order_id) keeps exactly one row.
-        db.prepare(`INSERT OR IGNORE INTO settlements (id, order_id, shop_id, courier_id, food_amount, delivery_amount, total_amount, created_at)
-          VALUES (?,?,?,?,?,?,?,?)`).run(randomId('st_'), o.id, o.shop_id, o.courier_id, o.food_amount, o.delivery_amount, o.total_amount, now);
-        const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
-        if (shopUser) notify(db, shopUser.user_id, 'Order delivered', `Order #${o.number} was delivered — ${o.total_amount} DZD`, id, 'order_delivered');
-        const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
-        for (const a of admins) notify(db, a.id, 'Order delivered', `Order #${o.number} delivered by ${courierRow.name}`, id, 'order_delivered');
-        audit(db, me.id, 'deliver_order', '#' + o.number);
+        // 21 Dec 2026 (notes #17/#18): NO code at all — the delivery-code
+        // check and lockout are gone entirely. Any `code` field in the
+        // body is ignored. Delivery proof is the photo (see deliver-photo
+        // below); a plain deliver just closes the order.
+        markOrderDelivered(db, o, courierRow, me.id, 'Delivered');
         return json(res, 200, { ok: true, status: 'delivered' });
+      }
+      // 21 Dec 2026 (notes #17/#18): photo delivery — the replacement for
+      // the cancelled delivery code. The courier photographs the order at
+      // the customer's door; the photo is validated like any other upload
+      // (JPEG/PNG/WebP, 5 MB cap), stored as orders.delivery_photo, and
+      // the order is marked delivered on receipt. The photo is served by
+      // /api/files/:name (see below) to the admin, the assigned courier
+      // and the owning shop only.
+      if (p.match(/^\/api\/courier\/orders\/[^/]+\/deliver-photo$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const b = await readBody(req);
+        const o = db.prepare('SELECT * FROM orders WHERE id=? AND courier_id=?').get(id, courierId);
+        if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
+        if (o.status !== 'arrived_customer') return err(res, 400, 'WRONG_STAGE', 'You must arrive at the customer first');
+        if (!b.dataBase64) return err(res, 400, 'INVALID_INPUT', 'No photo provided');
+        let name;
+        try { name = saveUpload('delivery_proof', b.dataBase64); }
+        catch (e) {
+          if (e.message === 'IMAGE_INVALID') return err(res, 400, 'IMAGE_INVALID', 'The photo is not a real image (JPEG, PNG or WebP only)');
+          if (e.message === 'FILE_TOO_LARGE') return err(res, 400, 'FILE_TOO_LARGE', 'The photo is larger than 5 MB');
+          throw e;
+        }
+        db.prepare('UPDATE orders SET delivery_photo=? WHERE id=?').run(name, id);
+        markOrderDelivered(db, o, courierRow, me.id, 'Delivered — photo proof');
+        return json(res, 200, { ok: true, status: 'delivered', delivery_photo_url: '/api/files/' + name });
       }
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/cancel$/) && req.method === 'POST') {
         const id = p.split('/')[4];
@@ -1605,12 +1672,23 @@ export async function handleApi(db, req, res, url) {
       const doc = db.prepare('SELECT * FROM courier_documents WHERE path=?').get(name);
       // Shop logos / merchant documents live in shops.logo_url / register_document.
       const shopFile = !doc ? db.prepare('SELECT * FROM shops WHERE logo_url=? OR register_document=?').get(name, name) : null;
-      if (!doc && !shopFile) return err(res, 404, 'NOT_FOUND', 'File not found');
+      // 21 Dec 2026 (notes #17/#18): delivery-proof photos live in
+      // orders.delivery_photo — visible to the admin, the assigned
+      // courier, and the owning shop only.
+      const deliveryPhoto = (!doc && !shopFile) ? db.prepare('SELECT * FROM orders WHERE delivery_photo=?').get(name) : null;
+      if (!doc && !shopFile && !deliveryPhoto) return err(res, 404, 'NOT_FOUND', 'File not found');
       if (doc) {
         const courier = db.prepare('SELECT * FROM couriers WHERE id=?').get(doc.courier_id);
         if (me.role !== 'admin' && courier.user_id !== me.id) return err(res, 403, 'FORBIDDEN', 'Not your file');
-      } else if (me.role !== 'admin' && shopFile.user_id !== me.id) {
-        return err(res, 403, 'FORBIDDEN', 'Not your file');
+      } else if (shopFile) {
+        if (me.role !== 'admin' && shopFile.user_id !== me.id) return err(res, 403, 'FORBIDDEN', 'Not your file');
+      } else {
+        const courier = deliveryPhoto.courier_id ? db.prepare('SELECT * FROM couriers WHERE id=?').get(deliveryPhoto.courier_id) : null;
+        const shop = db.prepare('SELECT * FROM shops WHERE id=?').get(deliveryPhoto.shop_id);
+        const allowed = me.role === 'admin'
+          || (courier && courier.user_id === me.id)
+          || (shop && shop.user_id === me.id);
+        if (!allowed) return err(res, 403, 'FORBIDDEN', 'Not your file');
       }
       const full = path.join(config.uploadDir, name);
       if (!fs.existsSync(full)) return err(res, 404, 'NOT_FOUND', 'File not found');

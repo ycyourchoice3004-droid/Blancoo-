@@ -1,4 +1,4 @@
-// Security: per-source rate limiting, arithmetic CAPTCHA, image magic bytes,
+// Security: per-source rate limiting, digits-only CAPTCHA, image magic bytes,
 // CSRF tokens. All state lives in the DB (survives restarts).
 import { randomBytes, randomInt, createHash, createHmac } from 'node:crypto';
 import { randomId, hashCode, verifyCode, config } from './util.js';
@@ -41,14 +41,18 @@ export function accountSpacingOk(db, account) {
   return !row?.last;
 }
 
-// ---- arithmetic CAPTCHA (server-generated, no external service) ----
+// ---- digits-only CAPTCHA (server-generated, no external service) ----
 // DB-backed (captchas table): challenges survive a server restart, unlike
 // the previous in-memory Map. Only a salted hash of the answer is stored;
 // the answer itself never leaves the server in any form.
+// 21 Dec 2026 (note #3): the challenge used to be arithmetic ("7 + 5 = ?")
+// rendered with '+', '-' and '=' glyphs the owner could not read (plus /
+// minus signs are not on his keyboard). It is now a plain 5-digit string
+// rendered with digit glyphs only — nothing but 0-9 to type.
 // NOTE: the question text is deliberately NOT returned: the previous code
 // returned `question: "7 + 5 = ?"` in the JSON, so any script could read the
 // question and compute the answer. The client shows the SVG image only.
-// 3x5 pixel glyphs for the CAPTCHA question. Each glyph is drawn as
+// 3x5 pixel glyphs for the CAPTCHA digits. Each glyph is drawn as
 // jittered hand-written strokes (horizontal + vertical runs), NEVER as
 // <text>: the previous SVG rendered the question as a real <text> element,
 // so a bot could base64-decode the image and read the question trivially.
@@ -65,10 +69,6 @@ const CAPTCHA_GLYPHS = {
   '7': ['111', '001', '010', '010', '010'],
   '8': ['111', '101', '111', '101', '111'],
   '9': ['111', '101', '111', '001', '111'],
-  '+': ['000', '010', '111', '010', '000'],
-  '-': ['000', '000', '111', '000', '000'],
-  '=': ['000', '111', '000', '111', '000'],
-  '?': ['111', '001', '011', '010', '010'],
 };
 function captchaGlyphStrokes(ch, ox, oy, cell) {
   const g = CAPTCHA_GLYPHS[ch];
@@ -101,24 +101,24 @@ function captchaGlyphStrokes(ch, ox, oy, cell) {
       } else r++;
     }
   }
-  if (ch === '?') lines.push(`<circle cx="${(ox + cell * 1.5 + j()).toFixed(1)}" cy="${(oy + cell * 5 + j()).toFixed(1)}" r="1.6" fill="#111"/>`);
   return lines;
 }
 export function makeCaptcha(db, source) {
-  const a = randomInt(2, 10);
-  const b = randomInt(2, 10);
-  const op = randomInt(0, 2) === 0 ? '+' : '-';
-  const answer = op === '+' ? a + b : a - b;
+  // 21 Dec 2026 (note #3): digits only — a 5-digit string, answer = the
+  // string itself. No arithmetic, no '+', '-' or '=' glyphs anywhere in
+  // the rendered image (the owner could not read or type them).
+  const digits = String(randomInt(10000, 100000));
+  const answer = digits;
   const id = randomBytes(8).toString('hex');
   // Only the newest live challenge for this source works; retire earlier ones.
   db.prepare("UPDATE captchas SET used=1 WHERE source=? AND used=0 AND expires_at>?").run(source, Date.now());
   db.prepare('DELETE FROM captchas WHERE expires_at<?').run(Date.now() - 24 * 3600 * 1000);
   db.prepare('INSERT INTO captchas (id, source, answer_hash, attempts, used, expires_at, created_at) VALUES (?,?,?,?,?,?,?)')
     .run(id, source, hashCode(String(answer)), 0, 0, Date.now() + 10 * 60 * 1000, Date.now());
-  // Render "a op b = ?" as jittered strokes — no <text> anywhere, so the
-  // question cannot be read out of the SVG markup. Each glyph is rotated a
+  // Render the 5 digits as jittered strokes — no <text> anywhere, so the
+  // answer cannot be read out of the SVG markup. Each glyph is rotated a
   // few degrees and shifted; 3 light noise strokes cross the canvas.
-  const expr = `${a}${op}${b}=?`;
+  const expr = digits;
   const cell = 4.6, gw = 3 * cell, gap = 7;
   const totalW = expr.length * gw + (expr.length - 1) * gap;
   const x0 = (160 - totalW) / 2, y0 = 11;

@@ -71,8 +71,8 @@ function solveCaptcha(id) {
   db.close();
   if (!row) throw new Error('captcha row not found: ' + id);
   const [salt, h] = row.answer_hash.split('$');
-  for (let ans = -7; ans <= 18; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return ans;
+  for (let ans = 10000; ans <= 99999; ans++) {
+    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
   }
   throw new Error('could not brute-force captcha answer');
 }
@@ -121,12 +121,13 @@ async function makeOrder(role = 'shop', overrides = {}) {
   return req(role, 'POST', '/api/orders', { ...orderBody, ...overrides });
 }
 async function approveOrder(id) { return req('admin', 'POST', `/api/admin/orders/${id}/decide`, { approve: true }); }
-async function deliverFlow(orderId, code, courierRole = 'courier') {
+async function deliverFlow(orderId, courierRole = 'courier') {
   await req(courierRole, 'POST', `/api/courier/orders/${orderId}/accept`);
   for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
     await req(courierRole, 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
   }
-  return req(courierRole, 'POST', `/api/courier/orders/${orderId}/deliver`, { code });
+  // 21 Dec 2026 (notes #17/#18): no delivery code — plain deliver.
+  return req(courierRole, 'POST', `/api/courier/orders/${orderId}/deliver`, {});
 }
 
 await import('../server.js');
@@ -283,7 +284,7 @@ try {
     check('F6 merchant cancels searching order', r.status === 200, JSON.stringify(r.data));
     const o3 = await makeOrder('shop', { customer_phone: '0661000013' });
     await approveOrder(o3.data.id);
-    await deliverFlow(o3.data.id, o3.data.delivery_code);
+    await deliverFlow(o3.data.id);
     r = await req('shop', 'POST', `/api/orders/${o3.data.id}/cancel`, {});
     check('F6 merchant cannot cancel delivered order -> 400', r.status === 400 && r.data.error === 'CANNOT_CANCEL', JSON.stringify(r.data));
     const o4 = await makeOrder('shop', { customer_phone: '0661000014' });
@@ -350,7 +351,7 @@ try {
     const oB = await makeOrder('shop', { customer_phone: '0661000032' });
     await approveOrder(oB.data.id);
     await req('courier', 'POST', `/api/courier/orders/${oB.data.id}/accept`);
-    r = await req('courier2', 'POST', `/api/courier/orders/${oB.data.id}/deliver`, { code: oB.data.delivery_code });
+    r = await req('courier2', 'POST', `/api/courier/orders/${oB.data.id}/deliver`, {});
     check('A3 courier B delivering courier A order -> 404 (denied)', r.status === 404, `status=${r.status}`);
     const listB = await req('courier2', 'GET', '/api/courier/orders');
     check('A3 courier B order list hides courier A order', !(listB.data.items || []).some(x => x.id === oB.data.id));
@@ -455,7 +456,7 @@ try {
     await req('courier3', 'POST', '/api/courier/online', { online: true });
     const oW = await makeOrder('shop', { customer_phone: '0661000042' });
     await approveOrder(oW.data.id);
-    const delivered = await deliverFlow(oW.data.id, oW.data.delivery_code, 'courier3');
+    const delivered = await deliverFlow(oW.data.id, 'courier3');
     check('A10 setup: order delivered', delivered.status === 200, JSON.stringify(delivered.data));
     const courierRow = dbGet('SELECT id, created_at FROM couriers WHERE user_id=(SELECT id FROM users WHERE email=?)', 'courier-c@blancoo.dz');
     dbRun('UPDATE orders SET created_at=? WHERE id=?', courierRow.created_at + 3600 * 1000, oW.data.id);
@@ -492,14 +493,14 @@ try {
   // ---------- A12-A15 remaining verifications ----------
   {
     const o = await makeOrder('shop', { customer_phone: '0661000051' });
-    // CLOSURE 1 — F7 (20 Dec 2026): A12's gap is CLOSED — the delivery
-    // code is stored ONLY as a hash. The plain column is gone, the hash
-    // verifies the code from the create response, and no order view
-    // returns the code any more.
+    // CLOSURE 1 — F7 (20 Dec 2026), superseded 21 Dec 2026 (notes
+    // #17/#18): A12's gap is CLOSED and the code itself is gone — the
+    // plain column is gone, the hash is set but verifies no code anybody
+    // could guess or be given, and no order view returns a code.
     const orderCols = dbAll('PRAGMA table_info(orders)').map(x => x.name);
     verify('A12 delivery_code_plain column is gone (F7 fixed)', !orderCols.includes('delivery_code_plain'), `columns=${orderCols.join(',')}`);
     const row = dbGet('SELECT delivery_code_hash FROM orders WHERE id=?', o.data.id);
-    verify('A12 delivery code hash verifies the create-response code', !!row?.delivery_code_hash && verifyCode(o.data.delivery_code, row.delivery_code_hash), `hash set=${!!row?.delivery_code_hash}`);
+    verify('A12 delivery code hash is set but verifies no known code (no code at all)', !!row?.delivery_code_hash && !verifyCode('0000', row.delivery_code_hash), `hash set=${!!row?.delivery_code_hash}`);
     const tables = dbAll("SELECT name FROM sqlite_master WHERE type='table'").map(x => x.name);
     // FINAL EXECUTION (20 Dec 2026): A13's gap is CLOSED — the settlement
     // ledger now exists (settlements + settlement_ops). The old check

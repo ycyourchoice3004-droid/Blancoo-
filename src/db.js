@@ -97,6 +97,9 @@ CREATE TABLE IF NOT EXISTS orders (
   customer_commune TEXT NOT NULL,
   customer_lat REAL NOT NULL,
   customer_lng REAL NOT NULL,
+  pickup_lat REAL,
+  pickup_lng REAL,
+  delivery_photo TEXT NOT NULL DEFAULT '',
   distance_km REAL NOT NULL,
   food_amount INTEGER NOT NULL,
   delivery_amount INTEGER NOT NULL,
@@ -361,6 +364,17 @@ export function openDb(dbPath) {
   {
     const cols = db.prepare('PRAGMA table_info(orders)').all();
     if (!cols.some((c) => c.name === 'idempotency_key')) db.exec('ALTER TABLE orders ADD COLUMN idempotency_key TEXT');
+  }
+  // 21 Dec 2026 (notes #5, #17/#18): orders.pickup_lat / pickup_lng —
+  // the shop GPS snapshot at order time (note #5) — and
+  // orders.delivery_photo — the filename of the photo proving delivery
+  // (notes #17/#18, replaces the delivery code entirely). Old DBs gain
+  // the columns once; fresh DBs already have them from SCHEMA.
+  {
+    const cols = db.prepare('PRAGMA table_info(orders)').all();
+    if (!cols.some((c) => c.name === 'pickup_lat')) db.exec('ALTER TABLE orders ADD COLUMN pickup_lat REAL');
+    if (!cols.some((c) => c.name === 'pickup_lng')) db.exec('ALTER TABLE orders ADD COLUMN pickup_lng REAL');
+    if (!cols.some((c) => c.name === 'delivery_photo')) db.exec("ALTER TABLE orders ADD COLUMN delivery_photo TEXT NOT NULL DEFAULT ''");
   }
   backfillSettlements(db);
   // CLOSURE 1 — A7 (20 Dec 2026): users.email_verified_at — NULL until
