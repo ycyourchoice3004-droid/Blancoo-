@@ -1,7 +1,7 @@
 // Admin Features-1 — VM render tests for the round-3 features, 20 Dec 2026.
 // Runs the real public/app.js in node:vm with a minimal DOM stub, as an
 // ADMIN user, and proves:
-//  1. index.html loads the JS/CSS with a version query (?v=20261220-r3),
+//  1. index.html loads the JS/CSS with a version query (?v=20261221-admin-restyle),
 //     with a comment telling the next editor to bump it on every change;
 //  2. the login screen has a SEPARATE hopping rabbit (mascot.webp embedded
 //     as a data URI — the hero image is untouched) with a tap handler that
@@ -36,8 +36,8 @@ const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.ur
 const styleCss = fs.readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
 
 // ---- static checks ----
-check('index.html loads /app.js with ?v=20261220-r3', indexHtml.includes('/app.js?v=20261220-r3'));
-check('index.html loads /style.css with ?v=20261220-r3', indexHtml.includes('/style.css?v=20261220-r3'));
+check('index.html loads /app.js with ?v=20261221-admin-restyle', indexHtml.includes('/app.js?v=20261221-admin-restyle'));
+check('index.html loads /style.css with ?v=20261221-admin-restyle', indexHtml.includes('/style.css?v=20261221-admin-restyle'));
 check('index.html has no unversioned /app.js or /style.css ref',
   !/src="\/app\.js"/.test(indexHtml) && !/href="\/style\.css"/.test(indexHtml));
 check('index.html tells the next editor to bump ?v= on every change',
@@ -203,10 +203,12 @@ vm.runInContext(appJs, sandbox, { filename: 'app.js' });
 const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 await tick(250);
 
-// 2. nav has both map pills
-const navHtml = getEl('#topnav').innerHTML;
-check('top nav shows خريطة المندوبين', navHtml.includes('خريطة المندوبين'), navHtml.slice(0, 300));
-check('top nav shows خريطة المحلات', navHtml.includes('خريطة المحلات'), navHtml.slice(0, 300));
+// 2. nav has both map items — ADMIN RESTYLE (21 Dec 2026): the admin nav
+// moved from the top-bar pill row (#topnav) into the Starloom sidebar
+// (#sidebar-nav); the check reads the sidebar now, same two sections.
+const navHtml = getEl('#sidebar-nav').innerHTML;
+check('sidebar nav shows خريطة المندوبين', navHtml.includes('خريطة المندوبين'), navHtml.slice(0, 300));
+check('sidebar nav shows خريطة المحلات', navHtml.includes('خريطة المحلات'), navHtml.slice(0, 300));
 
 // 5. alerts split renders shop tickets alone and courier tickets alone
 sandbox.window.go('notif');

@@ -11,7 +11,7 @@
     "dev": "node server.js",
     "seed:admin": "node scripts/seed-admin.mjs",
     "start": "node server.js",
-    "test": "node test/smoke.mjs && node test/backup.mjs && node test/complete-all.mjs && node test/phase3.mjs && node test/admin-port.mjs && node test/final-phase13.mjs && node test/final-execution.mjs && node test/closure-1.mjs && node test/admin-fixes-1.mjs && node test/notes-21dec.mjs && node test/notes-21dec-admin.mjs && node test/notes-21dec-admin-map.mjs && node test/notes-21dec-admin-gaps.mjs"
+    "test": "node test/smoke.mjs && node test/backup.mjs && node test/complete-all.mjs && node test/phase3.mjs && node test/admin-port.mjs && node test/final-phase13.mjs && node test/final-execution.mjs && node test/closure-1.mjs && node test/admin-fixes-1.mjs && node test/notes-21dec.mjs && node test/notes-21dec-admin.mjs && node test/notes-21dec-admin-map.mjs && node test/notes-21dec-admin-gaps.mjs && node test/auto-profit.mjs"
   },
   "type": "module",
   "version": "1.0.0"

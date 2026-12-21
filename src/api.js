@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES, ORAN_COMMUNE_DAIRA, esc } from './util.js';
-import { audit, nextOrderNumber } from './db.js';
+import { audit, nextOrderNumber, applyAutoKeepFee } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
 import { notifyTelegram } from './telegram.js';
@@ -263,6 +263,13 @@ function markOrderDelivered(db, o, courierRow, userId, note) {
   setOrderStatus(db, o, 'delivered', note, now);
   db.prepare(`INSERT OR IGNORE INTO settlements (id, order_id, shop_id, courier_id, food_amount, delivery_amount, total_amount, created_at)
     VALUES (?,?,?,?,?,?,?,?)`).run(randomId('st_'), o.id, o.shop_id, o.courier_id, o.food_amount, o.delivery_amount, o.total_amount, now);
+  // 21 Dec 2026 (#10 — profit is AUTOMATIC): the delivery fee is Blancoo's
+  // kept profit from the moment of delivery — no manual keep_fee booking
+  // needed. Stored on the settlement row (see applyAutoKeepFee in db.js);
+  // the manual keep_fee op stays available but its OVERPAY guard caps the
+  // total at the delivery fee, so the two can never add up to twice the fee.
+  const stRow = db.prepare('SELECT id FROM settlements WHERE order_id=?').get(o.id);
+  if (stRow) applyAutoKeepFee(db, stRow.id, o.delivery_amount);
   const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
   if (shopUser) notify(db, shopUser.user_id, 'Order delivered', `Order #${o.number} was delivered — ${o.total_amount} DZD`, o.id, 'order_delivered');
   const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
@@ -1552,23 +1559,30 @@ export async function handleApi(db, req, res, url) {
         audit(db, me.id, 'admin_delete_order', '#' + o.number, o.status);
         return json(res, 200, { ok: true });
       }
-      // 21 Dec 2026 (note #10): "تفاصيل المبلغ" — the money breakdown of
-      // one order, from RECORDED data only. Shop price = food_amount (the
-      // price of the goods); delivery price = delivery_amount (the
-      // courier's fee, 55 DZD/km, min 250 DZD); our profit = kept_blancoo
-      // from the settlement ledger (what Blancoo actually kept so far —
-      // recorded only when the admin books a keep_fee op in Finance, so
-      // it is 0 until then; the delivery fee is what Blancoo keeps in
-      // full once settled). No profit split is invented.
+      // 21 Dec 2026 (note #10 — profit is AUTOMATIC): "تفاصيل المبلغ" —
+      // the money breakdown of one order, from RECORDED data only. Shop
+      // price = food_amount (the price of the goods); delivery price =
+      // delivery_amount (the courier's fee, 55 DZD/km, min 250 DZD); our
+      // profit = the full delivery fee for a delivered order — booked
+      // automatically at delivery (stored in kept_blancoo) and, for orders
+      // delivered before this change, derived here as the effective profit
+      // even if the stored row still says 0 (the boot backfill fills the
+      // stored value too). The two can never double-count: the stored
+      // value is capped at the delivery fee, and the manual keep_fee op's
+      // OVERPAY guard caps the total at the same fee. No profit split is
+      // invented.
       if (p.match(/^\/api\/admin\/orders\/[^/]+\/money$/) && req.method === 'GET') {
         const id = p.split('/')[4];
         const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         const st = db.prepare('SELECT * FROM settlements WHERE order_id=?').get(id);
+        const kept = o.status === 'delivered'
+          ? Math.max(st ? st.kept_blancoo : 0, o.delivery_amount)
+          : (st ? st.kept_blancoo : 0);
         return json(res, 200, {
           ok: true, order_number: '#' + o.number, status: o.status,
           food_amount: o.food_amount, delivery_amount: o.delivery_amount, total_amount: o.total_amount,
-          kept_blancoo: st ? st.kept_blancoo : 0, paid_to_shop: st ? st.paid_to_shop : 0,
+          kept_blancoo: kept, paid_to_shop: st ? st.paid_to_shop : 0,
           settlement_status: st ? st.status : null, settlement_id: st ? st.id : null,
         });
       }
