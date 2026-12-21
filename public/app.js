@@ -115,7 +115,7 @@ const T = {
     shopAlertsSub: 'مشاكل تأتي من المحلات وطلباتها', courierAlertsSub: 'مشاكل تأتي من المندوبين في الطريق',
     problemOrder: 'مشكلة طلب', problemCustomer: 'مشكلة زبون',
     noShopAlerts: 'لا تنبيهات من المحلات الآن', noCourierAlerts: 'لا تنبيهات من المندوبين الآن',
-    fromMerchant: 'من محل', fromCourier: 'من مندوب', inboxTitle: 'الإشعارات الواردة',
+    fromMerchant: 'من محل', fromCourier: 'من مندوب', assistant: 'المساعد', inboxTitle: 'الإشعارات الواردة',
     rabbitAlt: 'أرنب Blancoo',
     // NOTES 21 DEC 2026 — admin map (#6/#9): richer courier popup + route
     contactInfo: 'معلومات الاتصال', doingNow: 'ماذا يفعل الآن', noCurrentOrder: 'لا يوجد طلب حالي',
@@ -240,7 +240,7 @@ const T = {
     shopAlertsSub: 'Problèmes venant des commerces et de leurs commandes', courierAlertsSub: 'Problèmes venant des livreurs en route',
     problemOrder: 'Problème de commande', problemCustomer: 'Problème de client',
     noShopAlerts: 'Aucune alerte des commerces', noCourierAlerts: 'Aucune alerte des livreurs',
-    fromMerchant: 'De la boutique', fromCourier: 'Du livreur', inboxTitle: 'Notifications reçues',
+    fromMerchant: 'De la boutique', fromCourier: 'Du livreur', assistant: 'Assistant', inboxTitle: 'Notifications reçues',
     rabbitAlt: 'Lapin Blancoo',
     // NOTES 21 DEC 2026 — admin map (#6/#9): richer courier popup + route
     contactInfo: 'Coordonnées', doingNow: 'En ce moment', noCurrentOrder: 'Aucune commande en cours',
@@ -657,11 +657,19 @@ async function supportView() {
   ${d.items.map(card).join('') || `<p class="muted">${t('noData')}</p>`}`;
   $('#f-ticket').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/support/tickets', 'POST', { subject: f.get('subject'), message: f.get('message'), kind: 'other' }); supportView(); };
 }
+// GAPS FIX 21 DEC 2026 (#7): WhatsApp-style chat bubbles — the viewer's
+// own messages on one side, the other party's on the other, with a small
+// sender label + time. sender_role is 'admin' | 'courier' | 'merchant' |
+// 'assistant' (AI reply); 'me' is the viewer's own role.
+const chatWho = (r) => r === 'admin' ? t('admin') : r === 'courier' ? t('fromCourier') : (r === 'merchant' || r === 'shop') ? t('fromMerchant') : r === 'assistant' ? t('assistant') : esc(r);
+const chatIsMe = (r) => ME.user.role === 'admin' ? r === 'admin' : ME.user.role === 'merchant' ? (r === 'merchant' || r === 'shop') : r === 'courier';
 window.ticketOpen = async (id) => {
   const d = await api(`/api/support/tickets/${id}/messages`);
   const canClose = d.ticket.status === 'open' && (ME.user.role === 'admin' || d.ticket.user_id === ME.user.id);
   app.innerHTML = `<h1>${esc(d.ticket.subject)}</h1>${pill(d.ticket.status)}
-  <div class="card">${d.messages.map(m => `<p><b>${esc(m.sender_role)}:</b> ${esc(m.body)} <span class="muted">${dt(m.at)}</span></p>`).join('') || `<p class="muted">${t('noData')}</p>`}</div>
+  <div class="card chat-thread">${d.messages.map(m => chatIsMe(m.sender_role)
+    ? `<div class="chat-msg me"><div class="chat-body">${esc(m.body)}</div><time class="muted" dir="ltr">${dt(m.at)}</time></div>`
+    : `<div class="chat-msg them"><span class="chat-who">${chatWho(m.sender_role)}</span><div class="chat-body">${esc(m.body)}</div><time class="muted" dir="ltr">${dt(m.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}</div>
   <form id="f-reply"><label>${t('message')}</label><textarea name="body" rows="3" required></textarea>
   <button class="btn" style="margin-top:10px">${t('send')}</button></form>
   ${canClose ? `<button class="btn ghost" ${act('closeTicket', id)}>${t('closeTicket')}</button> ` : ''}
@@ -945,14 +953,27 @@ const dtLtr = (ms) => dt(ms).replace(/[\u200E\u200F]/g, '');
 // NOTES 21 DEC 2026 (#8): scope splits the section in two — 'shop' (all
 // shop orders) and 'courier' (orders with a courier assigned).
 let ADMIN_ORDERS = { page: 1, status: '', search: '', scope: 'shop' };
+// GAPS FIX 21 DEC 2026 (#8): overlapping adminOrders() fetches (slow first
+// load while the Railway container wakes, then a fast tab click) let the
+// STALE shop response overwrite the newer courier render — the tab showed
+// 'courier' selected while the list still showed all orders. A sequence
+// token drops every response that is not the latest one.
+let ADMIN_ORDERS_SEQ = 0;
 const ORDER_STATUSES = ['', 'pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer', 'delivered', 'rejected', 'cancelled'];
 async function adminOrders() {
+  const seq = ++ADMIN_ORDERS_SEQ;
   const q = new URLSearchParams({ page: ADMIN_ORDERS.page });
   if (ADMIN_ORDERS.status) q.set('status', ADMIN_ORDERS.status);
   if (ADMIN_ORDERS.search) q.set('search', ADMIN_ORDERS.search);
   if (ADMIN_ORDERS.scope === 'courier') q.set('scope', 'courier');
   const d = await api(`/api/admin/orders?${q}`);
-  const pages = Math.max(1, Math.ceil((d.total || d.items.length) / 20));
+  if (seq !== ADMIN_ORDERS_SEQ) return; // a newer fetch is in flight — this response is stale
+  // Client-side scope guard (defense in depth): the courier tab must never
+  // show an order without a courier, whatever the server returned.
+  let items = d.items || [];
+  if (ADMIN_ORDERS.scope === 'courier') items = items.filter(o => o.courier_id);
+  const total = ADMIN_ORDERS.scope === 'courier' && items.length !== (d.items || []).length ? items.length : (d.total ?? items.length);
+  const pages = Math.max(1, Math.ceil(total / 20));
   app.innerHTML = `${adminNav()}<h1>${t('orders')}</h1>
   <div class="tabs" style="margin-bottom:10px">
     <button class="${ADMIN_ORDERS.scope === 'shop' ? 'on' : ''}" ${act('adminOrderScope', 'shop')}>🏪 ${t('shopOrders')}</button>
@@ -964,7 +985,7 @@ async function adminOrders() {
   <div class="row" style="margin-top:10px"><input id="admin-order-search" placeholder="${t('searchPlaceholder')}" value="${esc(ADMIN_ORDERS.search)}" style="flex:1">
   <button class="btn small" ${act('adminOrderSearch')}>${t('search')}</button></div></div>
   <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('customer')}</th><th>${t('status')}</th><th>${t('couriers')}</th><th>${t('actions')}</th></tr>
-  ${d.items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted" dir="ltr">${dtLtr(o.created_at)}</span></td>
+  ${items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted" dir="ltr">${dtLtr(o.created_at)}</span></td>
   <td><b>${esc(o.trade_name)}</b><br><span class="muted">${esc(itemsText(o.items))}</span></td>
   <td>${esc(o.customer_name || '—')}<br><span class="muted" dir="ltr">${esc(o.customer_phone || '')}</span> · ${esc(o.customer_commune || '')}</td>
   <td>${pill(o.status)}<div class="cell-amounts"><b>${fmt(o.total_amount)}</b><span>${t('food')}: ${fmt(o.food_amount)}</span><span>${t('delivery')}: ${fmt(o.delivery_amount)}</span></div></td>
@@ -974,7 +995,7 @@ async function adminOrders() {
   ${['pending_admin', 'rejected', 'cancelled'].includes(o.status) ? `<button class="btn ghost small" ${act('adminDeleteOrder', o.id)}>${t('deleteOrder')}</button>` : ''}
   <button class="btn ghost small" ${act('adminOrderDetail', o.id)}>${t('open')}</button></td></tr>`).join('')}</table>
   <div class="row" style="margin-top:10px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page - 1)}>${t('prevPage')}</button>
-  <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${d.total ?? d.items.length})</span>
+  <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${total})</span>
   <button class="btn ghost small" ${ADMIN_ORDERS.page >= pages ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page + 1)}>${t('nextPage')}</button></div></div>`;
   // ADMIN FIXES-2: the in-page search input is re-rendered by adminOrders()
   // on every search, so wire Enter here (not once at load - the element is
@@ -1110,6 +1131,9 @@ let ROUTE_LAYER = null;
 function clearRoute() {
   if (ROUTE_LAYER && CURRENT_MAP) { try { CURRENT_MAP.removeLayer(ROUTE_LAYER); } catch {} }
   ROUTE_LAYER = null;
+  // GAPS FIX 21 DEC 2026 (#9): the route is drawn — show the couriers
+  // list again (it was hidden while the route was on).
+  document.querySelector('.map-wrap')?.classList.remove('route-on');
 }
 async function drawCourierRoute(c) {
   clearRoute();
@@ -1136,9 +1160,14 @@ async function drawCourierRoute(c) {
   group.addTo(CURRENT_MAP);
   ROUTE_LAYER = group;
   CURRENT_MAP.fitBounds(L.latLngBounds(coords), { padding: [40, 40] });
+  // GAPS FIX 21 DEC 2026 (#9): the floating couriers list covers most of
+  // the map on a narrow screen, so the route behind it could not be seen
+  // after closing the popup. Hide the list while the route is on.
+  document.querySelector('.map-wrap')?.classList.add('route-on');
   return { kind, missingShop: !shopPt };
 }
 window.mapCloseViewRoute = () => { closeModal(); };
+window.mapShowList = () => { clearRoute(); };
 const mapLegend = (kind) => kind === 'couriers'
   ? `<p class="muted map-legend"><span><span class="dot" style="background:#0e9f6e"></span>${t('st_green')}</span><span><span class="dot" style="background:#2563eb"></span>${t('st_blue')}</span><span><span class="dot" style="background:#d97706"></span>${t('st_amber')}</span><span><span class="dot" style="background:#9ca3af"></span>${t('st_grey')}</span></p>`
   : `<p class="muted map-legend"><span>🏪 ${t('st_approved')}</span></p>`;
@@ -1156,7 +1185,8 @@ async function adminMapCouriers() {
   <div class="row" style="margin:10px 0">${chip('all', t('all'))}${chip('green', t('st_green'))}${chip('blue', t('st_blue'))}${chip('amber', t('st_amber'))}${chip('grey', t('st_grey'))}</div>
   <div class="map-wrap"><div id="admin-map" class="map map-full"></div>
   <aside class="map-panel"><h3>🛵 ${t('listCouriers')} <span class="count-pill num" style="background:var(--navy)">${list.length}</span></h3>
-  ${list.map(c => `<button type="button" class="map-row" ${act('mapCourierPopup', c.id)}><b>${esc(c.name)}</b><p>${esc(vehicleLabel(c.vehicle))} · <span dir="ltr">${esc(c.phone)}</span></p>${pill(c.color)}${c.current_order ? `<p>${t('currentOrder')}: ${esc(c.current_order.number)}</p>` : ''}</button>`).join('') || `<p class="muted">${t('noData')}</p>`}</aside></div>`;
+  ${list.map(c => `<button type="button" class="map-row" ${act('mapCourierPopup', c.id)}><b>${esc(c.name)}</b><p>${esc(vehicleLabel(c.vehicle))} · <span dir="ltr">${esc(c.phone)}</span></p>${pill(c.color)}${c.current_order ? `<p>${t('currentOrder')}: ${esc(c.current_order.number)}</p>` : ''}</button>`).join('') || `<p class="muted">${t('noData')}</p>`}</aside>
+  <button type="button" class="btn small map-show-list" ${act('mapShowList')}>${t('clearRoute')}</button></div>`;
   const m = initMap('admin-map');
   CURRENT_MAP = m;
   if (m) {
@@ -1597,7 +1627,7 @@ const ACTIONS = {
   adminAccount, adminDocuments, adminAccounts, doBackup, doDownload,
   doRestore, adminSettleRecord, adminSettlementDetail, toggleMore,
   rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull, mapCloseViewRoute,
-  adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke,
+  adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke, mapShowList,
 };
 function handleActionClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('[data-action]') : null;
