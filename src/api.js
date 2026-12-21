@@ -314,7 +314,7 @@ function orderView(db, o, viewer) {
   const view = {
     id: o.id, number: '#' + o.number, shop_id: o.shop_id,
     shop_name: shop?.shop_name || '', trade_name: shop?.trade_name || '',
-    shop_address: shop ? `${shop.trade_name} — ${shop.street}, ${shop.commune}, Oran` : '',
+    shop_address: shop ? `${shop.street}, ${shop.commune}, Oran` : '',
     shop_lat: shop?.lat ?? null, shop_lng: shop?.lng ?? null,
     shop_phone: shop?.phone || '', shop_commune: shop?.commune || '',
     distance_km: o.distance_km, food_amount: o.food_amount,
@@ -1653,11 +1653,12 @@ export async function handleApi(db, req, res, url) {
         }
         if (role === 'all' || role === 'shop') {
           out.shops = db.prepare(`SELECT s.id AS shop_id, s.user_id, s.shop_name, s.trade_name, s.phone, s.commune, s.status,
-            s.register_document, s.logo_url, u.name, u.email
+            s.register_number, s.register_document, s.logo_url, u.name, u.email
             FROM shops s JOIN users u ON u.id=s.user_id ORDER BY u.created_at DESC`).all()
             .map(s => ({
               shop_id: s.shop_id, user_id: s.user_id, shop_name: s.shop_name, trade_name: s.trade_name,
               phone: s.phone, commune: s.commune, status: s.status, name: s.name, email: s.email,
+              register_number: s.register_number || '',
               register_document_url: s.register_document ? '/api/files/' + s.register_document : null,
               logo_url: s.logo_url ? '/api/files/' + s.logo_url : null,
             }));
@@ -1734,12 +1735,9 @@ export async function handleApi(db, req, res, url) {
         const now = Date.now();
         const mapCouriers = couriers.map(c => {
           let color = 'grey';
-          if (c.online) {
-            const stale = !c.last_gps_at || now - c.last_gps_at > 10 * 60 * 1000;
-            color = stale ? 'amber' : 'green';
-          }
+          const stale = !c.last_gps_at || now - c.last_gps_at > 10 * 60 * 1000;
           const current = c.online ? db.prepare("SELECT id, number, status, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng FROM orders WHERE courier_id=? AND status IN ('assigned','arrived_shop','picked_up','arrived_customer') ORDER BY updated_at DESC LIMIT 1").get(c.id) : null;
-          if (current) color = 'blue';
+          if (c.online) color = stale ? 'amber' : (current ? 'blue' : 'green');
           // NOTES 21 DEC 2026 (#9): the map popup needs the FULL picture —
           // contact, what the courier is doing now (order stage timeline),
           // and the three route points (courier / shop / customer). Stage
@@ -1762,7 +1760,7 @@ export async function handleApi(db, req, res, url) {
               customer: { name: current.customer_name, surname: current.customer_surname, phone: current.customer_phone, address: current.customer_address, commune: current.customer_commune, lat: current.customer_lat, lng: current.customer_lng },
             };
           }
-          return { id: c.id, name: c.name, phone: c.phone, email: c.email || null, vehicle: c.vehicle, online: !!c.online, lat: c.last_lat, lng: c.last_lng, gps_age_sec: c.last_gps_at ? Math.round((now - c.last_gps_at) / 1000) : null, color, current_order: currentOrder };
+          return { id: c.id, name: c.name, phone: c.phone, email: c.email || null, vehicle: c.vehicle, online: !!c.online, stale, lat: c.last_lat, lng: c.last_lng, gps_age_sec: c.last_gps_at ? Math.round((now - c.last_gps_at) / 1000) : null, color, current_order: currentOrder };
         });
         return json(res, 200, { ok: true, couriers: mapCouriers, shops: shops.map(s => ({ id: s.id, name: s.shop_name, trade_name: s.trade_name, lat: s.lat, lng: s.lng, commune: s.commune })) });
       }
