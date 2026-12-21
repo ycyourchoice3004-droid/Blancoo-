@@ -187,6 +187,7 @@ try {
   const entry = (st.data.items || []).find(s => s.order_number === orderNum);
   check('settlement row auto-created on delivery', !!entry && entry.food_amount === food && entry.total_amount === food + entry.delivery_amount, JSON.stringify(entry));
   check('settlement totals match the order', st.data.totals.food_owed === food && st.data.totals.fees_total === entry.delivery_amount, JSON.stringify(st.data.totals));
+  check('delivery fee already kept automatically at delivery', entry.kept_blancoo === entry.delivery_amount, JSON.stringify(entry));
   check('no discrepancies after delivery', st.data.discrepancies.missing_settlements.length === 0 && st.data.discrepancies.mismatched.length === 0, JSON.stringify(st.data.discrepancies));
   const stId = entry.id;
   // Partial payment to the shop, then the same key again -> replay, no duplicate op.
@@ -201,10 +202,14 @@ try {
   check('overpay to shop rejected', r.status === 400 && r.data.error === 'OVERPAY', JSON.stringify(r.data));
   r = await req('admin', 'POST', `/api/admin/settlements/${stId}/record`, { idempotency_key: 'settle-key-003', kind: 'pay_shop', amount: 700, note: 'rest of food price' });
   check('pay remainder -> status paid', r.status === 200 && r.data.settlement.status === 'paid' && r.data.settlement.paid_to_shop === 1200, JSON.stringify(r.data));
+  // 21 Dec 2026 (#10 profit is AUTOMATIC): the fee is already kept at
+  // delivery, so a manual keep_fee for the same fee must NOT double-count
+  // — the OVERPAY guard rejects it. The ops log keeps only the payments
+  // the admin recorded by hand (2 pay_shop rows here).
   r = await req('admin', 'POST', `/api/admin/settlements/${stId}/record`, { idempotency_key: 'settle-key-004', kind: 'keep_fee', amount: entry.delivery_amount, note: 'Blancoo keeps delivery fee' });
-  check('record Blancoo fee kept', r.status === 200 && r.data.settlement.kept_blancoo === entry.delivery_amount, JSON.stringify(r.data));
+  check('manual keep_fee on top of the automatic profit is rejected (no double-count)', r.status === 400 && r.data.error === 'OVERPAY', JSON.stringify(r.data));
   det = await req('admin', 'GET', `/api/admin/settlements/${stId}`);
-  check('ops log has 3 rows with dates', (det.data.ops || []).length === 3 && det.data.ops.every(o => o.at && o.kind && o.amount), JSON.stringify(det.data.ops));
+  check('ops log has 2 rows with dates (pay_shop only — auto profit is stored, not an op)', (det.data.ops || []).length === 2 && det.data.ops.every(o => o.at && o.kind && o.amount), JSON.stringify(det.data.ops));
   const st2 = await req('admin', 'GET', '/api/admin/settlements');
   check('ledger totals: shop fully paid, fee kept', st2.data.totals.paid_to_shops === 1200 && st2.data.totals.remaining_to_shops === 0 && st2.data.totals.fees_kept === entry.delivery_amount, JSON.stringify(st2.data.totals));
 

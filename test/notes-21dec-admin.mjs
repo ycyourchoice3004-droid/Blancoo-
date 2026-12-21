@@ -247,22 +247,24 @@ try {
   r = await req('courier2', 'POST', `/api/courier/orders/${orderC}/deliver-photo`, { dataBase64: pngB64 });
   check('order C delivered with photo', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('admin', 'GET', `/api/admin/orders/${orderC}/money`);
-  check('#10 money: shop price = food, delivery price = fee, profit recorded 0 before settlement',
+  check('#10 money: shop price = food, delivery price = fee, profit automatic at delivery',
     r.status === 200 && r.data.food_amount === 1200 && r.data.delivery_amount === deliveryC && r.data.total_amount === 1200 + deliveryC
-    && r.data.kept_blancoo === 0 && r.data.settlement_status === 'unpaid', JSON.stringify(r.data));
+    && r.data.kept_blancoo === deliveryC && r.data.settlement_status === 'unpaid', JSON.stringify(r.data));
   check('#10 money on a pending order has no settlement yet',
     (await req('admin', 'GET', `/api/admin/orders/${orderB}/money`)).data.settlement_status === null);
-  // book the keep_fee op, then the profit shows
+  // 21 Dec 2026 (#10 profit is AUTOMATIC): the fee is already kept at
+  // delivery, so a manual keep_fee for the same fee must NOT double-count
+  // — the OVERPAY guard rejects it, and the money card keeps showing it.
   {
     const st = await req('admin', 'GET', '/api/admin/settlements');
     const orderCDetail = await req('admin', 'GET', `/api/admin/orders/${orderC}`);
     const row = st.data.items.find(s => s.order_number === orderCDetail.data.order.number);
     check('settlement row exists for order C', !!row, JSON.stringify(st.data.items.map(s => s.order_number)));
+    check('settlement row already shows the automatic profit', row && row.kept_blancoo === deliveryC, JSON.stringify(row));
     r = await req('admin', 'POST', `/api/admin/settlements/${row.id}/record`, { idempotency_key: 'admin22-keepfee-c', kind: 'keep_fee', amount: deliveryC, note: 'test' });
-    check('record keep_fee op', r.status === 200, JSON.stringify(r.data));
+    check('manual keep_fee on top of the automatic profit is rejected (no double-count)', r.status === 400 && r.data.error === 'OVERPAY', JSON.stringify(r.data));
     r = await req('admin', 'GET', `/api/admin/orders/${orderC}/money`);
-    check('#10 money: kept_blancoo shows the recorded profit', r.status === 200 && r.data.kept_blancoo === deliveryC, JSON.stringify(r.data));
-    r = await req('admin', 'GET', `/api/admin/orders/${orderC}/money`);
+    check('#10 money: kept_blancoo still shows the automatic profit', r.status === 200 && r.data.kept_blancoo === deliveryC, JSON.stringify(r.data));
     check('#10 money on unknown order 404', (await req('admin', 'GET', '/api/admin/orders/nope/money')).status === 404);
   }
 

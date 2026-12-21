@@ -1,7 +1,7 @@
 // Admin Fixes-2 — VM render tests for the round-2 fixes, 20 Dec 2026.
 // Runs the real public/app.js in node:vm with a minimal DOM stub, as an
 // ADMIN user, and proves:
-//  1. index.html loads the JS/CSS with a version query (?v=20261220-r3),
+//  1. index.html loads the JS/CSS with a version query (?v=20261221-admin-restyle),
 //     with a comment telling the next editor to bump it on every change;
 //  2. pressing Enter in the in-page #admin-order-search runs the search
 //     exactly once (a non-Enter key runs nothing);
@@ -23,8 +23,8 @@ const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.ur
 const styleCss = fs.readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
 
 // ---- static checks ----
-check('index.html loads /app.js with ?v=20261220-r3', indexHtml.includes('/app.js?v=20261220-r3'));
-check('index.html loads /style.css with ?v=20261220-r3', indexHtml.includes('/style.css?v=20261220-r3'));
+check('index.html loads /app.js with ?v=20261221-admin-restyle', indexHtml.includes('/app.js?v=20261221-admin-restyle'));
+check('index.html loads /style.css with ?v=20261221-admin-restyle', indexHtml.includes('/style.css?v=20261221-admin-restyle'));
 check('index.html has no unversioned /app.js or /style.css ref',
   !/src="\/app\.js"/.test(indexHtml) && !/href="\/style\.css"/.test(indexHtml));
 check('index.html tells the next editor to bump ?v= on every change',

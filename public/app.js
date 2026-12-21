@@ -82,6 +82,13 @@ const T = {
     discrepancy: 'فرق مالي', missingSettlement: 'طلب مسلَّم بلا تسوية',
     // ADMIN REDESIGN (20 Dec 2026) — model chrome labels
     liveOps: 'تشغيل وهران — مباشر', dashTitle: 'تشغيل وهران اليوم',
+    // ADMIN RESTYLE (21 Dec 2026) — Starloom dashboard (mockup v1) labels
+    dashboard: 'لوحة التحكم', platformManager: 'مدير المنصة',
+    greetMorning: 'صباح الخير', greetEvening: 'مساء الخير',
+    dateChip: 'ولاية وهران · اليوم', recentOrders: 'أحدث الطلبات',
+    recentOrdersSub: 'آخر 5 طلبات في وهران', metricOf: 'منها', metricOutOf: 'من أصل',
+    feesTotalSub: 'المجموع حتى الآن — وهران', readyPickup: 'جاهز للاستلام',
+    noOpenTickets: 'لا توجد تذاكر مفتوحة', allSupportHandled: 'كل طلبات الدعم تمت معالجتها',
     sectionsTitle: 'أقسام الإدارة — كل قسم لوحده', openSection: 'فتح القسم', more: 'المزيد',
     mapCouriers: 'خريطة المندوبين', currentOrders: 'الطلبات الحالية', profits: 'الأرباح',
     mapShops: 'خريطة المحلات', viewFullDetails: 'عرض التفاصيل الكاملة', listCouriers: 'المندوبون على الخريطة', listShops: 'المحلات على الخريطة',
@@ -92,7 +99,7 @@ const T = {
     // NOTES 21 DEC 2026 — admin (orders split, money, documents, invites, support special)
     shopOrders: 'طلبات المتاجر', courierOrders: 'طلبات المندوبين',
     moneyDetails: 'تفاصيل المبلغ', ourProfit: 'ربحنا (Blancoo)',
-    profitPending: 'لم يُسجَّل بعد في التسوية — الربح هو رسم التوصيل كاملاً عند التسوية',
+    profitPending: 'لم يُسجَّل بعد — الربح هو رسم التوصيل كاملاً ويُسجَّل تلقائياً عند التسليم',
     deleteOrder: 'حذف الطلب', confirmDeleteOrder: 'تأكيد حذف هذا الطلب نهائياً؟',
     documentsCouriers: 'وثائق المندوبين', documentsShops: 'وثائق المحلات',
     descDocuments: 'وثائق المندوبين والمحلات لفتح الحساب.',
@@ -207,6 +214,13 @@ const T = {
     discrepancy: 'Écart financier', missingSettlement: 'Commande livrée sans règlement',
     // ADMIN REDESIGN (20 Dec 2026) — model chrome labels
     liveOps: 'Oran — en direct', dashTitle: 'Oran aujourd’hui',
+    // ADMIN RESTYLE (21 Dec 2026) — Starloom dashboard (mockup v1) labels
+    dashboard: 'Tableau de bord', platformManager: 'Responsable de la plateforme',
+    greetMorning: 'Bonjour', greetEvening: 'Bonsoir',
+    dateChip: 'Wilaya d’Oran · Aujourd’hui', recentOrders: 'Dernières commandes',
+    recentOrdersSub: 'Les 5 dernières commandes à Oran', metricOf: 'dont', metricOutOf: 'sur',
+    feesTotalSub: 'Total à ce jour — Oran', readyPickup: 'Prêt à prendre une commande',
+    noOpenTickets: 'Aucun ticket ouvert', allSupportHandled: 'Toutes les demandes ont été traitées',
     sectionsTitle: 'Sections de l’administration — chacune à part', openSection: 'Ouvrir la section', more: 'Plus',
     mapCouriers: 'Carte des livreurs', currentOrders: 'Commandes en cours', profits: 'Bénéfices',
     mapShops: 'Carte des boutiques', viewFullDetails: 'Voir tous les détails', listCouriers: 'Livreurs sur la carte', listShops: 'Boutiques sur la carte',
@@ -217,7 +231,7 @@ const T = {
     // NOTES 21 DEC 2026 — admin (orders split, money, documents, invites, support special)
     shopOrders: 'Commandes boutiques', courierOrders: 'Commandes livreurs',
     moneyDetails: 'Détails du montant', ourProfit: 'Notre bénéfice (Blancoo)',
-    profitPending: 'Pas encore enregistré dans le règlement — le bénéfice est le frais de livraison complet une fois réglé',
+    profitPending: 'Pas encore enregistré — le bénéfice est le frais de livraison complet, enregistré automatiquement à la livraison',
     deleteOrder: 'Supprimer la commande', confirmDeleteOrder: 'Confirmer la suppression définitive de cette commande ?',
     documentsCouriers: 'Documents des livreurs', documentsShops: 'Documents des boutiques',
     descDocuments: 'Documents des livreurs et des boutiques pour l’ouverture de compte.',
@@ -369,11 +383,13 @@ function updateNavCounts(stats, alerts) {
   }
   const bell = $('#bell-count');
   if (bell && NAV_COUNTS.notif != null) { bell.textContent = NAV_COUNTS.notif; bell.hidden = !NAV_COUNTS.notif; }
-  // NOTES 21 DEC 2026 (#20): the support nav pill PULSES while tickets
+  // NOTES 21 DEC 2026 (#20): the support nav item PULSES while tickets
   // are open, so the admin sees at a glance that a reply is needed.
+  // ADMIN RESTYLE (21 Dec 2026): the nav item is the sidebar .nav-item now
+  // (the old top-bar .tb-item is kept for merchant/courier only).
   const supportPill = document.querySelector('[data-nav-count="support"]');
   if (supportPill && supportPill.closest) {
-    const btn = supportPill.closest('.tb-item');
+    const btn = supportPill.closest('.nav-item') || supportPill.closest('.tb-item');
     if (btn) btn.classList.toggle('support-hot', (NAV_COUNTS.support || 0) > 0);
   }
 }
@@ -382,6 +398,17 @@ function refreshTopNav() {
   if (ME.user.role === 'admin') adminNav();
   else if (ME.user.role === 'merchant') merchantNav();
   else courierNav();
+}
+// ADMIN RESTYLE (21 Dec 2026): Starloom shell — the admin gets the sidebar
+// layout (body.admin-mode) and the top-bar pill nav is hidden for the admin
+// only; merchant/courier keep the top-bar nav. Called from render() once
+// the role is known, and with false on the login screen.
+function setAdminChrome(on) {
+  document.body.classList.toggle('admin-mode', on);
+  const sb = $('#admin-sidebar');
+  if (sb) sb.hidden = !on;
+  const tn = $('#topnav');
+  if (tn) tn.style.display = on ? 'none' : '';
 }
 document.documentElement.lang = LANG;
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
@@ -867,70 +894,107 @@ async function courierRewards() {
 
 // ================= ADMIN =================
 function adminNav() {
-  // ADMIN REDESIGN: model pill nav in the top bar (row 2, #topnav).
-  // All 14 real sections stay reachable: 8 pills in the row + 5 under
-  // المزيد (rewards, pricing, backups, errors, audit). Counts come from
-  // NAV_COUNTS (real /api/admin/stats + /api/admin/alerts only); a count
-  // with no data yet stays hidden, never invented. Alert counts are amber.
-  // ADMIN FEATURES-1: the single map is split in two, like the model —
-  // 'map' is the couriers map, 'shopsMap' the shops map (two pills).
+  // ADMIN RESTYLE (21 Dec 2026): Starloom sidebar nav (mockup v1) — the
+  // admin's sections live in the right-hand sidebar (#sidebar-nav), not in
+  // the top-bar pill row any more. Every real section stays reachable: the
+  // 9 main items + the 6 former المزيد items are all plain sidebar items
+  // now (no overflow menu). Counts come from NAV_COUNTS (real
+  // /api/admin/stats + /api/admin/alerts only); a count with no data yet
+  // stays hidden, never invented. Alert counts are red badges.
+  // The two maps stay two separate sections, like the model — 'map' is the
+  // couriers map, 'shopsMap' the shops map. 'shops'/'couriers' are the two
+  // role tabs of the accounts list, shown as their own items like the
+  // mockup (المتاجر / المندوبون).
   const pillBtn = (v, l, ck, alert) => {
     const n = ck ? (NAV_COUNTS[ck] || 0) : 0;
-    return `<button class="tb-item${VIEW === v ? ' on' : ''}" ${act('go', v)}>${l}${ck ? `<span class="n${alert ? ' alert' : ''} num" data-nav-count="${ck}"${n ? '' : ' hidden'}>${n}</span>` : ''}</button>`;
+    return `<button class="nav-item${VIEW === v ? ' active' : ''}" ${act('go', v)}><span class="dot"></span>${l}${ck ? `<span class="nav-badge num" data-nav-count="${ck}"${n ? '' : ' hidden'}>${n}</span>` : ''}</button>`;
   };
-  const moreViews = ['documents', 'rewards', 'pricing', 'backups', 'errors', 'audit'];
   const html =
-    pillBtn('home', t('home')) +
+    pillBtn('home', t('dashboard')) +
     pillBtn('notif', t('alerts'), 'notif', true) +
     pillBtn('map', t('mapCouriers'), 'map', false) +
     pillBtn('shopsMap', t('mapShops')) +
-    pillBtn('orders', t('currentOrders'), 'orders', true) +
-    pillBtn('finance', t('profits')) +
-    pillBtn('shops', t('newShops'), 'shops', true) +
-    pillBtn('support', t('quickSupport'), 'support', true) +
+    pillBtn('orders', t('orders'), 'orders', true) +
+    pillBtn('finance', t('finance')) +
+    pillBtn('shops', t('shops'), 'shops', true) +
+    pillBtn('couriers', t('couriers')) +
+    pillBtn('support', t('support'), 'support', true) +
     pillBtn('accounts', t('accounts'), 'accounts', true) +
-    `<span class="more-wrap"><button class="tb-item${moreViews.includes(VIEW) ? ' on' : ''}" ${act('toggleMore')}>${t('more')}</button>` +
-    `<span class="more-pop" id="more-pop" hidden>${moreViews.map(v => `<button class="more-item${VIEW === v ? ' on' : ''}" ${act('go', v)}>${t(v)}</button>`).join('')}</span></span>`;
-  const nav = $('#topnav');
+    pillBtn('documents', t('documents')) +
+    pillBtn('rewards', t('rewards')) +
+    pillBtn('pricing', t('pricing')) +
+    pillBtn('backups', t('backups')) +
+    pillBtn('errors', t('errors')) +
+    pillBtn('audit', t('audit'));
+  const nav = $('#sidebar-nav');
   if (nav) nav.innerHTML = html;
+  const logo = $('#sidebar-logo');
+  if (logo) logo.innerHTML = `<div class="logo-mark">B</div><div><div class="logo-name">Blancoo</div><div class="logo-sub">${t('admin')}</div></div>`;
+  const user = $('#sidebar-user');
+  if (user && ME) {
+    const name = ME.user.name || ME.user.email || '';
+    user.innerHTML = `<div class="avatar">${esc(String(name).trim().charAt(0) || '؟')}</div><div><div class="name">${esc(name)}</div><div class="role">${t('platformManager')}</div></div>`;
+  }
   return '';
 }
+// ADMIN RESTYLE (21 Dec 2026): mockup status pill for the dashboard's
+// recent-orders table — plain pill, no dot (delivered green, rejected /
+// cancelled gray, anything still moving amber), label from the same st_*
+// i18n keys as the badge system. The .badge pill (with dot) stays for the
+// other admin tables.
+const statusPill = (s) => {
+  const cls = s === 'delivered' ? 'green' : (s === 'rejected' || s === 'cancelled') ? 'gray' : 'amber';
+  const label = (T[LANG] && T[LANG]['st_' + s]) || T.ar['st_' + s] || s;
+  return `<span class="pill ${cls}">${esc(label)}</span>`;
+};
 async function adminHome() {
+  adminNav();
   const d = await api('/api/admin/stats');
   const a = await api('/api/admin/alerts');
-  // ADMIN REDESIGN: model dashboard — title + date, 5 KPI blocks, then
-  // أقسام الإدارة with one card per section. Every number comes from the
-  // two responses above; there is NO "في الطريق" or "ملغاة" KPI because
-  // /api/admin/stats returns no such field, and blancooFees is the
-  // all-time total (labelled رسوم Blancoo, never "مداخيل اليوم").
+  // ADMIN RESTYLE (21 Dec 2026): the mockup dashboard shows the 5 most
+  // recent orders and the couriers online — both from the real endpoints
+  // (/api/admin/orders, /api/admin/map). A failed fetch leaves that panel
+  // empty; nothing is ever invented. blancooFees is the all-time total
+  // (labelled رسوم Blancoo, never "مداخيل اليوم").
+  let recent = [];
+  try { const o = await api('/api/admin/orders?page=1'); recent = (o.items || []).slice(0, 5); } catch { recent = []; }
+  let online = [];
+  try { const m = await api('/api/admin/map'); MAP_DATA = m; online = (m.couriers || []).filter(c => c.lat != null); } catch { online = []; }
   const today = new Date().toLocaleDateString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  const kpi = (tile, emoji, label, value) => `<div class="card kpi"><span class="tile ${tile}">${emoji}</span><div><b class="num">${value}</b><span>${label}</span></div></div>`;
-  const section = (view, tile, emoji, label, desc, count, countClass) => `<button class="section-card" ${act('go', view)}><span class="tile ${tile}">${emoji}</span><h3>${label}${count != null ? ` <span class="count-pill num ${countClass || ''}">${count}</span>` : ''}</h3><p>${desc}</p><span class="go">${t('openSection')} ←</span></button>`;
-  app.innerHTML = `${adminNav()}<div class="page-head"><h1>${t('dashTitle')}</h1><p class="muted">${today}</p></div>
-  <div class="kpis">
-    ${kpi('red', '📦', t('todayOrders'), d.ordersToday)}
-    ${kpi('green', '✓', t('deliveredToday'), d.deliveredToday)}
-    ${kpi('amber', '⏳', t('pendingOrders'), d.pendingOrders)}
-    ${kpi('blue', '🛵', t('onlineCouriers'), d.couriersOnline)}
-    ${kpi('violet', '💰', t('blancooFees'), fmt(d.blancooFees))}
+  const greet = new Date().getHours() < 12 ? t('greetMorning') : t('greetEvening');
+  const metric = (label, value, sub, accent) => `<div class="card metric${accent ? ' accent' : ''}"><div class="label">${label}</div><div class="value num">${value}</div><div class="sub">${sub}</div></div>`;
+  const tickets = (a.tickets || []).slice(0, 3);
+  const openCount = (a.tickets || []).filter(x => x.status === 'open').length;
+  const dotColor = { green: '#22a447', blue: '#2563eb', amber: '#d97706', grey: '#9ca3af' };
+  app.innerHTML = `${adminNav()}
+  <div class="topbar-dash"><div><div class="greeting">${greet}</div><div class="date-line">${today} — ${t('dashTitle')}</div></div><div class="date-chip">${t('dateChip')}</div></div>
+  <div class="metrics">
+    ${metric(t('todayOrders'), d.ordersToday, `${t('metricOf')} <b>${d.pendingOrders}</b> ${t('pendingOrders')}`)}
+    ${metric(t('deliveredToday'), d.deliveredToday, `${t('metricOutOf')} ${d.ordersToday} ${t('todayOrders')}`)}
+    ${metric(t('onlineCouriers'), d.couriersOnline, `${t('pendingCouriers')}: <b>${d.couriersPending}</b>`)}
+    ${metric(t('blancooFees'), fmt(d.blancooFees), t('feesTotalSub'), true)}
   </div>
-  <h2>${t('sectionsTitle')}</h2>
-  <div class="cards-grid">
-    ${section('notif', 'red', '🔔', t('alerts'), t('descNotif'), a.tickets.length, 'amber')}
-    ${section('map', 'green', '🗺️', t('mapCouriers'), t('descMap'), d.couriersOnline, 'neutral')}
-    ${section('shopsMap', 'amber', '🏪', t('mapShops'), t('descMapShops'), null)}
-    ${section('orders', 'blue', '📦', t('currentOrders'), t('descOrders'), d.pendingOrders, 'amber')}
-    ${section('finance', 'violet', '💰', t('profits'), t('descFinance'), null)}
-    ${section('shops', 'amber', '🏪', t('newShops'), t('descShops'), d.shopsPending, 'amber')}
-    ${section('support', 'blue', '💬', t('quickSupport'), t('descSupport'), a.tickets.length, 'amber')}
-    ${section('documents', 'amber', '📄', t('documents'), t('descDocuments'), null)}
-    ${section('accounts', 'green', '👥', t('people'), t('descAccounts'), d.shopsPending + d.couriersPending, 'amber')}
-    ${section('rewards', 'red', '🎁', t('rewards'), t('descRewards'), null)}
+  <div class="panel">
+    <div class="panel-title">${t('recentOrders')}</div>
+    <div class="panel-sub">${t('recentOrdersSub')}</div>
+    ${recent.length ? `<table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('couriers')}</th><th>${t('status')}</th><th>${t('amount')}</th></tr>
+    ${recent.map(o => `<tr><td class="num"><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1">${esc(o.number)}</a></td><td>${esc(o.trade_name)}</td><td>${esc(o.courier_name || '—')}</td><td>${statusPill(o.status)}</td><td class="amount num">${fmt(o.total_amount)}</td></tr>`).join('')}</table>` : `<p class="muted">${t('noData')}</p>`}
   </div>
-  <h2>${t('alerts')}</h2>
-  ${a.tickets.map(x => `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${esc(x.role)} · ${dt(x.created_at)}</span>
-    <button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
-  ${a.lowAcceptanceCouriers.map(c => `<div class="card"><b>${esc(c.name)}</b> — ${t('acceptance')}: ${c.acceptance_rate}%</div>`).join('')}`;
+  <div class="bottom-row">
+    <div class="panel" style="margin-top:0">
+      <div class="panel-title">${t('onlineCouriers')}</div>
+      <div class="mini-list">
+        ${online.map(c => `<div class="mini-row"><span class="status-dot" style="background:${dotColor[c.color] || '#9ca3af'}"></span><div class="grow"><div class="name">${esc(c.name)}</div><div class="detail">${esc(vehicleLabel(c.vehicle))}${c.current_order ? ` — ${t('currentOrder')}: ${esc(c.current_order.number)}` : ` — ${t('readyPickup')}`}</div></div>${pill(c.color)}</div>`).join('') || `<p class="muted">${t('noData')}</p>`}
+      </div>
+    </div>
+    <div class="panel" style="margin-top:0">
+      <div class="panel-title">${t('support')}</div>
+      <div class="mini-list">
+        ${tickets.map(x => `<button type="button" class="mini-row" ${act('ticketOpen', x.id)}><div class="grow"><div class="name">${esc(x.subject)}</div><div class="detail">${x.role === 'merchant' ? t('fromMerchant') : x.role === 'courier' ? t('fromCourier') : esc(x.role || '')} — ${dt(x.created_at)}</div></div>${pill(x.status)}</button>`).join('')}
+        ${openCount === 0 ? `<div class="mini-row"><div class="grow"><div class="name ok-note">${t('noOpenTickets')}</div><div class="detail">${t('allSupportHandled')}</div></div></div>` : ''}
+      </div>
+    </div>
+  </div>`;
 }
 // ADMIN FIXES-1: order items are stored as objects, never plain strings —
 // the merchant sends {label} and newer orders {name, qty, price}. Joining
@@ -1417,17 +1481,16 @@ async function adminFinance() {
   const s = await api('/api/admin/settlements');
   const disc = s.discrepancies;
   const hasDisc = disc.missing_settlements.length || disc.mismatched.length;
-  // ADMIN REDESIGN: model finance — 3 profit boxes + payout banner +
-  // per-shop rows. All three boxes are server-computed totals: shop money
-  // is SUM(food_amount), delivery money is SUM(delivery_amount) (that fee
-  // is what Blancoo keeps), and the Blancoo box is the settled kept-fees
-  // total from the ledger (kept / total). The delivered-orders count moves
-  // to the subtitle line.
+  // ADMIN RESTYLE (21 Dec 2026): the finance boxes use the same mockup
+  // metric cards as the dashboard (label / value / sub, fees card red).
+  // All three boxes are server-computed totals: shop money is SUM(food),
+  // delivery money is SUM(delivery) (that fee is what Blancoo keeps), and
+  // the Blancoo box is the settled kept-fees total from the ledger.
   app.innerHTML = `${adminNav()}<div class="page-head"><h1>${t('finance')}</h1><p class="muted">${t('deliveredCount')}: ${d.totals.n}</p></div>
-  <div class="kpis" style="grid-template-columns:repeat(3,1fr)">
-    <div class="card kpi"><span class="tile red">🏪</span><div><b class="num">${fmt(d.totals.food)}</b><span>${t('shopAmount')}</span></div></div>
-    <div class="card kpi"><span class="tile blue">🛵</span><div><b class="num">${fmt(d.totals.fees)}</b><span>${t('deliveryAmount')}</span></div></div>
-    <div class="card kpi"><span class="tile violet">💰</span><div><b class="num">${fmt(s.totals.fees_kept)} / ${fmt(s.totals.fees_total)}</b><span>${t('feesKept')}</span></div></div>
+  <div class="metrics" style="grid-template-columns:repeat(3,1fr)">
+    <div class="card metric"><div class="label">${t('shopAmount')}</div><div class="value num">${fmt(d.totals.food)}</div><div class="sub">${t('deliveredCount')}: ${d.totals.n}</div></div>
+    <div class="card metric"><div class="label">${t('deliveryAmount')}</div><div class="value num">${fmt(d.totals.fees)}</div><div class="sub">${t('shops')}: ${d.perShop.length}</div></div>
+    <div class="card metric accent"><div class="label">${t('feesKept')}</div><div class="value num">${fmt(s.totals.fees_kept)} / ${fmt(s.totals.fees_total)}</div><div class="sub">${t('remainingToShops')}: ${fmt(s.totals.remaining_to_shops)}</div></div>
   </div>
   ${s.totals.remaining_to_shops > 0 ? `<div class="card banner"><b>${t('remainingToShops')}: ${fmt(s.totals.remaining_to_shops)}</b><p class="muted">${t('paidToShops')}: ${fmt(s.totals.paid_to_shops)} · ${t('food')}: ${fmt(s.totals.food_owed)}</p></div>` : ''}
   <div class="card"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
@@ -1543,7 +1606,7 @@ async function render() {
   $('#foot-note').textContent = 'Blancoo — ' + t('oranOnly');
   if (!ME) {
     const ok = await loadMe();
-    if (!ok) return authView();
+    if (!ok) { setAdminChrome(false); return authView(); }
   }
   $('#logout-btn').style.display = '';
   $('#logout-btn').textContent = '⏻ ' + t('logout');
@@ -1551,6 +1614,7 @@ async function render() {
   // ADMIN REDESIGN: top-bar chrome per role. Search + bell + live line are
   // admin-only; other roles never see a control that does nothing for them.
   const isAdmin = ME.user.role === 'admin';
+  setAdminChrome(isAdmin);
   $('#brand-live').style.display = isAdmin ? '' : 'none';
   $('#brand-live-text').textContent = t('liveOps');
   $('#top-search-form').style.display = isAdmin ? '' : 'none';

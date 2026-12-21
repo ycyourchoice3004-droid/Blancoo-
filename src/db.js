@@ -295,10 +295,13 @@ CREATE INDEX IF NOT EXISTS idx_settle_ops_settlement ON settlement_ops(settlemen
 -- order, created by the backfill below (and by the deliver handler going
 -- forward — see src/api.js). Money model, unchanged: the customer pays the
 -- courier the TOTAL; the courier gives the shop the FOOD price; Blancoo
--- keeps the DELIVERY fee. paid_to_shop / kept_blancoo are the running
--- totals of the settlement_ops rows, so the ledger can never drift from
--- its own log. status: unpaid (nothing paid to the shop yet) / partial /
--- paid (food fully paid to the shop).
+-- keeps the DELIVERY fee. paid_to_shop is the running total of the
+-- pay_shop settlement_ops rows; kept_blancoo is the delivery fee kept for
+-- the order — booked automatically at delivery (21 Dec 2026, #10), plus
+-- any manual keep_fee ops, capped at the delivery fee by the OVERPAY
+-- guard, so the ledger can never drift above the fee. status: unpaid
+-- (nothing paid to the shop yet) / partial / paid (food fully paid to
+-- the shop).
 CREATE TABLE IF NOT EXISTS settlements (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
@@ -322,6 +325,22 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 `;
 
+// 21 Dec 2026 (note #10 — profit is AUTOMATIC): the delivery fee is
+// Blancoo's kept profit, booked automatically when the order is delivered.
+// Rule: for a delivered order, kept_blancoo = the full delivery fee — no
+// manual keep_fee booking needed. Stored on the settlements row itself
+// (NOT as a settlement_op: the ops log stays the log of payments the
+// admin recorded by hand). The update never lowers kept_blancoo and never
+// exceeds the delivery fee, so an admin who manually booked part (or all)
+// of the fee before this change is never double-counted, and re-running is
+// a no-op. Returns true when the stored value changed.
+export function applyAutoKeepFee(db, settlementId, deliveryAmount) {
+  const amount = Math.round(Number(deliveryAmount)) || 0;
+  if (amount <= 0) return false;
+  const res = db.prepare(`UPDATE settlements SET kept_blancoo = max(kept_blancoo, ?) WHERE id = ? AND kept_blancoo < ?`).run(amount, settlementId, amount);
+  return res.changes > 0;
+}
+
 // FINAL EXECUTION (20 Dec 2026): settlement ledger backfill, shared by
 // openDb (every boot) and by restoreBackup (after a restore, so an old
 // snapshot that predates the ledger still leaves a complete ledger).
@@ -337,6 +356,17 @@ export function backfillSettlements(db) {
       FROM orders o WHERE o.status='delivered'
         AND NOT EXISTS (SELECT 1 FROM settlements s WHERE s.order_id = o.id)`);
   } catch (e) { console.warn('[db] settlement backfill skipped:', e.message); }
+  // 21 Dec 2026 (#10 automatic profit): orders delivered BEFORE this
+  // change have settlement rows with kept_blancoo = 0 (the old code only
+  // booked the fee on a manual keep_fee op). Fill the automatic fee for
+  // every delivered order's settlement — idempotent (see
+  // applyAutoKeepFee), logged, no other order data touched.
+  try {
+    const rows = db.prepare(`SELECT s.id, s.delivery_amount FROM settlements s JOIN orders o ON o.id = s.order_id WHERE o.status = 'delivered'`).all();
+    let filled = 0;
+    for (const row of rows) if (applyAutoKeepFee(db, row.id, row.delivery_amount)) filled++;
+    if (filled) console.log(`[db] auto keep_fee applied to ${filled} delivered order(s)`);
+  } catch (e) { console.warn('[db] auto keep_fee backfill skipped:', e.message); }
 }
 
 export function openDb(dbPath) {
