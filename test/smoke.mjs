@@ -57,14 +57,16 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   return { status: res.status, data };
 }
 // Brute-force a CAPTCHA answer from its salted hash (see above).
+// 21 Dec 2026 (note #3): the answer is a 5-digit string (10000-99999),
+// not the old arithmetic result (-7..18).
 function solveCaptcha(id) {
   const db = new DatabaseSync(DB, { readOnly: true });
   const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
   db.close();
   if (!row) throw new Error('captcha row not found: ' + id);
   const [salt, h] = row.answer_hash.split('$');
-  for (let ans = -7; ans <= 18; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return ans;
+  for (let ans = 10000; ans <= 99999; ans++) {
+    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
   }
   throw new Error('could not brute-force captcha answer');
 }
@@ -147,8 +149,10 @@ try {
   const expectedDelivery = Math.max(250, Math.round(dist * 55));
   check('server-side delivery price (55/km, min 250)', r.data.delivery_amount === expectedDelivery && r.data.total_amount === 1500 + expectedDelivery, `got ${r.data.delivery_amount}, dist ${dist}`);
   check('order number format #1001+', /^#\d+$/.test(r.data.number));
-  const orderId = r.data.id, orderNum = r.data.number, code = r.data.delivery_code;
-  check('delivery code is 4 digits', /^\d{4}$/.test(code));
+  const orderId = r.data.id, orderNum = r.data.number;
+  // 21 Dec 2026 (notes #17/#18): NO delivery code at all — the create
+  // response carries delivery_code: null and nothing to type later.
+  check('no delivery code in create response', r.data.delivery_code === null, JSON.stringify(r.data));
 
   // 5. register + approve a courier (documents validated as real images)
   const docs = ['id', 'licence', 'vehicle_photo', 'bag_photo', 'face_front', 'face_right', 'face_left', 'face_up', 'id_selfie']
@@ -191,28 +195,27 @@ try {
   check('customer data visible after acceptance', mine && mine.customer_phone === '0661234567');
   check('delivery code STILL hidden from courier', mine && !mine.delivery_code);
 
-  // 8. stages to delivery with the correct code
+  // 8. stages to delivery — no code any more (notes #17/#18): a stray
+  // `code` field in the body is ignored and the order still delivers.
   for (const [stage, label] of [['arrived_shop', 'arrived shop'], ['picked_up', 'picked up'], ['arrived_customer', 'arrived customer']]) {
     r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
     check(`stage: ${label}`, r.status === 200, JSON.stringify(r.data));
   }
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: '0000' });
-  check('wrong delivery code rejected', r.status === 401 && r.data.error === 'BAD_CODE');
-  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code });
-  check('delivered with correct code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  check('stray code field ignored, order delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
 
-  // 9. delivery-code lockout: 5 wrong codes on a fresh order locks code entry
+  // 9. no lockout any more either: a second order delivers with no code
+  // at all, and a repeat deliver is a plain WRONG_STAGE (not a lockout).
   const o2 = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
   await req('admin', 'POST', `/api/admin/orders/${o2.data.id}/decide`, { approve: true });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_shop' });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'picked_up' });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_customer' });
-  let last;
-  for (let i = 0; i < 5; i++) last = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: '9999' });
-  check('5 wrong codes lock delivery', last.status === 401 && last.data.error === 'DELIVERY_CODE_LOCKED', JSON.stringify(last.data));
-  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: o2.data.delivery_code });
-  check('locked order rejects even the right code', r.status === 429 && r.data.error === 'DELIVERY_CODE_LOCKED');
+  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, {});
+  check('deliver with no code at all', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: '9999' });
+  check('second deliver rejected (already delivered)', r.status === 400 && r.data.error === 'WRONG_STAGE', JSON.stringify(r.data));
 
   // 10. role scoping: shop cannot use admin routes; courier cannot read another shop's order
   r = await req('shop', 'GET', '/api/admin/stats');
@@ -252,9 +255,10 @@ try {
   r = await req('admin2', 'GET', '/api/admin/stats');
   check('admin works after restore', r.status === 200 && r.data.ordersToday >= 1, JSON.stringify(r.data));
 
-  // 13. money: finance split
+  // 13. money: finance split — TWO orders delivered now (sections 8+9),
+  // so food is 2x1500 and the fee is 2x the per-order delivery fee.
   const fin = await req('admin2', 'GET', '/api/admin/finance');
-  check('finance totals (food 1500, fee = delivery)', fin.data.totals.food === 1500 && fin.data.totals.fees === expectedDelivery, JSON.stringify(fin.data.totals));
+  check('finance totals (food 3000, fees 2x delivery)', fin.data.totals.food === 3000 && fin.data.totals.fees === 2 * expectedDelivery, JSON.stringify(fin.data.totals));
 } catch (e) {
   failures++;
   console.error('FAIL  uncaught exception:', e);

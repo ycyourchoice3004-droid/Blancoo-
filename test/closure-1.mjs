@@ -67,8 +67,8 @@ function solveCaptcha(id) {
   db.close();
   if (!row) throw new Error('captcha row not found: ' + id);
   const [salt, h] = row.answer_hash.split('$');
-  for (let ans = -7; ans <= 18; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return ans;
+  for (let ans = 10000; ans <= 99999; ans++) {
+    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
   }
   throw new Error('could not brute-force captcha answer');
 }
@@ -196,12 +196,15 @@ try {
     customer_lat: 35.6892, customer_lng: -0.5843, food_amount: 1500,
   };
   r = await req('shop', 'POST', '/api/orders', orderBody);
-  check('F7 create order returns a 4-digit code ONCE', r.status === 200 && /^\d{4}$/.test(r.data.delivery_code), JSON.stringify(r.data));
-  const orderId = r.data.id, code = r.data.delivery_code;
+  // 21 Dec 2026 (notes #17/#18): NO code at all — the create response
+  // carries delivery_code: null, and the stored hash is of an unguessable
+  // random value (it verifies no code anybody could guess or be given).
+  check('F7 create order returns delivery_code null (no code at all)', r.status === 200 && r.data.delivery_code === null, JSON.stringify(r.data));
+  const orderId = r.data.id;
   const cols = dbAll('PRAGMA table_info(orders)').map(x => x.name);
   check('F7 live DB has no delivery_code_plain column', !cols.includes('delivery_code_plain'));
   const row = dbGet('SELECT delivery_code_hash FROM orders WHERE id=?', orderId);
-  check('F7 new order hash verifies the returned code', !!row?.delivery_code_hash && verifyCode(code, row.delivery_code_hash));
+  check('F7 stored hash is set but verifies no guessed code', !!row?.delivery_code_hash && !verifyCode('0000', row.delivery_code_hash) && !verifyCode('1234', row.delivery_code_hash));
   const single = await req('shop', 'GET', `/api/orders/${orderId}`);
   check('F7 shop order detail does NOT re-display the code', single.status === 200 && !('delivery_code' in (single.data.order || {})));
   const board = await req('shop', 'GET', '/api/shop/board');
@@ -214,7 +217,8 @@ try {
   check('F7 idempotency replay returns the same order with no code', replay2.status === 200 && replay2.data.replayed === true
     && replay2.data.id === replay.data.id && replay2.data.delivery_code === null, JSON.stringify(replay2.data));
 
-  // Full delivery with the create-response code, then lockout still works.
+  // Full delivery with no code, then no lockout: repeated delivers with a
+  // wrong `code` field — the first delivers, the second is WRONG_STAGE.
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Closure Livreur', email: 'closure-courier@blancoo.dz', phone: '0550333555', password: 'Closure@2026',
     vehicle: 'motorbike', documents: courierDocs(),
@@ -232,21 +236,18 @@ try {
     await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
   }
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: '0000' });
-  check('F7 wrong delivery code still rejected', r.status === 401 && r.data.error === 'BAD_CODE');
-  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code });
-  check('F7 delivered with the create-response code (hash verify)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
-  // 5 wrong codes still lock 15 min.
+  check('F7 stray code field ignored, order delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  // No lockout any more: a second order delivers with no code at all.
   const o2 = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
   await req('admin', 'POST', `/api/admin/orders/${o2.data.id}/decide`, { approve: true });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
   for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
     await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage });
   }
-  let last;
-  for (let i = 0; i < 5; i++) last = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: '9999' });
-  check('F7 5 wrong codes still lock 15 min', last.status === 401 && last.data.error === 'DELIVERY_CODE_LOCKED', JSON.stringify(last.data));
-  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: o2.data.delivery_code });
-  check('F7 locked order rejects even the right code', r.status === 429 && r.data.error === 'DELIVERY_CODE_LOCKED');
+  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, {});
+  check('F7 deliver with no code at all', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: '9999' });
+  check('F7 second deliver is WRONG_STAGE, not a lockout', r.status === 400 && r.data.error === 'WRONG_STAGE', JSON.stringify(r.data));
 
   // =========================================================================
   // A6 — rolling sessions: sliding expiry + token rotation

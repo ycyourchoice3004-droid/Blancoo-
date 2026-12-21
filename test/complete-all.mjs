@@ -71,8 +71,8 @@ function solveCaptcha(id) {
   db.close();
   if (!row) throw new Error('captcha row not found: ' + id);
   const [salt, h] = row.answer_hash.split('$');
-  for (let ans = -7; ans <= 18; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return ans;
+  for (let ans = 10000; ans <= 99999; ans++) {
+    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
   }
   throw new Error('could not brute-force captcha answer');
 }
@@ -271,9 +271,9 @@ try {
   // new order, approved while the courier is online -> offered_count +1
   r = await req('shop', 'POST', '/api/orders', orderBody);
   const order2 = r.data.id;
-  // CLOSURE 1 — F7: the code comes ONLY from the create response now.
-  const dcode = r.data.delivery_code;
-  check('C-04 second order created', r.status === 200, JSON.stringify(r.data));
+  // CLOSURE 1 — F7, superseded 21 Dec 2026 (notes #17/#18): there is NO
+  // delivery code any more — the create response carries null.
+  check('C-04 second order created, no delivery code', r.status === 200 && r.data.delivery_code === null, JSON.stringify(r.data));
   await req('admin', 'POST', `/api/admin/orders/${order2}/decide`, { approve: true });
   let stats = await req('courier', 'GET', '/api/courier/stats');
   check('C-05 stats expose offered/accepted/cancels', stats.data.offered_count === 1 && stats.data.accepted_count === 0 && stats.data.cancels_this_week === 0, JSON.stringify(stats.data));
@@ -289,8 +289,8 @@ try {
   }
   const o2view = await req('shop', 'GET', `/api/orders/${order2}`);
   check('C-09b order detail does NOT re-display the delivery code (F7)', o2view.status === 200 && !('delivery_code' in (o2view.data.order || {})), JSON.stringify(Object.keys(o2view.data.order || {})));
-  r = await req('courier', 'POST', `/api/courier/orders/${order2}/deliver`, { code: dcode });
-  check('C-10 delivered with correct code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${order2}/deliver`, {});
+  check('C-10 delivered with no code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   // migration 002 delivered_at is set by the deliver handler
   {
     const db = openTestDb(true);

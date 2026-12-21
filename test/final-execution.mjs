@@ -59,8 +59,8 @@ function solveCaptcha(id) {
   db.close();
   if (!row) throw new Error('captcha row not found: ' + id);
   const [salt, h] = row.answer_hash.split('$');
-  for (let ans = -7; ans <= 18; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return ans;
+  for (let ans = 10000; ans <= 99999; ans++) {
+    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
   }
   throw new Error('could not brute-force captcha answer');
 }
@@ -161,7 +161,9 @@ try {
   };
   r = await req('shop', 'POST', '/api/orders', orderBody);
   check('create order with idempotency key', r.status === 200, JSON.stringify(r.data));
-  const orderId = r.data.id, orderNum = r.data.number, code = r.data.delivery_code;
+  const orderId = r.data.id, orderNum = r.data.number;
+  // 21 Dec 2026 (notes #17/#18): no delivery code — create returns null.
+  check('create order returns delivery_code null (no code at all)', r.data.delivery_code === null, JSON.stringify(r.data));
   check('order priced server-side (1200 food + delivery)', r.data.food_amount === 1200 && r.data.total_amount === 1200 + r.data.delivery_amount, JSON.stringify(r.data));
   const r2 = await req('shop', 'POST', '/api/orders', orderBody);
   check('double-submit with same key replays original order', r2.status === 200 && r2.data.id === orderId && r2.data.replayed === true, JSON.stringify(r2.data));
@@ -178,8 +180,8 @@ try {
     r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
     check(`stage ${stage}`, r.status === 200, JSON.stringify(r.data));
   }
-  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code });
-  check('delivered with code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, {});
+  check('delivered without a code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   const food = 1200, delivery = r.data.delivery_amount ?? null;
   const st = await req('admin', 'GET', '/api/admin/settlements');
   const entry = (st.data.items || []).find(s => s.order_number === orderNum);
