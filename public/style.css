@@ -248,6 +248,22 @@ body.login-page footer { display: none; }
 .map-row b { font-size: 14px; display: block; }
 .map-row p { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 .map-row .badge { margin-top: 6px; }
+/* NOTES 21 DEC 2026 (#6): cleaner map pins + popups. Pins are white chips
+   with a coloured ring (courier status colour) so they read on the brighter
+   Voyager tiles; Leaflet popups get the same rounded card treatment as the
+   admin modals. */
+.map-pin { display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: #fff; border: 3px solid var(--pin, #2563eb); box-shadow: 0 2px 8px rgba(15, 23, 42, .35); font-size: 17px; line-height: 1; }
+.map-pin.shop { --pin: #0e9f6e; }
+.map-pin.customer { --pin: #dc2626; }
+.leaflet-popup-content-wrapper { border-radius: 14px; box-shadow: 0 8px 28px rgba(15, 23, 42, .25); }
+.leaflet-popup-content { font-family: inherit; font-size: 14px; line-height: 1.5; margin: 12px 16px; }
+.leaflet-popup-tip { box-shadow: none; }
+/* NOTES 21 DEC 2026 (#9): order stage timeline inside the courier popup. */
+.modal-body h4 { font-size: 14px; font-weight: 700; margin: 16px 0 8px; }
+.stage-list { list-style: none; margin: 0; padding: 0; }
+.stage-list li { padding: 5px 0; color: var(--muted); font-size: 14px; }
+.stage-list li.done { color: var(--ink); font-weight: 600; }
+.stage-list li span[aria-hidden="true"] { color: #0e9f6e; }
 /* 4. Split alerts — two columns (model .alerts-cols pattern, real tokens).
    Shop alerts alone, courier alerts alone; each card's main title is the
    real ticket kind (مشكلة طلب / مشكلة زبون), the real subject below it. */

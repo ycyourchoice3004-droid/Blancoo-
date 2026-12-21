@@ -440,10 +440,12 @@ export async function handleApi(db, req, res, url) {
     // CARTO needs a free key (CARTO_API_KEY env); without one the maps fall
     // back to OpenStreetMap tiles. The key is a public client-side basemap
     // key — it is meant to be embedded in tile URLs, not kept secret.
+    // NOTES 21 DEC 2026 (#6): CARTO Voyager, not Positron (light_all):
+    // brighter, more modern-looking for Algeria, same free key, $0/month.
     if (p === '/api/map-tiles.js' && req.method === 'GET') {
       const tiles = config.cartoApiKey
-        ? { provider: 'carto', url: `https://{s}.basemaps.cartocdn.com/rastertiles/light_all/{z}/{x}/{y}.png?key=${encodeURIComponent(config.cartoApiKey)}`, maxZoom: 20, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>' }
-        : { provider: 'osm', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', maxZoom: 19, attribution: '© OpenStreetMap' };
+        ? { provider: 'carto', style: 'voyager', url: `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=${encodeURIComponent(config.cartoApiKey)}`, maxZoom: 20, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>' }
+        : { provider: 'osm', style: 'osm', url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', maxZoom: 19, attribution: '© OpenStreetMap' };
       const body = `window.BLANC00_TILES = ${JSON.stringify(tiles)};`;
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Length': Buffer.byteLength(body) });
       return res.end(body);
@@ -1713,7 +1715,7 @@ export async function handleApi(db, req, res, url) {
         return json(res, 200, { ok: true });
       }
       if (p === '/api/admin/map' && req.method === 'GET') {
-        const couriers = db.prepare("SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.status='approved'").all();
+        const couriers = db.prepare("SELECT c.*, u.name, u.email FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.status='approved'").all();
         const shops = db.prepare('SELECT * FROM shops WHERE status=\'approved\'').all();
         const now = Date.now();
         const mapCouriers = couriers.map(c => {
@@ -1722,11 +1724,59 @@ export async function handleApi(db, req, res, url) {
             const stale = !c.last_gps_at || now - c.last_gps_at > 10 * 60 * 1000;
             color = stale ? 'amber' : 'green';
           }
-          const current = c.online ? db.prepare("SELECT id, number, status, customer_commune FROM orders WHERE courier_id=? AND status IN ('assigned','arrived_shop','picked_up','arrived_customer') ORDER BY updated_at DESC LIMIT 1").get(c.id) : null;
+          const current = c.online ? db.prepare("SELECT id, number, status, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng FROM orders WHERE courier_id=? AND status IN ('assigned','arrived_shop','picked_up','arrived_customer') ORDER BY updated_at DESC LIMIT 1").get(c.id) : null;
           if (current) color = 'blue';
-          return { id: c.id, name: c.name, phone: c.phone, vehicle: c.vehicle, online: !!c.online, lat: c.last_lat, lng: c.last_lng, gps_age_sec: c.last_gps_at ? Math.round((now - c.last_gps_at) / 1000) : null, color, current_order: current ? { number: '#' + current.number, status: current.status, commune: current.customer_commune } : null };
+          // NOTES 21 DEC 2026 (#9): the map popup needs the FULL picture —
+          // contact, what the courier is doing now (order stage timeline),
+          // and the three route points (courier / shop / customer). Stage
+          // times come from order_events (accept records 'assigned', each
+          // stage transition records its own event). A location that was
+          // never saved stays null here — the client says so plainly
+          // instead of guessing. 'declined' is whether this courier
+          // declined THIS order (normally false for an assigned order).
+          let currentOrder = null;
+          if (current) {
+            const shop = db.prepare('SELECT trade_name, shop_name, commune, phone, lat, lng FROM shops WHERE id=?').get(current.shop_id);
+            const stage_at = { assigned: null, arrived_shop: null, picked_up: null, arrived_customer: null, delivered: null };
+            for (const e of db.prepare("SELECT status, at FROM order_events WHERE order_id=? AND status IN ('assigned','arrived_shop','picked_up','arrived_customer','delivered') ORDER BY at").all(current.id)) stage_at[e.status] = e.at;
+            const declined = !!db.prepare('SELECT 1 FROM declines WHERE order_id=? AND courier_id=?').get(current.id, c.id);
+            currentOrder = {
+              id: current.id, number: '#' + current.number, status: current.status, commune: current.customer_commune,
+              stage_at, declined,
+              shop: shop ? { name: shop.shop_name, trade_name: shop.trade_name, commune: shop.commune, phone: shop.phone, lat: shop.lat ?? null, lng: shop.lng ?? null } : null,
+              pickup: { lat: current.pickup_lat ?? null, lng: current.pickup_lng ?? null },
+              customer: { name: current.customer_name, surname: current.customer_surname, phone: current.customer_phone, address: current.customer_address, commune: current.customer_commune, lat: current.customer_lat, lng: current.customer_lng },
+            };
+          }
+          return { id: c.id, name: c.name, phone: c.phone, email: c.email || null, vehicle: c.vehicle, online: !!c.online, lat: c.last_lat, lng: c.last_lng, gps_age_sec: c.last_gps_at ? Math.round((now - c.last_gps_at) / 1000) : null, color, current_order: currentOrder };
         });
         return json(res, 200, { ok: true, couriers: mapCouriers, shops: shops.map(s => ({ id: s.id, name: s.shop_name, trade_name: s.trade_name, lat: s.lat, lng: s.lng, commune: s.commune })) });
+      }
+      // NOTES 21 DEC 2026 (#9): road geometry courier -> shop -> customer.
+      // The admin SPA cannot call OSRM directly (CSP connect-src 'self'),
+      // so the server fetches the free OSRM demo server (no key, $0) and
+      // returns the polyline. If OSRM is unreachable or returns no route,
+      // the honest fallback is straight segments through the same real
+      // points (kind 'direct') — never an invented road. Admin-only.
+      if (p === '/api/admin/route' && req.method === 'GET') {
+        const raw = String(q.points || '').split(';').filter(Boolean);
+        if (raw.length < 2 || raw.length > 5) return err(res, 400, 'INVALID_INPUT', 'points=lat,lng;lat,lng (2-5 points) is required');
+        const pts = [];
+        for (const s of raw) {
+          const [la, ln] = s.split(',').map(Number);
+          if (!isNum(la) || !isNum(ln) || la < -90 || la > 90 || ln < -180 || ln > 180) return err(res, 400, 'INVALID_INPUT', 'Each point must be lat,lng numbers');
+          pts.push([la, ln]);
+        }
+        try {
+          const osrm = 'https://router.project-osrm.org/route/v1/driving/' + pts.map(([la, ln]) => `${ln},${la}`).join(';') + '?overview=full&geometries=geojson';
+          const r = await fetch(osrm, { signal: AbortSignal.timeout(5000) });
+          const j = await r.json();
+          const geom = j && j.routes && j.routes[0] && j.routes[0].geometry && j.routes[0].geometry.coordinates;
+          if (Array.isArray(geom) && geom.length >= 2) {
+            return json(res, 200, { ok: true, kind: 'road', coordinates: geom.map(([ln, la]) => [la, ln]) });
+          }
+        } catch { /* fall through to straight segments */ }
+        return json(res, 200, { ok: true, kind: 'direct', coordinates: pts });
       }
       if (p === '/api/admin/finance' && req.method === 'GET') {
         const perShop = db.prepare("SELECT s.trade_name, s.shop_name, COALESCE(SUM(o.food_amount),0) AS food, COALESCE(SUM(o.delivery_amount),0) AS fees, COUNT(*) AS orders FROM orders o JOIN shops s ON s.id=o.shop_id WHERE o.status='delivered' GROUP BY s.id ORDER BY food DESC").all();
