@@ -22,7 +22,7 @@ const T = {
     customer: 'الزبون', address: 'العنوان', commune: 'البلدية', status: 'الحالة', actions: 'إجراءات',
     approve: 'قبول', reject: 'رفض', suspend: 'تعليق', activate: 'تفعيل', assign: 'تعيين',
     autoAssign: 'تعيين أقرب مندوب', save: 'حفظ', cancel: 'إلغاء', close: 'إغلاق', send: 'إرسال',
-    back: 'رجوع', search: 'بحث', all: 'الكل', noData: 'لا يوجد شيء بعد',
+    back: 'رجوع', search: 'بحث', all: 'الكل', noData: 'لا يوجد شيء بعد', loadFailed: 'تعذّر تحميل البيانات — أعد المحاولة', noOnlineCouriers: 'لا يوجد مندوبون متصلون الآن', gpsStale: 'قديم', retry: 'إعادة المحاولة',
     orderNum: 'رقم الطلب', deliveryCode: 'رمز التسليم', distance: 'المسافة', eta: 'الوقت المتوقع',
     createOrder: 'إنشاء طلب توصيل', customerName: 'اسم الزبون', customerSurname: 'لقب الزبون',
     customerPhone: 'هاتف الزبون', customerAddress: 'عنوان الزبون بالتفصيل', foodPrice: 'ثمن الأكل (دج)',
@@ -36,7 +36,7 @@ const T = {
     earnings: 'الأرباح', acceptance: 'نسبة القبول', firstWeek: 'أول أسبوع: 10 طلبات = 1500 دج',
     referral: 'ادعُ صديقاً: 2000 دج', referralCode: 'رمز الدعوة الخاص بك',
     tradeName: 'الاسم التجاري', shopName: 'اسم المحل', street: 'الشارع', openHours: 'أوقات العمل',
-    registerNumber: 'رقم السجل التجاري', specialty: 'التخصص', vehicle: 'المركبة', motorbike: 'دراجة نارية',
+    registerNumber: 'رقم السجل التجاري', registerDocument: 'وثيقة السجل التجاري', registerDocumentMissing: 'لا توجد وثيقة مرفوعة بعد', specialty: 'التخصص', vehicle: 'المركبة', motorbike: 'دراجة نارية',
     car: 'سيارة', bicycle: 'دراجة', documents: 'الوثائق', twofa: 'رمز التحقق (6 أرقام)',
     twofaHint: 'أرسلنا رمزاً إلى بريدك الإلكتروني. صالح 30 دقيقة.',
     resetCode: 'رمز إعادة التعيين (6 أرقام)', newPassword: 'كلمة السر الجديدة',
@@ -154,7 +154,7 @@ const T = {
     customer: 'Client', address: 'Adresse', commune: 'Commune', status: 'Statut', actions: 'Actions',
     approve: 'Accepter', reject: 'Refuser', suspend: 'Suspendre', activate: 'Activer', assign: 'Assigner',
     autoAssign: 'Assigner le plus proche', save: 'Enregistrer', cancel: 'Annuler', close: 'Fermer', send: 'Envoyer',
-    back: 'Retour', search: 'Rechercher', all: 'Toutes', noData: 'Rien pour le moment',
+    back: 'Retour', search: 'Rechercher', all: 'Toutes', noData: 'Rien pour le moment', loadFailed: 'Échec du chargement — réessayer', noOnlineCouriers: 'Aucun livreur en ligne', gpsStale: 'ancien', retry: 'Réessayer',
     orderNum: 'N° de commande', deliveryCode: 'Code de livraison', distance: 'Distance', eta: 'Temps estimé',
     createOrder: 'Créer une livraison', customerName: 'Prénom du client', customerSurname: 'Nom du client',
     customerPhone: 'Téléphone du client', customerAddress: 'Adresse détaillée du client', foodPrice: 'Prix de la nourriture (DA)',
@@ -168,7 +168,7 @@ const T = {
     earnings: 'Gains', acceptance: 'Taux d’acceptation', firstWeek: 'Première semaine : 10 commandes = 1500 DA',
     referral: 'Parrainer un ami : 2000 DA', referralCode: 'Votre code de parrainage',
     tradeName: 'Nom commercial', shopName: 'Nom de la boutique', street: 'Rue', openHours: 'Horaires d’ouverture',
-    registerNumber: 'N° du registre de commerce', specialty: 'Spécialité', vehicle: 'Véhicule', motorbike: 'Moto',
+    registerNumber: 'N° du registre de commerce', registerDocument: 'Document du registre de commerce', registerDocumentMissing: 'Aucun document téléversé', specialty: 'Spécialité', vehicle: 'Véhicule', motorbike: 'Moto',
     car: 'Voiture', bicycle: 'Vélo', documents: 'Documents', twofa: 'Code de vérification (6 chiffres)',
     twofaHint: 'Un code a été envoyé à votre e-mail. Valable 30 minutes.',
     resetCode: 'Code de réinitialisation (6 chiffres)', newPassword: 'Nouveau mot de passe',
@@ -671,10 +671,10 @@ async function supportView() {
   }
   const open = (d.items || []).filter(x => x.status === 'open');
   const card = (x) => isAdmin
-    ? `<div class="card support-thread${x.status === 'open' ? ' support-urgent' : ''}"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${esc(x.user_name || '')} · ${x.role === 'merchant' ? t('fromMerchant') : x.role === 'courier' ? t('fromCourier') : esc(x.role || '')} · ${dt(x.created_at)}</span>
+    ? `<div class="card support-thread${x.status === 'open' ? ' support-urgent' : ''}" ${act('ticketOpen', x.id)}><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${esc(x.user_name || '')} · ${x.role === 'merchant' ? t('fromMerchant') : x.role === 'courier' ? t('fromCourier') : esc(x.role || '')} · ${dt(x.created_at)}</span>
       ${x.last_message ? `<p class="muted">${t('lastMessage')}: ${esc(x.last_message)}</p>` : ''}
       <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></div>`
-    : `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${dt(x.created_at)}</span>
+    : `<div class="card" ${act('ticketOpen', x.id)}><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${dt(x.created_at)}</span>
       <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></div>`;
   app.innerHTML = `<h1>${t('support')}</h1>
   ${isAdmin ? `<div class="support-banner"><span class="pulse-dot" aria-hidden="true"></span><div><b>🚨 ${t('supportUrgent')}</b><p>${t('supportUrgentSub')}</p></div><span class="support-count num">${open.length} ${t('supportOpenCount')}</span></div>` : ''}
@@ -695,8 +695,8 @@ window.ticketOpen = async (id) => {
   const canClose = d.ticket.status === 'open' && (ME.user.role === 'admin' || d.ticket.user_id === ME.user.id);
   app.innerHTML = `<h1>${esc(d.ticket.subject)}</h1>${pill(d.ticket.status)}
   <div class="card chat-thread">${d.messages.map(m => chatIsMe(m.sender_role)
-    ? `<div class="chat-msg me"><div class="chat-body">${esc(m.body)}</div><time class="muted" dir="ltr">${dt(m.at)}</time></div>`
-    : `<div class="chat-msg them"><span class="chat-who">${chatWho(m.sender_role)}</span><div class="chat-body">${esc(m.body)}</div><time class="muted" dir="ltr">${dt(m.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}</div>
+    ? `<div class="chat-msg me"><div class="chat-body">${esc(m.body)}</div><time class="muted" dir="ltr">${dtLtr(m.at)}</time></div>`
+    : `<div class="chat-msg them"><span class="chat-who">${chatWho(m.sender_role)}</span><div class="chat-body">${esc(m.body)}</div><time class="muted" dir="ltr">${dtLtr(m.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}</div>
   <form id="f-reply"><label>${t('message')}</label><textarea name="body" rows="3" required></textarea>
   <button class="btn" style="margin-top:10px">${t('send')}</button></form>
   ${canClose ? `<button class="btn ghost" ${act('closeTicket', id)}>${t('closeTicket')}</button> ` : ''}
@@ -959,7 +959,8 @@ async function adminHome() {
   let recent = [];
   try { const o = await api('/api/admin/orders?page=1'); recent = (o.items || []).slice(0, 5); } catch { recent = []; }
   let online = [];
-  try { const m = await api('/api/admin/map'); MAP_DATA = m; online = (m.couriers || []).filter(c => c.lat != null); } catch { online = []; }
+  let mapFailed = false;
+  try { const m = await api('/api/admin/map'); MAP_DATA = m; online = (m.couriers || []).filter(c => c.lat != null); } catch { mapFailed = true; online = []; }
   const today = new Date().toLocaleDateString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const greet = new Date().getHours() < 12 ? t('greetMorning') : t('greetEvening');
   const metric = (label, value, sub, accent) => `<div class="card metric${accent ? ' accent' : ''}"><div class="label">${label}</div><div class="value num">${value}</div><div class="sub">${sub}</div></div>`;
@@ -977,14 +978,14 @@ async function adminHome() {
   <div class="panel">
     <div class="panel-title">${t('recentOrders')}</div>
     <div class="panel-sub">${t('recentOrdersSub')}</div>
-    ${recent.length ? `<table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('couriers')}</th><th>${t('status')}</th><th>${t('amount')}</th></tr>
-    ${recent.map(o => `<tr><td class="num"><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1">${esc(o.number)}</a></td><td>${esc(o.trade_name)}</td><td>${esc(o.courier_name || '—')}</td><td>${statusPill(o.status)}</td><td class="amount num">${fmt(o.total_amount)}</td></tr>`).join('')}</table>` : `<p class="muted">${t('noData')}</p>`}
+    ${recent.length ? `<div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('couriers')}</th><th>${t('status')}</th><th>${t('amount')}</th></tr>
+    ${recent.map(o => `<tr><td class="num"><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1">${esc(o.number)}</a></td><td>${esc(o.trade_name)}</td><td>${esc(o.courier_name || '—')}</td><td>${statusPill(o.status)}</td><td class="amount num">${fmt(o.total_amount)}</td></tr>`).join('')}</table></div>` : `<p class="muted">${t('noData')}</p>`}
   </div>
   <div class="bottom-row">
     <div class="panel" style="margin-top:0">
       <div class="panel-title">${t('onlineCouriers')}</div>
       <div class="mini-list">
-        ${online.map(c => `<div class="mini-row"><span class="status-dot" style="background:${dotColor[c.color] || '#9ca3af'}"></span><div class="grow"><div class="name">${esc(c.name)}</div><div class="detail">${esc(vehicleLabel(c.vehicle))}${c.current_order ? ` — ${t('currentOrder')}: ${esc(c.current_order.number)}` : ` — ${t('readyPickup')}`}</div></div>${pill(c.color)}</div>`).join('') || `<p class="muted">${t('noData')}</p>`}
+        ${online.map(c => `<div class="mini-row"><span class="status-dot" style="background:${dotColor[c.color] || '#9ca3af'}"></span><div class="grow"><div class="name">${esc(c.name)}</div><div class="detail">${esc(vehicleLabel(c.vehicle))}${c.current_order ? ` — ${t('currentOrder')}: ${esc(c.current_order.number)}` : ` — ${t('readyPickup')}`}</div></div>${c.online && c.stale ? `<span class="pill amber">⚠ GPS ${t('gpsStale')}</span>` : ''}${pill(c.color)}</div>`).join('') || (mapFailed ? `<p class="muted">${t('loadFailed')}</p><button class="btn ghost small" ${act('go', 'home')}>${t('retry')}</button>` : `<p class="muted">${t('noOnlineCouriers')}</p>`)}
       </div>
     </div>
     <div class="panel" style="margin-top:0">
@@ -1012,6 +1013,19 @@ const itemsText = (items) => (items || []).map(itemLabel).filter(Boolean).join(L
 // LTR element — dt() itself is shared with the merchant/courier views and
 // is left untouched.
 const dtLtr = (ms) => dt(ms).replace(/[\u200E\u200F]/g, '');
+// ADMIN FIXES 22 DEC 2026 (#9): GPS age as words, not raw seconds. The
+// gpsAge label already carries "منذ / il y a", so the value is a bare
+// duration ("24 ساعة" / "24 h"). Null (never shared) stays "—".
+const gpsAgeFmt = (sec) => {
+  if (sec == null) return '—';
+  if (sec < 60) return LANG === 'ar' ? `${sec} ثانية` : `${sec} s`;
+  const m = Math.floor(sec / 60);
+  if (m < 60) return LANG === 'ar' ? `${m} دقيقة` : `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return LANG === 'ar' ? `${h} ساعة` : `${h} h`;
+  const d = Math.floor(h / 24);
+  return LANG === 'ar' ? `${d} يوم` : `${d} j`;
+};
 // ADMIN-PORT (b)(c): orders list state — status filter, search text and
 // the real page number (the old code was hard-wired to page=1).
 // NOTES 21 DEC 2026 (#8): scope splits the section in two — 'shop' (all
@@ -1048,7 +1062,7 @@ async function adminOrders() {
   </div>
   <div class="row" style="margin-top:10px"><input id="admin-order-search" placeholder="${t('searchPlaceholder')}" value="${esc(ADMIN_ORDERS.search)}" style="flex:1">
   <button class="btn small" ${act('adminOrderSearch')}>${t('search')}</button></div></div>
-  <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('customer')}</th><th>${t('status')}</th><th>${t('couriers')}</th><th>${t('actions')}</th></tr>
+  <div class="card"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('customer')}</th><th>${t('status')}</th><th>${t('couriers')}</th><th>${t('actions')}</th></tr>
   ${items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted" dir="ltr">${dtLtr(o.created_at)}</span></td>
   <td><b>${esc(o.trade_name)}</b><br><span class="muted">${esc(itemsText(o.items))}</span></td>
   <td>${esc(o.customer_name || '—')}<br><span class="muted" dir="ltr">${esc(o.customer_phone || '')}</span> · ${esc(o.customer_commune || '')}</td>
@@ -1057,7 +1071,7 @@ async function adminOrders() {
   <td>${o.status === 'pending_admin' ? `<button class="btn small" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost small" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
   ${o.status === 'searching' ? `<button class="btn blue small" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
   ${['pending_admin', 'rejected', 'cancelled'].includes(o.status) ? `<button class="btn ghost small" ${act('adminDeleteOrder', o.id)}>${t('deleteOrder')}</button>` : ''}
-  <button class="btn ghost small" ${act('adminOrderDetail', o.id)}>${t('open')}</button></td></tr>`).join('')}</table>
+  <button class="btn ghost small" ${act('adminOrderDetail', o.id)}>${t('open')}</button></td></tr>`).join('')}</table></div>
   <div class="row" style="margin-top:10px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page - 1)}>${t('prevPage')}</button>
   <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${total})</span>
   <button class="btn ghost small" ${ADMIN_ORDERS.page >= pages ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page + 1)}>${t('nextPage')}</button></div></div>`;
@@ -1249,7 +1263,7 @@ async function adminMapCouriers() {
   <div class="row" style="margin:10px 0">${chip('all', t('all'))}${chip('green', t('st_green'))}${chip('blue', t('st_blue'))}${chip('amber', t('st_amber'))}${chip('grey', t('st_grey'))}</div>
   <div class="map-wrap"><div id="admin-map" class="map map-full"></div>
   <aside class="map-panel"><h3>🛵 ${t('listCouriers')} <span class="count-pill num" style="background:var(--navy)">${list.length}</span></h3>
-  ${list.map(c => `<button type="button" class="map-row" ${act('mapCourierPopup', c.id)}><b>${esc(c.name)}</b><p>${esc(vehicleLabel(c.vehicle))} · <span dir="ltr">${esc(c.phone)}</span></p>${pill(c.color)}${c.current_order ? `<p>${t('currentOrder')}: ${esc(c.current_order.number)}</p>` : ''}</button>`).join('') || `<p class="muted">${t('noData')}</p>`}</aside>
+  ${list.map(c => `<button type="button" class="map-row" ${act('mapCourierPopup', c.id)}><b>${esc(c.name)}</b><p>${esc(vehicleLabel(c.vehicle))} · <span dir="ltr">${esc(c.phone)}</span></p>${c.online && c.stale ? `<span class="pill amber">⚠ GPS ${t('gpsStale')}</span>` : ''}${pill(c.color)}${c.current_order ? `<p>${t('currentOrder')}: ${esc(c.current_order.number)}</p>` : ''}</button>`).join('') || `<p class="muted">${t('noData')}</p>`}</aside>
   <button type="button" class="btn small map-show-list" ${act('mapShowList')}>${t('clearRoute')}</button></div>`;
   const m = initMap('admin-map');
   CURRENT_MAP = m;
@@ -1324,7 +1338,7 @@ window.mapCourierPopup = (id) => {
     <dt>${t('vehicle')}</dt><dd>${esc(vehicleLabel(c.vehicle))}</dd>
     <dt>${t('status')}</dt><dd>${esc(t('st_' + c.color))}</dd>
     <dt>GPS</dt><dd>${pos(c.lat, c.lng)}</dd>
-    <dt>${t('gpsAge')}</dt><dd>${c.gps_age_sec ?? '—'} s</dd>
+    <dt>${t('gpsAge')}</dt><dd>${gpsAgeFmt(c.gps_age_sec)}</dd>
   </dl>
   <h4>${esc(t('doingNow'))}</h4>
   ${o ? `<p><b>${esc(o.number)}</b> — ${pill(o.status)}${o.commune ? ` · ${esc(o.commune)}` : ''}</p>
@@ -1429,6 +1443,22 @@ window.adminDocuments = async (userId) => {
   ${d.documents.length ? `<div class="grid c2">${d.documents.map(x => `<div class="card"><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<p class="muted">${t('noData')}</p>`}
   <button class="btn ghost" ${act('adminAccounts')}>${t('back')}</button>`;
 };
+// ADMIN FIXES 22 DEC 2026 (#11): shop documents viewer — opens the shop's
+// register document image + logo at full size in the existing modal. The
+// register NUMBER is text (from the DB); a thumbnail only exists if the
+// shop uploaded a document — nothing is invented when absent.
+window.adminShopDocuments = async (shopId) => {
+  const d = await api('/api/admin/documents');
+  const s = (d.shops || []).find(x => String(x.shop_id) === String(shopId));
+  if (!s) return;
+  openModal(modalHead(s.trade_name || s.shop_name, t('documents')) +
+  `<div class="modal-body">
+  ${s.register_number ? `<p><b>${t('registerNumber')}</b>: <span dir="ltr">${esc(s.register_number)}</span></p>` : `<p class="muted">${t('registerNumber')}: —</p>`}
+  ${s.register_document_url ? `<div><b>${t('registerDocument')}</b><img src="${esc(s.register_document_url)}" alt="register" style="max-width:100%"></div>` : `<p class="muted">${t('registerDocumentMissing')}</p>`}
+  ${s.logo_url ? `<div><b>${t('shopName')}</b><img src="${esc(s.logo_url)}" alt="shop" style="max-width:100%"></div>` : ''}
+  </div>
+  <div class="modal-foot"><button type="button" class="btn ghost" ${act('closeModal')}>${t('close')}</button></div>`);
+};
 // NOTES 21 DEC 2026 (#11): "الوثائق" — the admin DOCUMENTS section,
 // split in two: courier documents and shop documents. Each entry shows
 // the name, the phone, and the documents saved at account opening.
@@ -1436,13 +1466,14 @@ let ADMIN_DOCS_TAB = 'courier';
 async function adminDocumentsList() {
   const d = await api('/api/admin/documents');
   const couriers = d.couriers || [], shops = d.shops || [];
-  const courierCards = couriers.map(c => `<div class="card"><div class="row"><b>${esc(c.name)}</b> ${pill(c.status)}<span class="grow"></span><span class="muted" dir="ltr">${esc(c.phone)}</span></div>
+  const courierCards = couriers.map(c => `<div class="card" ${act('adminDocuments', c.user_id)} style="cursor:pointer"><div class="row"><b>${esc(c.name)}</b> ${pill(c.status)}<span class="grow"></span><span class="muted" dir="ltr">${esc(c.phone)}</span></div>
     <p class="muted">${esc(c.email)}</p>
     ${c.documents.length ? `<div class="grid c2">${c.documents.map(x => `<div><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<p class="muted">${t('docsMissing')}</p>`}</div>`).join('');
-  const shopCards = shops.map(s => `<div class="card"><div class="row"><b>${esc(s.trade_name)}</b> ${pill(s.status)}<span class="grow"></span><span class="muted" dir="ltr">${esc(s.phone)}</span></div>
+  const shopCards = shops.map(s => `<div class="card" ${act('adminShopDocuments', s.shop_id)} style="cursor:pointer"><div class="row"><b>${esc(s.trade_name)}</b> ${pill(s.status)}<span class="grow"></span><span class="muted" dir="ltr">${esc(s.phone)}</span></div>
     <p class="muted">${esc(s.shop_name)} · ${esc(s.commune)} · ${esc(s.email)}</p>
     <div class="grid c2">
-    ${s.register_document_url ? `<div><b>${t('registerNumber')}</b><img src="${esc(s.register_document_url)}" alt="register" style="max-width:100%"></div>` : `<p class="muted">${t('registerNumber')}: —</p>`}
+    ${s.register_number ? `<p><b>${t('registerNumber')}</b>: <span dir="ltr">${esc(s.register_number)}</span></p>` : `<p class="muted">${t('registerNumber')}: —</p>`}
+    ${s.register_document_url ? `<div><b>${t('registerDocument')}</b><img src="${esc(s.register_document_url)}" alt="register" style="max-width:100%"></div>` : `<p class="muted">${t('registerDocumentMissing')}</p>`}
     ${s.logo_url ? `<div><b>${t('shopName')}</b><img src="${esc(s.logo_url)}" alt="shop" style="max-width:100%"></div>` : ''}
     </div></div>`).join('');
   app.innerHTML = `${adminNav()}<h1>${t('documents')}</h1>
@@ -1460,10 +1491,10 @@ async function adminRewards() {
   <div class="grid c3"><div class="card stat"><b>${fmt(d.grand_total)}</b><span>${t('totalRewards')}</span></div>
   <div class="card stat"><b>${d.perCourier.length}</b><span>${t('couriers')}</span></div>
   <div class="card stat"><b>${d.total}</b><span>${t('rewards')}</span></div></div>
-  <div class="card"><table><tr><th>${t('couriers')}</th><th>${t('referralRewards')}</th><th>${t('firstWeekReward')}</th><th>${t('total')}</th></tr>
-  ${d.perCourier.map(c => `<tr><td>${esc(c.courier_name)} · ${esc(c.courier_phone)}</td><td>${fmt(c.referral_amount)} (${c.referral_count})</td><td>${c.first_week_orders}/10 — ${c.first_week_reward ? fmt(c.first_week_reward) : '—'}</td><td>${fmt(c.total_amount)}</td></tr>`).join('')}</table></div>
-  <div class="card"><table><tr><th>${t('couriers')}</th><th>${t('kind')}</th><th>${t('amount')}</th><th>${t('at')}</th></tr>
-  ${d.items.map(r => `<tr><td>${esc(r.courier_name)}</td><td>${esc(r.kind)}</td><td>${fmt(r.amount)}</td><td>${dt(r.at)}</td></tr>`).join('')}</table></div>`;
+  <div class="card"><div class="table-scroll"><table><tr><th>${t('couriers')}</th><th>${t('referralRewards')}</th><th>${t('firstWeekReward')}</th><th>${t('total')}</th></tr>
+  ${d.perCourier.map(c => `<tr><td>${esc(c.courier_name)} · ${esc(c.courier_phone)}</td><td>${fmt(c.referral_amount)} (${c.referral_count})</td><td>${c.first_week_orders}/10 — ${c.first_week_reward ? fmt(c.first_week_reward) : '—'}</td><td>${fmt(c.total_amount)}</td></tr>`).join('')}</table></div></div>
+  <div class="card"><div class="table-scroll"><table><tr><th>${t('couriers')}</th><th>${t('kind')}</th><th>${t('amount')}</th><th>${t('at')}</th></tr>
+  ${d.items.map(r => `<tr><td>${esc(r.courier_name)}</td><td>${esc(r.kind)}</td><td>${fmt(r.amount)}</td><td>${dt(r.at)}</td></tr>`).join('')}</table></div></div>`;
 }
 // ADMIN-PORT (j): pricing, READ-ONLY display — the price is a hardcoded
 // constant (55 DZD/km, min 250 DZD) and cannot be changed from this screen.
@@ -1493,8 +1524,8 @@ async function adminFinance() {
     <div class="card metric accent"><div class="label">${t('feesKept')}</div><div class="value num">${fmt(s.totals.fees_kept)} / ${fmt(s.totals.fees_total)}</div><div class="sub">${t('remainingToShops')}: ${fmt(s.totals.remaining_to_shops)}</div></div>
   </div>
   ${s.totals.remaining_to_shops > 0 ? `<div class="card banner"><b>${t('remainingToShops')}: ${fmt(s.totals.remaining_to_shops)}</b><p class="muted">${t('paidToShops')}: ${fmt(s.totals.paid_to_shops)} · ${t('food')}: ${fmt(s.totals.food_owed)}</p></div>` : ''}
-  <div class="card"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
-  ${d.perShop.map(s => `<tr><td>${esc(s.trade_name)}</td><td>${fmt(s.food)}</td><td>${fmt(s.fees)}</td><td>${s.orders}</td></tr>`).join('')}</table></div>
+  <div class="card"><div class="table-scroll"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
+  ${d.perShop.map(s => `<tr><td>${esc(s.trade_name)}</td><td>${fmt(s.food)}</td><td>${fmt(s.fees)}</td><td>${s.orders}</td></tr>`).join('')}</table></div></div>
   <h2>${t('settlements')}</h2>
   <div class="grid c4">
     <div class="card stat"><b>${fmt(s.totals.food_owed)}</b><span>${t('food')} — ${t('shops')}</span></div>
@@ -1506,11 +1537,11 @@ async function adminFinance() {
     ${disc.missing_settlements.map(o => `<p>${t('missingSettlement')}: ${esc(o.number)}</p>`).join('')}
     ${disc.mismatched.map(o => `<p>${t('discrepancy')}: ${esc(o.number)}</p>`).join('')}</div>`
     : `<p class="muted">${t('noDiscrepancy')}</p>`}
-  <div class="card"><table><tr><th>${t('orderNum')}</th><th>${t('shops')}</th><th>${t('couriers')}</th><th>${t('food')}</th><th>${t('delivery')}</th><th>${t('total')}</th><th>${t('paidToShops')}</th><th>${t('remaining')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
+  <div class="card"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shops')}</th><th>${t('couriers')}</th><th>${t('food')}</th><th>${t('delivery')}</th><th>${t('total')}</th><th>${t('paidToShops')}</th><th>${t('remaining')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
   ${s.items.map(x => `<tr><td><a href="#" ${act('adminSettlementDetail', x.id)} data-prevent="1">${esc(x.order_number)}</a></td><td>${esc(x.trade_name)}</td><td>${esc(x.courier_name || '—')}</td><td>${fmt(x.food_amount)}</td><td>${fmt(x.delivery_amount)}</td><td>${fmt(x.total_amount)}</td><td>${fmt(x.paid_to_shop)}</td><td>${fmt(x.food_amount - x.paid_to_shop)}</td><td>${pill(x.status)}</td>
   <td>${x.status !== 'paid' ? `<div class="row"><input id="settle-amt-${x.id}" type="number" min="1" max="${x.food_amount - x.paid_to_shop}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn small" ${act('adminSettleRecord', x.id, 'pay_shop')}>${t('payShop')}</button></div>` : ''}
   ${x.kept_blancoo < x.delivery_amount ? `<div class="row" style="margin-top:4px"><input id="settle-fee-${x.id}" type="number" min="1" max="${x.delivery_amount - x.kept_blancoo}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn ghost small" ${act('adminSettleRecord', x.id, 'keep_fee')}>${t('keepFee')}</button></div>` : ''}
-  <div class="row" style="margin-top:4px"><input id="settle-note-${x.id}" placeholder="${t('note')}" style="max-width:180px"></div></td></tr>`).join('')}</table></div>`;
+  <div class="row" style="margin-top:4px"><input id="settle-note-${x.id}" placeholder="${t('note')}" style="max-width:180px"></div></td></tr>`).join('')}</table></div></div>`;
 }
 // FINAL EXECUTION (20 Dec 2026): record one settlement payment. The
 // idempotency key is generated per click; a double click is guarded by the
@@ -1547,8 +1578,8 @@ window.adminSettlementDetail = async (id) => {
     ${st.settled_at ? `<dt>${t('deliveredAt')}</dt><dd>${dt(st.settled_at)}</dd>` : ''}
   </dl></div>
   <h2>${t('settlementOps')}</h2>
-  <div class="card"><table><tr><th>${t('at')}</th><th>${t('kind')}</th><th>${t('amount')}</th><th>${t('note')}</th></tr>
-  ${d.ops.map(o => `<tr><td>${dt(o.at)}</td><td>${esc(o.kind)}</td><td>${fmt(o.amount)}</td><td>${esc(o.note || '')}</td></tr>`).join('') || `<tr><td colspan="4">${t('noData')}</td></tr>`}</table></div>
+  <div class="card"><div class="table-scroll"><table><tr><th>${t('at')}</th><th>${t('kind')}</th><th>${t('amount')}</th><th>${t('note')}</th></tr>
+  ${d.ops.map(o => `<tr><td>${dt(o.at)}</td><td>${esc(o.kind)}</td><td>${fmt(o.amount)}</td><td>${esc(o.note || '')}</td></tr>`).join('') || `<tr><td colspan="4">${t('noData')}</td></tr>`}</table></div></div>
   <button class="btn ghost" ${act('go', 'finance')}>${t('back')}</button>`;
 };
 async function adminBackups() {
@@ -1688,7 +1719,7 @@ const ACTIONS = {
   courierDeliver, courierCancel, adminOrderFilter, adminOrderSearch,
   adminOrderPage, adminOrderDetail, adminDecide, adminAssign,
   adminAssignPicked, adminReassignPicked, adminCancelOrder, adminOrders,
-  adminAccount, adminDocuments, adminAccounts, doBackup, doDownload,
+  adminAccount, adminDocuments, adminShopDocuments, adminAccounts, doBackup, doDownload,
   doRestore, adminSettleRecord, adminSettlementDetail, toggleMore,
   rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull, mapCloseViewRoute,
   adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke, mapShowList,
