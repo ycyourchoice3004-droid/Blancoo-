@@ -1,1 +1,18 @@
-{"description":"Blancoo — standalone delivery platform for Oran, Algeria (admin website + API + SQLite database). No paid services, zero npm dependencies.","engines":{"node":">=22.5"},"license":"UNLICENSED","main":"server.js","name":"blancoo-server","private":true,"scripts":{"dev":"node server.js","seed:admin":"node scripts/seed-admin.mjs","start":"node server.js","test":"node test/smoke.mjs && node test/backup.mjs && node test/complete-all.mjs && node test/phase3.mjs && node test/admin-port.mjs && node test/final-phase13.mjs && node test/final-execution.mjs && node test/closure-1.mjs && node test/admin-fixes-1.mjs && node test/notes-21dec.mjs"},"type":"module","version":"1.0.0"}
+{
+  "description": "Blancoo \u2014 standalone delivery platform for Oran, Algeria (admin website + API + SQLite database). No paid services, zero npm dependencies.",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "license": "UNLICENSED",
+  "main": "server.js",
+  "name": "blancoo-server",
+  "private": true,
+  "scripts": {
+    "dev": "node server.js",
+    "seed:admin": "node scripts/seed-admin.mjs",
+    "start": "node server.js",
+    "test": "node test/smoke.mjs && node test/backup.mjs && node test/complete-all.mjs && node test/phase3.mjs && node test/admin-port.mjs && node test/final-phase13.mjs && node test/final-execution.mjs && node test/closure-1.mjs && node test/admin-fixes-1.mjs && node test/notes-21dec.mjs && node test/notes-21dec-admin.mjs"
+  },
+  "type": "module",
+  "version": "1.0.0"
+}

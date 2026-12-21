@@ -261,6 +261,24 @@ CREATE TABLE IF NOT EXISTS captchas (
 );
 CREATE INDEX IF NOT EXISTS idx_captchas_source ON captchas(source, expires_at);
 
+-- 21 Dec 2026 (note #12): admin invites. An admin invites another person
+-- to become an admin: the invite carries a single-use token (48 hex chars,
+-- 72 h), emailed to the invitee. The invitee opens the link and sets their
+-- OWN password — the account is created with that password, so the inviter
+-- never knows it and the invitee holds it. token_hash only, like the
+-- email_verifications table. Invites are NOT backed up (see
+-- RESTORE_CLEAR_TABLES in src/backup.js): a restore retires them.
+CREATE TABLE IF NOT EXISTS admin_invites (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  token_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  invited_by TEXT REFERENCES users(id),
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invites_email ON admin_invites(email, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS settlement_ops (
   id TEXT PRIMARY KEY,
   settlement_id TEXT NOT NULL REFERENCES settlements(id),

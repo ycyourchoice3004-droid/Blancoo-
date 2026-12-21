@@ -159,7 +159,8 @@ try {
   r = await req('anon', 'POST', '/api/login/2fa/resend', { twofaId: 'bad-id' });
   check('P3-19 2fa/resend bad id -> CODE_EXPIRED', r.status === 401 && r.data.error === 'CODE_EXPIRED', JSON.stringify(r.data));
   r = await req('anon', 'GET', '/api/communes');
-  check('P3-20 communes 200', r.status === 200 && r.data.communes.length === 8, JSON.stringify(r.data));
+  // 21 Dec 2026 (note #23): all 26 Oran communes (was 8 before the expansion).
+  check('P3-20 communes 200', r.status === 200 && r.data.communes.length === 26 && r.data.communes.includes('Ben Freha'), JSON.stringify(r.data));
 
   // ============ 2. Phase-7 security patches (p67) ============
   // p67-01: crypto RNG — 20 codes, all distinct, right shape

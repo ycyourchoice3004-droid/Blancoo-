@@ -88,7 +88,19 @@ const T = {
     newShops: 'طلبات محلات جديدة', quickSupport: 'دعم سريع', people: 'المندوبون والمحلات',
     loginHero: 'إدارة توصيل وهران، من مكان واحد.',
     loginHeroSub: 'الطلبات والمحلات والمندوبون والمالية — واضحة، مرتبة، وسهلة المتابعة يوماً بيوم.',
-    loginFoot: 'البيانات من الخادم المشترك Blancoo Hub — وهران فقط (8 بلديات).',
+    loginFoot: 'البيانات من الخادم المشترك Blancoo Hub — وهران فقط (26 بلدية).',
+    // NOTES 21 DEC 2026 — admin (orders split, money, documents, invites, support special)
+    shopOrders: 'طلبات المتاجر', courierOrders: 'طلبات المندوبين',
+    moneyDetails: 'تفاصيل المبلغ', ourProfit: 'ربحنا (Blancoo)',
+    profitPending: 'لم يُسجَّل بعد في التسوية — الربح هو رسم التوصيل كاملاً عند التسوية',
+    deleteOrder: 'حذف الطلب', confirmDeleteOrder: 'تأكيد حذف هذا الطلب نهائياً؟',
+    documentsCouriers: 'وثائق المندوبين', documentsShops: 'وثائق المحلات',
+    descDocuments: 'وثائق المندوبين والمحلات لفتح الحساب.',
+    inviteAdmin: 'دعوة إداري آخر', inviteEmail: 'بريد الإداري الجديد',
+    inviteSent: 'تم إرسال الدعوة', inviteLink: 'رابط الدعوة', inviteRevoke: 'إلغاء الدعوة',
+    inviteUsed: 'مستعملة', inviteExpired: 'منتهية', invitePending: 'بانتظار القبول',
+    supportUrgent: 'الدعم — ردّ سريع!', supportUrgentSub: 'رسائل دعم مفتوحة تحتاج رداً فورياً — اضغط على تذكرة للرد عليها.',
+    supportOpenCount: 'تذاكر مفتوحة', lastMessage: 'آخر رسالة',
     shopAmount: 'مبلغ المحل', deliveryAmount: 'مبلغ التوصيل',
     descNotif: 'تذاكر مفتوحة تحتاج انتباه الإدارة.',
     descMap: 'مواقع المندوبين من GPS حقيقي محفوظ في الخادم فقط.',
@@ -192,7 +204,19 @@ const T = {
     newShops: 'Nouvelles boutiques', quickSupport: 'Support rapide', people: 'Livreurs et boutiques',
     loginHero: 'Gérez les livraisons d’Oran, depuis un seul endroit.',
     loginHeroSub: 'Commandes, boutiques, livreurs et finances — clairs, rangés et faciles à suivre jour après jour.',
-    loginFoot: 'Données du serveur partagé Blancoo Hub — Oran uniquement (8 communes).',
+    loginFoot: 'Données du serveur partagé Blancoo Hub — Oran uniquement (26 communes).',
+    // NOTES 21 DEC 2026 — admin (orders split, money, documents, invites, support special)
+    shopOrders: 'Commandes boutiques', courierOrders: 'Commandes livreurs',
+    moneyDetails: 'Détails du montant', ourProfit: 'Notre bénéfice (Blancoo)',
+    profitPending: 'Pas encore enregistré dans le règlement — le bénéfice est le frais de livraison complet une fois réglé',
+    deleteOrder: 'Supprimer la commande', confirmDeleteOrder: 'Confirmer la suppression définitive de cette commande ?',
+    documentsCouriers: 'Documents des livreurs', documentsShops: 'Documents des boutiques',
+    descDocuments: 'Documents des livreurs et des boutiques pour l’ouverture de compte.',
+    inviteAdmin: 'Inviter un autre admin', inviteEmail: 'E-mail du nouvel admin',
+    inviteSent: 'Invitation envoyée', inviteLink: 'Lien d’invitation', inviteRevoke: 'Révoquer l’invitation',
+    inviteUsed: 'Utilisée', inviteExpired: 'Expirée', invitePending: 'En attente',
+    supportUrgent: 'Support — réponse rapide !', supportUrgentSub: 'Messages de support ouverts qui demandent une réponse immédiate — touchez un ticket pour répondre.',
+    supportOpenCount: 'tickets ouverts', lastMessage: 'Dernier message',
     shopAmount: 'Montant boutique', deliveryAmount: 'Montant livraison',
     descNotif: 'Tickets ouverts qui demandent l’attention de l’admin.',
     descMap: 'Positions des livreurs, GPS réel enregistré sur le serveur uniquement.',
@@ -327,6 +351,13 @@ function updateNavCounts(stats, alerts) {
   }
   const bell = $('#bell-count');
   if (bell && NAV_COUNTS.notif != null) { bell.textContent = NAV_COUNTS.notif; bell.hidden = !NAV_COUNTS.notif; }
+  // NOTES 21 DEC 2026 (#20): the support nav pill PULSES while tickets
+  // are open, so the admin sees at a glance that a reply is needed.
+  const supportPill = document.querySelector('[data-nav-count="support"]');
+  if (supportPill && supportPill.closest) {
+    const btn = supportPill.closest('.tb-item');
+    if (btn) btn.classList.toggle('support-hot', (NAV_COUNTS.support || 0) > 0);
+  }
 }
 function refreshTopNav() {
   if (!ME) return;
@@ -581,13 +612,31 @@ window.markRead = async (id) => { await api(`/api/notifications/${id}/read`, 'PO
 window.markAllRead = async () => { await api('/api/notifications/read-all', 'POST'); notifView(); };
 
 async function supportView() {
-  const d = await api('/api/support/tickets');
+  // NOTES 21 DEC 2026 (#20): the support section is SPECIAL — an
+  // eye-catching banner with a pulsing badge and the open-ticket count,
+  // and open tickets get the urgent highlight, so replies are fast.
+  // The admin reads the richer /api/admin/support threads (user + last
+  // message); other roles keep their own tickets list.
+  const isAdmin = ME.user.role === 'admin';
+  let d;
+  if (isAdmin) {
+    try { d = await api('/api/admin/support'); d = { items: d.items }; } catch { d = { items: [] }; }
+  } else {
+    d = await api('/api/support/tickets');
+  }
+  const open = (d.items || []).filter(x => x.status === 'open');
+  const card = (x) => isAdmin
+    ? `<div class="card support-thread${x.status === 'open' ? ' support-urgent' : ''}"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${esc(x.user_name || '')} · ${x.role === 'merchant' ? t('fromMerchant') : x.role === 'courier' ? t('fromCourier') : esc(x.role || '')} · ${dt(x.created_at)}</span>
+      ${x.last_message ? `<p class="muted">${t('lastMessage')}: ${esc(x.last_message)}</p>` : ''}
+      <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></div>`
+    : `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${dt(x.created_at)}</span>
+      <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></div>`;
   app.innerHTML = `<h1>${t('support')}</h1>
+  ${isAdmin ? `<div class="support-banner"><span class="pulse-dot" aria-hidden="true"></span><div><b>🚨 ${t('supportUrgent')}</b><p>${t('supportUrgentSub')}</p></div><span class="support-count num">${open.length} ${t('supportOpenCount')}</span></div>` : ''}
   <div class="card"><form id="f-ticket"><label>${t('subject')}</label><input name="subject" required>
   <label>${t('message')}</label><textarea name="message" rows="3" required></textarea>
   <button class="btn" style="margin-top:10px">${t('send')}</button></form></div>
-  ${d.items.map(x => `<div class="card"><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${dt(x.created_at)}</span>
-  <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  ${d.items.map(card).join('') || `<p class="muted">${t('noData')}</p>`}`;
   $('#f-ticket').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/support/tickets', 'POST', { subject: f.get('subject'), message: f.get('message'), kind: 'other' }); supportView(); };
 }
 window.ticketOpen = async (id) => {
@@ -680,7 +729,7 @@ function merchantNew() {
     <label>${t('customerSurname')}</label><input name="customer_surname">
     <label>${t('customerPhone')}</label><input name="customer_phone" required>
     <label>${t('customerAddress')}</label><input name="customer_address" required>
-    <label>${t('commune')}</label><select name="customer_commune">${['Oran','Bir El Djir','Es Senia','Sidi Chami','Ain Turk','Karma','Gdyel','Hassi Bounif'].map(c => `<option>${c}</option>`).join('')}</select>
+    <label>${t('commune')}</label><select name="customer_commune">${['Oran', 'Bir El Djir', 'Hassi Ben Okba', 'Hassi Bounif', 'Es Senia', 'Karma', 'Sidi Chami', 'Ain Turk', 'El Ancor', 'Mers El Kebir', 'Bousfer', 'Gdyel', 'Ben Freha', 'Hassi Mefsoukh', 'Arzew', 'Sidi Ben Yebka', 'Ain Bia', 'Bethioua', 'Marsa El Hadjadj', 'Ain El Kerma', 'Boutlelis', 'Misserghin', 'Boufatis', 'El Braya', 'Oued Tlelat', 'Tafraoui'].map(c => `<option>${c}</option>`).join('')}</select>
     <label>${t('chooseOnMap')}</label><div id="cust-map" class="map small"></div>
     <div class="row"><input name="customer_lat" type="number" step="0.000001" placeholder="lat" required><input name="customer_lng" type="number" step="0.000001" placeholder="lng" required></div>
     <label>${t('foodPrice')}</label><input name="food_amount" type="number" min="1" required>
@@ -803,7 +852,7 @@ function adminNav() {
     const n = ck ? (NAV_COUNTS[ck] || 0) : 0;
     return `<button class="tb-item${VIEW === v ? ' on' : ''}" ${act('go', v)}>${l}${ck ? `<span class="n${alert ? ' alert' : ''} num" data-nav-count="${ck}"${n ? '' : ' hidden'}>${n}</span>` : ''}</button>`;
   };
-  const moreViews = ['rewards', 'pricing', 'backups', 'errors', 'audit'];
+  const moreViews = ['documents', 'rewards', 'pricing', 'backups', 'errors', 'audit'];
   const html =
     pillBtn('home', t('home')) +
     pillBtn('notif', t('alerts'), 'notif', true) +
@@ -848,6 +897,7 @@ async function adminHome() {
     ${section('finance', 'violet', '💰', t('profits'), t('descFinance'), null)}
     ${section('shops', 'amber', '🏪', t('newShops'), t('descShops'), d.shopsPending, 'amber')}
     ${section('support', 'blue', '💬', t('quickSupport'), t('descSupport'), a.tickets.length, 'amber')}
+    ${section('documents', 'amber', '📄', t('documents'), t('descDocuments'), null)}
     ${section('accounts', 'green', '👥', t('people'), t('descAccounts'), d.shopsPending + d.couriersPending, 'amber')}
     ${section('rewards', 'red', '🎁', t('rewards'), t('descRewards'), null)}
   </div>
@@ -874,15 +924,22 @@ const itemsText = (items) => (items || []).map(itemLabel).filter(Boolean).join(L
 const dtLtr = (ms) => dt(ms).replace(/[\u200E\u200F]/g, '');
 // ADMIN-PORT (b)(c): orders list state — status filter, search text and
 // the real page number (the old code was hard-wired to page=1).
-let ADMIN_ORDERS = { page: 1, status: '', search: '' };
+// NOTES 21 DEC 2026 (#8): scope splits the section in two — 'shop' (all
+// shop orders) and 'courier' (orders with a courier assigned).
+let ADMIN_ORDERS = { page: 1, status: '', search: '', scope: 'shop' };
 const ORDER_STATUSES = ['', 'pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer', 'delivered', 'rejected', 'cancelled'];
 async function adminOrders() {
   const q = new URLSearchParams({ page: ADMIN_ORDERS.page });
   if (ADMIN_ORDERS.status) q.set('status', ADMIN_ORDERS.status);
   if (ADMIN_ORDERS.search) q.set('search', ADMIN_ORDERS.search);
+  if (ADMIN_ORDERS.scope === 'courier') q.set('scope', 'courier');
   const d = await api(`/api/admin/orders?${q}`);
   const pages = Math.max(1, Math.ceil((d.total || d.items.length) / 20));
   app.innerHTML = `${adminNav()}<h1>${t('orders')}</h1>
+  <div class="tabs" style="margin-bottom:10px">
+    <button class="${ADMIN_ORDERS.scope === 'shop' ? 'on' : ''}" ${act('adminOrderScope', 'shop')}>🏪 ${t('shopOrders')}</button>
+    <button class="${ADMIN_ORDERS.scope === 'courier' ? 'on' : ''}" ${act('adminOrderScope', 'courier')}>🛵 ${t('courierOrders')}</button>
+  </div>
   <div class="card"><div class="row" style="flex-wrap:wrap">
     ${ORDER_STATUSES.map(s => `<button class="btn ${ADMIN_ORDERS.status === s ? '' : 'ghost'} small" ${act('adminOrderFilter', s)}>${s ? esc(s) : t('all')}</button>`).join('')}
   </div>
@@ -896,6 +953,7 @@ async function adminOrders() {
   <td>${esc(o.courier_name || '—')}${o.courier_vehicle ? `<br><span class="muted">${esc(o.courier_vehicle)}</span>` : ''}</td>
   <td>${o.status === 'pending_admin' ? `<button class="btn small" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost small" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
   ${o.status === 'searching' ? `<button class="btn blue small" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
+  ${['pending_admin', 'rejected', 'cancelled'].includes(o.status) ? `<button class="btn ghost small" ${act('adminDeleteOrder', o.id)}>${t('deleteOrder')}</button>` : ''}
   <button class="btn ghost small" ${act('adminOrderDetail', o.id)}>${t('open')}</button></td></tr>`).join('')}</table>
   <div class="row" style="margin-top:10px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page - 1)}>${t('prevPage')}</button>
   <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${d.total ?? d.items.length})</span>
@@ -909,6 +967,12 @@ async function adminOrders() {
   if (aos) aos.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); window.adminOrderSearch(); } });
 }
 window.adminOrderFilter = (s) => { ADMIN_ORDERS.status = s; ADMIN_ORDERS.page = 1; adminOrders(); };
+window.adminOrderScope = (scope) => { ADMIN_ORDERS.scope = scope; ADMIN_ORDERS.page = 1; adminOrders(); };
+window.adminDeleteOrder = async (id) => {
+  if (!confirm(t('confirmDeleteOrder'))) return;
+  try { await api(`/api/admin/orders/${id}/delete`, 'POST'); if (VIEW === 'orders') adminOrders(); else go('orders'); }
+  catch (e) { alert(e.message); }
+};
 window.adminOrderSearch = () => { ADMIN_ORDERS.search = $('#admin-order-search').value.trim(); ADMIN_ORDERS.page = 1; adminOrders(); };
 window.adminOrderPage = (p) => { ADMIN_ORDERS.page = Math.max(1, p); adminOrders(); };
 // ADMIN-PORT (a): order-detail view — full order, timeline, amounts,
@@ -916,8 +980,17 @@ window.adminOrderPage = (p) => { ADMIN_ORDERS.page = Math.max(1, p); adminOrders
 window.adminOrderDetail = async (id) => {
   const d = await api(`/api/admin/orders/${id}`);
   const o = d.order;
+  // NOTES 21 DEC 2026 (#10): "تفاصيل المبلغ" — recorded amounts only.
+  let money = null;
+  try { money = await api(`/api/admin/orders/${id}/money`); } catch { money = null; }
   const active = ['pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer'].includes(o.status);
+  const deletable = ['pending_admin', 'rejected', 'cancelled'].includes(o.status);
   app.innerHTML = `${adminNav()}<h1>${esc(o.number)} ${pill(o.status)}</h1>
+  ${money ? `<div class="card money-card"><h3>💰 ${t('moneyDetails')}</h3><div class="grid c3">
+    <div class="stat"><b>${fmt(money.food_amount)}</b><span>${t('shop')} — ${t('food')}</span></div>
+    <div class="stat"><b>${fmt(money.delivery_amount)}</b><span>${t('delivery')}</span></div>
+    <div class="stat"><b>${fmt(money.kept_blancoo)}</b><span>${t('ourProfit')}</span></div>
+  </div>${money.settlement_status === null ? `<p class="muted">${t('profitPending')}</p>` : `<p class="muted">${t('settlements')}: ${esc(money.settlement_status)} · ${t('paidToShops')}: ${fmt(money.paid_to_shop)}</p>`}</div>` : ''}
   <div class="card"><dl class="kv">
     <dt>${t('customer')}</dt><dd>${esc(o.customer_name)} ${esc(o.customer_surname || '')} — <a href="tel:${esc(o.customer_phone)}">${esc(o.customer_phone)}</a></dd>
     <dt>${t('address')}</dt><dd>${esc(o.customer_address)}, ${esc(o.customer_commune)}</dd>
@@ -937,6 +1010,7 @@ window.adminOrderDetail = async (id) => {
   ${o.status === 'searching' ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" ${act('adminAssignPicked', o.id)}>${t('assign')}</button> <button class="btn blue" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
   ${['assigned', 'arrived_shop'].includes(o.status) ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" ${act('adminReassignPicked', o.id)}>${t('reassign')}</button>` : ''}
   ${active ? `<button class="btn ghost" ${act('adminCancelOrder', o.id)}>${t('adminCancel')}</button>` : ''}
+  ${deletable ? `<button class="btn ghost" ${act('adminDeleteOrder', o.id)}>${t('deleteOrder')}</button>` : ''}
   <button class="btn ghost" ${act('adminOrders')}>${t('back')}</button>
   </div></div>`;
   const sel = $('#pick-courier');
@@ -1100,9 +1174,17 @@ async function adminAccounts() {
   const role = VIEW === 'shops' ? 'merchant' : VIEW === 'couriers' ? 'courier' : null;
   const d = await api(`/api/admin/accounts?role=${role || ''}`);
   const title = role === 'merchant' ? t('shops') : role === 'courier' ? t('couriers') : t('accounts');
+  // NOTES 21 DEC 2026 (#12): invite another admin — form + pending invites.
+  let invites = { items: [] };
+  try { invites = await api('/api/admin/invites'); } catch { invites = { items: [] }; }
+  const inviteState = (x) => x.used ? t('inviteUsed') : x.expires_at < Date.now() ? t('inviteExpired') : t('invitePending');
+  const inviteCard = `<div class="card"><h3>👤 ${t('inviteAdmin')}</h3>
+    <form id="f-invite"><div class="row"><input name="email" type="email" required placeholder="${t('inviteEmail')}" style="flex:1"><button class="btn">${t('send')}</button></div></form><div id="invite-msg"></div>
+    ${invites.items.map(x => `<p class="muted">${esc(x.email)} — ${inviteState(x)} · ${dt(x.created_at)}${!x.used && x.expires_at >= Date.now() ? ` <button class="btn ghost small" ${act('adminInviteRevoke', x.id)}>${t('inviteRevoke')}</button>` : ''}</p>`).join('')}</div>`;
   // ADMIN REDESIGN: role filter lives here now — the top nav keeps one
   // الحسابات pill, and الكل / المحلات / المندوبون switch the same list.
   app.innerHTML = `${adminNav()}<h1>${title}</h1>
+  ${inviteCard}
   <div class="tabs">
     <button class="${!role ? 'on' : ''}" ${act('go', 'accounts')}>${t('all')}</button>
     <button class="${role === 'merchant' ? 'on' : ''}" ${act('go', 'shops')}>${t('shops')}</button>
@@ -1117,7 +1199,18 @@ async function adminAccounts() {
     ${u.status === 'suspended' ? `<button class="btn small" ${act('adminAccount', u.id, 'activate')}>${t('activate')}</button>` : ''}
     ${role === 'courier' ? `<button class="btn ghost small" ${act('adminDocuments', u.id)}>${t('viewDocs')}</button>` : ''}
   </div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  const fi = $('#f-invite');
+  if (fi) fi.onsubmit = async (e) => {
+    e.preventDefault();
+    const email = new FormData(e.target).get('email');
+    try {
+      const r = await api('/api/admin/invites', 'POST', { email });
+      await adminAccounts();
+      showMsg('#invite-msg', `${t('inviteSent')} — ${t('inviteLink')}: ${r.link}`, true);
+    } catch (err) { showMsg('#invite-msg', err.message); }
+  };
 }
+window.adminInviteRevoke = async (id) => { await api(`/api/admin/invites/${id}/revoke`, 'POST'); adminAccounts(); };
 window.adminAccount = async (id, action) => {
   // ADMIN-PORT (l): reject/suspend ask for the reason the user will be told.
   let reason = '';
@@ -1137,6 +1230,30 @@ window.adminDocuments = async (userId) => {
   ${d.documents.length ? `<div class="grid c2">${d.documents.map(x => `<div class="card"><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<p class="muted">${t('noData')}</p>`}
   <button class="btn ghost" ${act('adminAccounts')}>${t('back')}</button>`;
 };
+// NOTES 21 DEC 2026 (#11): "الوثائق" — the admin DOCUMENTS section,
+// split in two: courier documents and shop documents. Each entry shows
+// the name, the phone, and the documents saved at account opening.
+let ADMIN_DOCS_TAB = 'courier';
+async function adminDocumentsList() {
+  const d = await api('/api/admin/documents');
+  const couriers = d.couriers || [], shops = d.shops || [];
+  const courierCards = couriers.map(c => `<div class="card"><div class="row"><b>${esc(c.name)}</b> ${pill(c.status)}<span class="grow"></span><span class="muted" dir="ltr">${esc(c.phone)}</span></div>
+    <p class="muted">${esc(c.email)}</p>
+    ${c.documents.length ? `<div class="grid c2">${c.documents.map(x => `<div><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<p class="muted">${t('docsMissing')}</p>`}</div>`).join('');
+  const shopCards = shops.map(s => `<div class="card"><div class="row"><b>${esc(s.trade_name)}</b> ${pill(s.status)}<span class="grow"></span><span class="muted" dir="ltr">${esc(s.phone)}</span></div>
+    <p class="muted">${esc(s.shop_name)} · ${esc(s.commune)} · ${esc(s.email)}</p>
+    <div class="grid c2">
+    ${s.register_document_url ? `<div><b>${t('registerNumber')}</b><img src="${esc(s.register_document_url)}" alt="register" style="max-width:100%"></div>` : `<p class="muted">${t('registerNumber')}: —</p>`}
+    ${s.logo_url ? `<div><b>${t('shopName')}</b><img src="${esc(s.logo_url)}" alt="shop" style="max-width:100%"></div>` : ''}
+    </div></div>`).join('');
+  app.innerHTML = `${adminNav()}<h1>${t('documents')}</h1>
+  <div class="tabs" style="margin-bottom:10px">
+    <button class="${ADMIN_DOCS_TAB === 'courier' ? 'on' : ''}" ${act('adminDocsTab', 'courier')}>🛵 ${t('documentsCouriers')} (${couriers.length})</button>
+    <button class="${ADMIN_DOCS_TAB === 'shop' ? 'on' : ''}" ${act('adminDocsTab', 'shop')}>🏪 ${t('documentsShops')} (${shops.length})</button>
+  </div>
+  ${ADMIN_DOCS_TAB === 'courier' ? (courierCards || `<p class="muted">${t('noData')}</p>`) : (shopCards || `<p class="muted">${t('noData')}</p>`)}`;
+}
+window.adminDocsTab = (tab) => { ADMIN_DOCS_TAB = tab; adminDocumentsList(); };
 // ADMIN-PORT (i): rewards view, read-only — per-courier totals + every row.
 async function adminRewards() {
   const d = await api('/api/admin/rewards');
@@ -1338,6 +1455,7 @@ async function render() {
     if (VIEW === 'orders') return adminOrders();
     if (VIEW === 'map') return adminMapCouriers();
     if (VIEW === 'shopsMap') return adminMapShops();
+    if (VIEW === 'documents') return adminDocumentsList();
     if (VIEW === 'shops' || VIEW === 'couriers' || VIEW === 'accounts') return adminAccounts();
     if (VIEW === 'finance') return adminFinance();
     if (VIEW === 'rewards') return adminRewards();
@@ -1374,6 +1492,7 @@ const ACTIONS = {
   adminAccount, adminDocuments, adminAccounts, doBackup, doDownload,
   doRestore, adminSettleRecord, adminSettlementDetail, toggleMore,
   rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull,
+  adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke,
 };
 function handleActionClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('[data-action]') : null;
