@@ -74,7 +74,7 @@ try {
   res = await fetch(BASE + '/');
   const index = await res.text();
   check('GET / → 200 admin SPA', res.status === 200 && index.includes('<title>Blancoo — Oran</title>'), `status=${res.status}`);
-  check('admin SPA still loads its bundle', index.includes('/app.js?v=20261222-admin-redesign') && index.includes('/style.css?v=20261222-admin-redesign'));
+  check('admin SPA still loads its bundle', index.includes('/app.js?v=20261222-nav-drawer') && index.includes('/style.css?v=20261222-nav-drawer'));
 
   // 5. Out-of-scope / unknown paths still 404.
   res = await fetch(BASE + '/privacy-policy');
@@ -85,7 +85,7 @@ try {
   // 6. Test script wiring (same pattern as admin-redesign-22dec.mjs).
   const pkg = JSON.parse(fs.readFileSync('./package.json', 'utf8'));
   check('test script appends privacy-page',
-    pkg.scripts.test.endsWith(' && node test/privacy-page.mjs'));
+    pkg.scripts.test.includes('node test/privacy-page.mjs')); // UPDATED 22 Dec 2026 (nav drawer): the test script now ends with nav-drawer.mjs, so this pins inclusion, not the tail.
 } catch (e) {
   failures++;
   console.error('FAIL  uncaught exception:', e);

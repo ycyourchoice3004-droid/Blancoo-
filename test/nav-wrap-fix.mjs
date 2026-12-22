@@ -88,8 +88,8 @@ check('admin nav still has all 15 items',
 // 10. Cache buster + test script wiring — bumped again by note #30
 //    admin (22 Dec 2026): the value this check pins is the CURRENT one.
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-admin-redesign') &&
-  html.includes('/app.js?v=20261222-admin-redesign') &&
+  html.includes('/style.css?v=20261222-nav-drawer') &&
+  html.includes('/app.js?v=20261222-nav-drawer') &&
   !html.includes('20261222-notes30'));
 check('test script includes nav-wrap-fix',
   pkg.scripts.test.includes('node test/nav-wrap-fix.mjs'));
