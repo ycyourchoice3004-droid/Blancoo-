@@ -595,6 +595,7 @@ function refreshTopNav() {
 function setAdminChrome(on) {
   document.body.classList.toggle('admin-mode', on);
   document.body.classList.remove('nav-open');
+  document.body.classList.remove('list-open');
   const sb = $('#admin-sidebar');
   if (sb) sb.hidden = !on;
   const tn = $('#topnav');
@@ -609,6 +610,9 @@ function setAdminChrome(on) {
 // data-action delegate; this only closes the drawer after the tap.
 function setNavDrawer(open) {
   document.body.classList.toggle('nav-open', open);
+  // LIST DRAWER (22 Dec 2026): the two drawers never open together —
+  // opening the nav closes the list, and vice versa (see setListDrawer).
+  if (open) document.body.classList.remove('list-open');
 }
 function wireNavDrawer() {
   const btn = $('#nav-drawer-btn');
@@ -622,6 +626,44 @@ function wireNavDrawer() {
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setNavDrawer(false); });
 }
 wireNavDrawer();
+// LIST DRAWER (22 Dec 2026): on phones (≤640px) the section's side list
+// (.map-side on the two map pages, .ld-list on orders/shops/couriers/
+// documents, .supp-contacts on support) is a slide-in drawer from the
+// LEFT, hidden by default behind the list button in the top bar (see
+// style.css) — mirror of the nav drawer on the right. Desktop and
+// 641–900px keep the side-by-side lists. Tapping outside (the shared
+// scrim), Escape, the button again, or a list row closes it; pagination
+// buttons in the orders list are NOT rows, so paging keeps it open.
+// The button shows only on sections that have a list, labelled with the
+// list's name (المندوبون / المحلات / الطلبات / ...). Selecting a row
+// still runs through the existing global data-action delegate; this only
+// closes the drawer after the tap.
+const LIST_DRAWER_LABELS = { map: 'couriers', shopsMap: 'shops', orders: 'orders', shops: 'shops', couriers: 'couriers', support: 'contacts', documents: 'documents' };
+function setListDrawer(open) {
+  document.body.classList.toggle('list-open', open);
+  if (open) document.body.classList.remove('nav-open');
+}
+function updateListDrawerBtn() {
+  const btn = $('#list-drawer-btn');
+  if (!btn) return;
+  const key = ME && ME.user && ME.user.role === 'admin' ? LIST_DRAWER_LABELS[VIEW] : null;
+  const label = $('#list-drawer-label');
+  if (label && key) label.textContent = t(key);
+  btn.hidden = !key;
+  if (!key) document.body.classList.remove('list-open');
+}
+function wireListDrawer() {
+  const btn = $('#list-drawer-btn');
+  if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); setListDrawer(!document.body.classList.contains('list-open')); });
+  const scrim = $('#nav-scrim');
+  if (scrim) scrim.addEventListener('click', () => setListDrawer(false));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setListDrawer(false); });
+  document.addEventListener('click', (e) => {
+    const row = e.target && e.target.closest ? e.target.closest('.map-side .sel-row, .map-side #map-courier-panel button, .ld-list .sel-row, .supp-contacts .contact-row') : null;
+    if (row) setListDrawer(false);
+  });
+}
+wireListDrawer();
 document.documentElement.lang = LANG;
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
 
@@ -2536,6 +2578,7 @@ async function render() {
   $('#bell-btn').style.display = isAdmin ? '' : 'none';
   document.body.classList.remove('login-page');
   refreshTopNav();
+  updateListDrawerBtn();
   if (isAdmin) {
     // Fire-and-forget: bell count + nav pill counts from the real
     // endpoints. A failed fetch leaves the badges hidden; nothing invented.
