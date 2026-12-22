@@ -81,8 +81,11 @@ check('nav keeps wrapping at ≤640px (nav-wrap fix)',
   block640.includes('.sidebar .nav { flex-wrap: wrap; overflow-x: visible; overflow-y: visible; }'));
 check('old nav scroll rule is gone',
   !css.includes('.sidebar .nav { flex-direction: row; overflow-x: auto;'));
-check('admin nav still has all 16 items',
-  (appJs.match(/^ *pillBtn\('/gm) || []).length === 16);
+// 15 items now, not 16: notes #24–#29 (#25) deleted the الحسابات section
+// (22 Dec 2026). Updated per the PR #19 precedent: only the assertion
+// this program supersedes changes.
+check('admin nav still has all 15 items',
+  (appJs.match(/^ *pillBtn\('/gm) || []).length === 15);
 
 // 5. app.js — .col-opt placement: exactly the low-priority columns
 check('col-opt th total = 4 (3 couriers + 1 customer)',
@@ -134,10 +137,13 @@ for (const [table, lang, base, hidden, keptCols] of BUDGET) {
     kept < AVAILABLE_886 - 40, `kept=${kept}`);
 }
 
-// 8. Cache buster + test script wiring
+// 8. Cache buster + test script wiring — bumped again by notes #24–#29
+//    (22 Dec 2026): the value this check pins is the CURRENT one.
+//    Updated per the PR #19 precedent: only the assertion this program
+//    supersedes changes.
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261221-nav-wrap') &&
-  html.includes('/app.js?v=20261221-nav-wrap') &&
+  html.includes('/style.css?v=20261222-notes24-29') &&
+  html.includes('/app.js?v=20261222-notes24-29') &&
   !html.includes('table-slice'));
 check('test script still runs table-slice-fix',
   pkg.scripts.test.includes('node test/table-slice-fix.mjs'));
