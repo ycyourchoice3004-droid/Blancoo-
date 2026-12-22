@@ -1616,9 +1616,13 @@ export async function handleApi(db, req, res, url) {
       // validation) but WITHOUT the courier's GPS gate — the admin acts
       // on verified info (e.g. by phone). The event note and the audit
       // entry both record that the ADMIN did it, so it is auditable, and
-      // the shop and the courier are notified. There is NO admin
-      // mark-delivered: delivery stays photo-proof-only by the courier
-      // (notes #17/#18 rule).
+      // the shop and the courier are notified. There is NO general admin
+      // mark-delivered: normal delivery stays photo-proof-only by the
+      // courier (notes #17/#18 rule). The ONE exception is (e)
+      // confirm-delivery below (note #30, 22 Dec 2026): when the order is
+      // at arrived_customer AND no delivery photo exists, the admin
+      // confirms the delivery himself — the emergency fallback when the
+      // courier took no photo.
       // (a) accept-for-courier. NOTE on the state: there is no 'accepted'
       // status in the schema (orders.status CHECK) — the courier's own
       // accept produces 'assigned' from 'searching', and that is what
@@ -1715,6 +1719,38 @@ export async function handleApi(db, req, res, url) {
         if (c) notify(db, c.user_id, 'Arrival confirmed', `Order #${o.number} — the admin confirmed your arrival at the customer`, id);
         audit(db, me.id, 'admin_arrived_customer', '#' + o.number, 'on behalf of ' + (c ? c.name : '—'));
         return json(res, 200, { ok: true, status: 'arrived_customer' });
+      }
+      // (e) 22 Dec 2026 (note #30): admin confirm-delivery — the EMERGENCY
+      // exception to the "no admin mark-delivered" rule above. The admin's
+      // "accept order at the customer" is confirming delivery AFTER the
+      // photo; if the courier did NOT take the photo, the admin steps in
+      // ("here I intervene") and confirms the delivery himself. Gating,
+      // in order: the order must exist, it must be at arrived_customer,
+      // and orders.delivery_photo must be empty — the server-side guard
+      // for the admin button, which is hidden when a photo exists.
+      // markOrderDelivered books the settlement row and the automatic
+      // profit (applyAutoKeepFee) exactly like a photo delivery, notifies
+      // the shop and the admins, and audits 'deliver_order' with the
+      // admin's id. The extra 'admin_confirm_delivery' audit entry makes
+      // the admin intervention unmistakable in the audit log. The courier
+      // is notified separately: markOrderDelivered never notifies the
+      // courier, and the message must say the admin confirmed the
+      // delivery because no photo was taken. courierRow.name is read
+      // unconditionally inside markOrderDelivered (admin notification),
+      // so a missing courier row falls back to { name: 'admin' } — never
+      // null. Normal delivery stays photo-proof-only by the courier.
+      if (p.match(/^\/api\/admin\/orders\/[^/]+\/confirm-delivery$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);
+        if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
+        if (o.status !== 'arrived_customer') return err(res, 400, 'WRONG_STAGE', 'Expected stage: arrived_customer');
+        if (o.delivery_photo) return err(res, 400, 'PHOTO_EXISTS', 'This order already has a delivery photo — delivery is confirmed by the photo');
+        const c = o.courier_id ? db.prepare('SELECT * FROM couriers WHERE id=?').get(o.courier_id) : null;
+        const courierRow = c || { name: 'admin' };
+        markOrderDelivered(db, o, courierRow, me.id, 'Delivered — confirmed by admin (no photo)');
+        audit(db, me.id, 'admin_confirm_delivery', '#' + o.number, 'no photo');
+        if (c) notify(db, c.user_id, 'Delivery confirmed by the admin', `Order #${o.number} — the admin confirmed the delivery because no photo was taken`, id);
+        return json(res, 200, { ok: true, status: 'delivered' });
       }
       // 21 Dec 2026 (note #8): admin DELETE, extended 22 Dec 2026 (note
       // #25). Only a NON-delivered order can be deleted — pending_admin,

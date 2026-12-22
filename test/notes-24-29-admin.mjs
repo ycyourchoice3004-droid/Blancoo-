@@ -121,8 +121,8 @@ check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-notes24-29') &&
   html.includes('/app.js?v=20261222-notes24-29') &&
   !html.includes('20261221-nav-wrap'));
-check('test script appends notes-24-29-admin',
-  pkg.scripts.test.endsWith(' && node test/notes-24-29-admin.mjs'));
+check('test script appends notes-30-server',
+  pkg.scripts.test.endsWith(' && node test/notes-30-server.mjs'));
 
 console.log(failures === 0 ? '\nALL NOTES-24-29-ADMIN CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
