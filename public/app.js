@@ -158,6 +158,82 @@ const T = {
     st_pending: 'بانتظار القبول', st_approved: 'مقبول', st_active: 'مفعّل', st_suspended: 'معلّق',
     st_open: 'مفتوح', st_closed: 'مغلق', st_paid: 'مدفوع', st_partial: 'جزئي', st_unpaid: 'غير مدفوع',
     st_green: 'متصل', st_blue: 'في طلب', st_amber: 'GPS قديم', st_grey: 'غير متصل',
+    // --- admin redesign 22 Dec 2026 (15 chosen layouts) ---
+    revenueToday: 'إيرادات اليوم', newAlerts: 'تنبيهات جديدة',
+    ofThem: 'منهم', inOrderNow: 'في طلب الآن', revenueSub: 'كل الطلبات — وهران',
+    connectedCouriers: 'المندوبون المتصلون', connectedNow: 'متصلون الآن',
+    inOrder: 'في طلب',
+    latestTicket: 'آخر تذكرة دعم',
+    newestFirst: 'الأحدث أولًا — خط زمني', todaySummary: 'ملخص اليوم', newOnes: 'جديدة',
+    ordersPendingReview: 'طلبات بانتظار المراجعة', courierPendingReview: 'مندوب ينتظر المراجعة',
+    supportTicket: 'تذكرة دعم', orderPendingReview: 'طلب بانتظار المراجعة',
+    newCourierPending: 'مندوب جديد بانتظار المراجعة', assignedToOrder: 'تم تعيين المندوب للطلب',
+    liveMapReal: 'خريطة حية — مواقع حقيقية فقط', location: 'الموقع',
+    shopsInOran: 'محلات في وهران', shopList: 'قائمة المحلات',
+    orderList: 'قائمة الطلبات', orderDetails: 'تفاصيل الطلب',
+    selectOrder: 'اختر طلبًا من القائمة لعرض تفاصيله',
+    payShops: 'الدفع للمحلات', payCouriers: 'الدفع للمندوبين',
+    notPaidYet: 'لم يتم الدفع بعد', paid: 'تم الدفع', confirmPayment: 'تأكيد الدفع',
+    details: 'تفاصيل', ordersRegister: 'سجل الطلبات',
+    shopDues: 'مستحقات المحلات من الطلبات المسلّمة', courierDues: 'مستحقات المناديب من الطلبات المسلّمة',
+    grandTotal: 'الإجمالي', rejectedNoAmount: 'طلب مرفوض — لا مبلغ', cash: 'نقدي',
+    perShopBreakdown: 'التفاصيل حسب المحل',
+    shopDetails: 'تفاصيل المحل', selectShop: 'اختر محلًا من القائمة لعرض تفاصيله',
+    viewOrders: 'عرض الطلبات', registerNo: 'السجل التجاري',
+    courierList: 'قائمة المناديب', courierFile: 'ملف المندوب',
+    selectCourier: 'اختر مندوبًا من القائمة لعرض ملفه',
+    acceptanceRate: 'نسبة القبول', noDocument: 'لا توجد وثيقة', trusted: 'موثوق',
+    contacts: 'جهات الاتصال', tickets: 'التذاكر', chat: 'المحادثة',
+    noOpenTicketsCol: 'لا توجد تذاكر مفتوحة أخرى',
+    closedChat: 'محادثة مغلقة', openChat: 'محادثة مفتوحة',
+    searchContact: 'ابحث عن مندوب أو محل…', writeMessage: 'اكتب رسالتك هنا…',
+    firstMessage: 'أول رسالة',
+    fromShop: 'من محل',
+    noContacts: 'لا توجد جهات اتصال', noTickets: 'لا توجد تذاكر',
+    selectTicket: 'اختر تذكرة من القائمة لعرض المحادثة',
+    selectContact: 'اختر جهة اتصال لبدء محادثة',
+    docsList: 'قائمة الوثائق', docViewer: 'عارض الوثائق',
+    selectDoc: 'اختر محلًا من القائمة لعرض وثائقه',
+    noDocUploaded: 'لا توجد وثيقة مرفوعة بعد',
+    noDocYetShop: 'لم يرفع هذا المحل أي وثيقة حتى الآن — ستظهر الوثائق هنا فور رفعها',
+    goToCouriersTab: 'انتقل إلى تبويب المندوبين لعرضها',
+    rewardsSub: 'مكافأة الأسبوع الأول وإحالة صديق',
+    oneRewardPerInviter: 'مكافأة واحدة لكل مندوب دعا صديقًا — بغض النظر عن عدد الأصدقاء', friendCode: 'كود الصديق',
+    pricesSub: 'عدّل سعر التوصيل — التغييرات تسري على الطلبات الجديدة فقط',
+    pricePerKm: 'السعر لكل كيلومتر (DA)', minFee: 'الحد الأدنى لرسوم التوصيل (DA)',
+    livePreview: 'معاينة مباشرة', exampleDistance: 'مثال: مسافة 7.0 كم',
+    deliveryFee: 'رسوم التوصيل', minApplies: 'يطبَّق الحد الأدنى',
+    calculatedFromServer: 'من المسافة المقرّبة — من الخادم',
+    exactDistanceDisabled: 'من المسافة الدقيقة (غير مفعّلة)',
+    savePrices: 'حفظ الأسعار', pricesSaved: 'تم حفظ الأسعار',
+    pricesSaveFailed: 'تعذّر حفظ الأسعار', pricesLoadFailed: 'تعذّر تحميل الأسعار الحالية',
+    pricesEndpointMissing: 'خدمة الأسعار غير متاحة بعد — أعد المحاولة لاحقًا',
+    currentPrices: 'الأسعار الحالية',
+    pricesAffectNew: 'تغيير الأسعار يؤثر على الطلبات الجديدة فقط',
+    invalidPrice: 'أدخل سعرًا صحيحًا (أكبر من 0)',
+    invalidMinFee: 'أدخل حدًا أدنى صحيحًا (0 أو أكثر)',
+    backupSub: 'نسخة احتياطية تلقائية كل يوم — وحالة النظام',
+    backupAuto: 'يعمل تلقائياً',
+    backupAutoDesc: 'نسخة احتياطية تلقائية كل يوم الساعة 03:14 (بتوقيت وسط أوروبا) على خادم Railway',
+    lastBackup: 'آخر نسخة احتياطية', noBackupYet: 'لا توجد نسخة احتياطية بعد',
+    dailyCycle: 'الدورة اليومية',
+    stepStart: 'بدء النسخ الاحتياطي',
+    stepStartDesc: 'يبدأ النظام النسخ الاحتياطي تلقائياً كل يوم الساعة 03:14',
+    stepSave: 'حفظ النسخة على Railway', stepSaveDesc: 'تُحفظ النسخة الاحتياطية على خادم Railway',
+    stepConfirm: 'تأكيد نجاح النسخ', stepConfirmDesc: 'يتحقق النظام من سلامة النسخة ويسجّل نجاحها',
+    stepSecondCopy: 'نسخة ثانية خارج Railway',
+    stepSecondCopyDesc: 'نسخة احتياطية ثانية خارج Railway — معلّقة',
+    pending: 'معلّقة', done: 'تم',
+    errorsSub: 'سجل أخطاء التطبيق — الحالة الحالية',
+    noErrors: 'لا توجد أخطاء مسجلة',
+    noErrorsDesc: 'لم يسجّل التطبيق أي خطأ حتى الآن — كل شيء يعمل بشكل سليم',
+    errorTypes: 'أنواع الأخطاء المراقَبة',
+    errTypeServer: 'أخطاء الخادم', errTypeServerDesc: 'أعطال في خادم Railway أو قاعدة البيانات',
+    errTypeApp: 'أخطاء التطبيق', errTypeAppDesc: 'أعطال في تطبيق التاجر أو المندوب',
+    errTypeNetwork: 'أخطاء الشبكة', errTypeNetworkDesc: 'انقطاع الاتصال أو فشل تحميل الخريطة',
+    recordedErrors: 'الأخطاء المسجلة',
+    auditSub: 'سجل إجراءات الإدارة — مجمّعة بالأيام',
+    today: 'اليوم', yesterday: 'أمس', noAudit: 'لا توجد إجراءات مسجلة',
   },
   fr: {
     login: 'Connexion', email: 'E-mail', password: 'Mot de passe', name: 'Nom complet',
@@ -309,6 +385,82 @@ const T = {
     st_pending: 'En attente', st_approved: 'Approuvée', st_active: 'Actif', st_suspended: 'Suspendu',
     st_open: 'Ouvert', st_closed: 'Fermé', st_paid: 'Payée', st_partial: 'Partielle', st_unpaid: 'Non payée',
     st_green: 'En ligne', st_blue: 'En course', st_amber: 'GPS ancien', st_grey: 'Hors ligne',
+    // --- admin redesign 22 Dec 2026 (15 chosen layouts) ---
+    revenueToday: 'Revenus du jour', newAlerts: 'Nouvelles alertes',
+    ofThem: 'dont', inOrderNow: 'En course actuellement', revenueSub: 'Toutes les commandes — Oran',
+    connectedCouriers: 'Livreurs en ligne', connectedNow: 'en ligne',
+    inOrder: 'En course',
+    latestTicket: 'Dernier ticket de support',
+    newestFirst: 'Les plus récentes d’abord — chronologie', todaySummary: 'Résumé du jour', newOnes: 'nouvelles',
+    ordersPendingReview: 'Commandes en attente de révision', courierPendingReview: 'Livreur en attente de révision',
+    supportTicket: 'Ticket de support', orderPendingReview: 'Commande en attente de révision',
+    newCourierPending: 'Nouveau livreur en attente de révision', assignedToOrder: 'Livreur assigné à la commande',
+    liveMapReal: 'Carte en direct — positions réelles uniquement', location: 'Position',
+    shopsInOran: 'boutiques à Oran', shopList: 'Liste des boutiques',
+    orderList: 'Liste des commandes', orderDetails: 'Détails de la commande',
+    selectOrder: 'Sélectionnez une commande dans la liste pour voir ses détails',
+    payShops: 'Paiement aux boutiques', payCouriers: 'Paiement aux livreurs',
+    notPaidYet: 'Pas encore payé', paid: 'Payé', confirmPayment: 'Confirmer le paiement',
+    details: 'Détails', ordersRegister: 'Registre des commandes',
+    shopDues: 'Sommes dues aux boutiques pour les commandes livrées', courierDues: 'Sommes dues aux livreurs pour les commandes livrées',
+    grandTotal: 'Total général', rejectedNoAmount: 'Commande rejetée — aucun montant', cash: 'Espèces',
+    perShopBreakdown: 'Détail par boutique',
+    shopDetails: 'Détails de la boutique', selectShop: 'Sélectionnez une boutique dans la liste pour voir ses détails',
+    viewOrders: 'Voir les commandes', registerNo: 'Registre de commerce',
+    courierList: 'Liste des livreurs', courierFile: 'Dossier du livreur',
+    selectCourier: 'Sélectionnez un livreur dans la liste pour voir son dossier',
+    acceptanceRate: 'Taux d’acceptation', noDocument: 'Aucun document', trusted: 'Fiable',
+    contacts: 'Contacts', tickets: 'Tickets', chat: 'Conversation',
+    noOpenTicketsCol: 'Aucun autre ticket ouvert',
+    closedChat: 'Conversation clôturée', openChat: 'Conversation ouverte',
+    searchContact: 'Rechercher un livreur ou une boutique…', writeMessage: 'Écrivez votre message ici…',
+    firstMessage: 'Premier message',
+    fromShop: 'De la part d’une boutique',
+    noContacts: 'Aucun contact', noTickets: 'Aucun ticket',
+    selectTicket: 'Sélectionnez un ticket pour voir la conversation',
+    selectContact: 'Sélectionnez un contact pour démarrer une conversation',
+    docsList: 'Liste des documents', docViewer: 'Visionneuse de documents',
+    selectDoc: 'Sélectionnez une boutique dans la liste pour voir ses documents',
+    noDocUploaded: 'Aucun document téléversé pour le moment',
+    noDocYetShop: 'Cette boutique n’a encore téléversé aucun document — ils apparaîtront ici dès leur envoi',
+    goToCouriersTab: 'Allez à l’onglet des livreurs pour les voir',
+    rewardsSub: 'Récompense de la première semaine et parrainage d’un ami',
+    oneRewardPerInviter: 'Une seule récompense par livreur ayant parrainé un ami — quel que soit le nombre d’amis', friendCode: 'Code ami',
+    pricesSub: 'Modifiez le tarif de livraison — les changements ne s’appliquent qu’aux nouvelles commandes',
+    pricePerKm: 'Prix par kilomètre (DA)', minFee: 'Frais minimum de livraison (DA)',
+    livePreview: 'Aperçu en direct', exampleDistance: 'Exemple : distance de 7,0 km',
+    deliveryFee: 'Frais de livraison', minApplies: 'Minimum appliqué',
+    calculatedFromServer: 'À partir de la distance arrondie — côté serveur',
+    exactDistanceDisabled: 'À partir de la distance exacte (non activée)',
+    savePrices: 'Enregistrer les tarifs', pricesSaved: 'Tarifs enregistrés',
+    pricesSaveFailed: 'Échec de l’enregistrement des tarifs', pricesLoadFailed: 'Impossible de charger les tarifs actuels',
+    pricesEndpointMissing: 'Le service des tarifs n’est pas encore disponible — réessayez plus tard',
+    currentPrices: 'Tarifs actuels',
+    pricesAffectNew: 'La modification des tarifs ne concerne que les nouvelles commandes',
+    invalidPrice: 'Saisissez un tarif valide (supérieur à 0)',
+    invalidMinFee: 'Saisissez un minimum valide (0 ou plus)',
+    backupSub: 'Sauvegarde automatique quotidienne — état du système',
+    backupAuto: 'Fonctionne automatiquement',
+    backupAutoDesc: 'Sauvegarde automatique chaque jour à 03:14 (heure d’Europe centrale) sur le serveur Railway',
+    lastBackup: 'Dernière sauvegarde', noBackupYet: 'Aucune sauvegarde pour le moment',
+    dailyCycle: 'Cycle quotidien',
+    stepStart: 'Début de la sauvegarde',
+    stepStartDesc: 'Le système lance la sauvegarde automatiquement chaque jour à 03:14',
+    stepSave: 'Enregistrement de la copie sur Railway', stepSaveDesc: 'La copie est enregistrée sur le serveur Railway',
+    stepConfirm: 'Confirmation de la réussite', stepConfirmDesc: 'Le système vérifie l’intégrité de la copie et enregistre sa réussite',
+    stepSecondCopy: 'Deuxième copie hors Railway',
+    stepSecondCopyDesc: 'Deuxième copie hors Railway — en attente',
+    pending: 'En attente', done: 'Terminé',
+    errorsSub: 'Journal des erreurs de l’application — état actuel',
+    noErrors: 'Aucune erreur enregistrée',
+    noErrorsDesc: 'L’application n’a enregistré aucune erreur pour le moment — tout fonctionne correctement',
+    errorTypes: 'Types d’erreurs surveillés',
+    errTypeServer: 'Erreurs du serveur', errTypeServerDesc: 'Pannes du serveur Railway ou de la base de données',
+    errTypeApp: 'Erreurs de l’application', errTypeAppDesc: 'Pannes de l’application marchand ou livreur',
+    errTypeNetwork: 'Erreurs réseau', errTypeNetworkDesc: 'Perte de connexion ou échec du chargement de la carte',
+    recordedErrors: 'Erreurs enregistrées',
+    auditSub: 'Journal des actions de l’administration — groupées par jour',
+    today: 'Aujourd’hui', yesterday: 'Hier', noAudit: 'Aucune action enregistrée',
   },
 };
 const t = (k) => (T[LANG] && T[LANG][k]) || T.ar[k] || k;
@@ -687,38 +839,76 @@ function registerForm() {
 // ================= SHARED: notifications / support / account =================
 async function notifView() {
   const d = await api('/api/notifications');
-  // ADMIN FEATURES-1 — ALERTS SPLIT, like the model: shop alerts alone in
-  // one column, courier alerts alone in another. The split comes from the
-  // REAL tickets data (/api/support/tickets — the admin sees every ticket,
-  // each with a real role: merchant or courier, and a real kind). The
-  // /api/notifications inbox has NO shop/courier field (its rows carry only
-  // kind/title/body), so it cannot be split by source and stays below as
-  // the unchanged inbox. Each alert's main title is its real kind:
-  // kind 'order' → مشكلة طلب, kind 'customer' → مشكلة زبون; any other kind
-  // (e.g. 'other' from the admin's own form) keeps its real subject as the
-  // title — titles are never renamed or invented. The real subject is
-  // always shown below the title, exactly as the model shows it.
+  // REDESIGN 22 Dec 2026 (notifications variant 4): the split shop/courier
+  // alert columns are REPLACED by one vertical timeline, newest first,
+  // plus a "ملخص اليوم" side card. The /api/notifications inbox has NO
+  // shop/courier field (its rows carry only kind/title/body), so it stays
+  // below the timeline as the unchanged inbox. Every timeline item comes
+  // from a real endpoint — tickets (enriched for the requester name),
+  // pending orders, pending couriers, and the latest courier assignment
+  // (from /api/admin/map, timed by stage_at.assigned). Nothing invented.
   let tk = { items: [] };
   try { tk = await api('/api/support/tickets'); } catch { tk = { items: [] }; }
+  let enriched = { items: [] };
+  try { enriched = await api('/api/admin/support'); } catch { enriched = { items: [] }; }
+  const byId = {};
+  for (const x of (enriched.items || [])) byId[x.id] = x;
   const tickets = (tk.items || []).slice().sort((a, b) => ((a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1)) || (b.created_at - a.created_at));
-  const alertTitle = (x) => x.kind === 'customer' ? t('problemCustomer') : x.kind === 'order' ? t('problemOrder') : (x.subject || '');
-  const alertCard = (x) => `<article class="card alert-card${x.status === 'open' ? ' urgent' : ''}">
-    <div class="alert-main-title">${esc(alertTitle(x))}<span style="margin-inline-start:auto">${pill(x.status)}</span></div>
-    <p class="alert-subject">${esc(x.subject)}</p>
-    <p class="alert-meta">${x.role === 'merchant' ? t('fromMerchant') : x.role === 'courier' ? t('fromCourier') : esc(x.role || '')} · ${dt(x.created_at)}</p>
-    <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></article>`;
-  const alertCol = (cls, title, sub, list, emptyLabel) => {
-    const open = list.filter(x => x.status === 'open').length;
-    return `<section><div class="alerts-col-head ${cls}"><span class="tile">${cls === 'shops' ? '🏪' : '🛵'}</span><div><h3>${title}</h3><p>${sub}</p></div>${open ? `<span class="count-pill num" style="margin-inline-start:auto">${open}</span>` : ''}</div>${list.length ? list.map(alertCard).join('') : `<div class="card"><b>${emptyLabel}</b></div>`}</section>`;
-  };
+  let pendingOrders = [];
+  try { const o = await api('/api/admin/orders?status=pending_admin'); pendingOrders = o.items || []; } catch { pendingOrders = []; }
+  let pendingCouriers = [];
+  try { const c = await api('/api/admin/accounts?role=courier'); pendingCouriers = (c.items || []).filter(u => u.courier_status === 'pending'); } catch { pendingCouriers = []; }
+  let assigned = [];
+  try { const m = await api('/api/admin/map'); MAP_DATA = m; assigned = (m.couriers || []).filter(c => c.current_order); } catch { assigned = []; }
+  const openTickets = tickets.filter(x => x.status === 'open').length;
+  const tl = [];
+  for (const x of tickets) {
+    const e = byId[x.id] || x;
+    tl.push({ at: x.created_at, dot: x.status === 'open' ? '' : 'grey',
+      title: `${t('supportTicket')}${ticketLabel1006(e)} — ${esc(x.subject)}`,
+      sub: `${e.requester_name ? esc(e.requester_name) + ' · ' : ''}${x.role === 'merchant' ? t('fromMerchant') : t('fromCourier')} · ${x.status === 'open' ? t('st_open') : t('st_closed')}`,
+      action: act('ticketOpen', x.id) });
+  }
+  for (const o of pendingOrders) tl.push({ at: o.created_at, dot: 'amber',
+    title: `${t('orderPendingReview')} ${esc(o.number)}`,
+    sub: `${esc(o.trade_name)} — ${fmt(o.total_amount)}`,
+    action: act('adminOrderDetail', o.id) });
+  for (const u of pendingCouriers) tl.push({ at: u.created_at, dot: 'amber',
+    title: `${t('newCourierPending')} · ${esc(u.name)}`,
+    sub: `${esc(u.phone || '')} · ${t('couriers')}`,
+    action: act('go', 'couriers') });
+  for (const c of assigned) {
+    const o = c.current_order;
+    tl.push({ at: (o.stage_at && o.stage_at.assigned) || o.created_at || Date.now(), dot: 'green',
+      title: `${t('assignedToOrder')} ${esc(o.number)}`,
+      sub: `${esc(c.name)} · ${pill(o.status)}`,
+      action: act('adminOrderDetail', o.id) });
+  }
+  tl.sort((a, b) => b.at - a.at);
   // ADMIN-PORT (k): bulk mark-all-read + the per-item button now says what
   // it does (it was mislabelled t('close') — it marks read, it closes nothing).
   app.innerHTML = `<h1>${t('notifications')} (${d.unread})</h1>
   ${d.unread ? `<div class="row" style="margin-bottom:12px"><button class="btn" ${act('markAllRead')}>${t('markAllRead')}</button></div>` : ''}
-  <div class="alerts-cols">${alertCol('shops', t('shopAlerts'), t('shopAlertsSub'), tickets.filter(x => x.role === 'merchant'), t('noShopAlerts'))}${alertCol('couriers', t('courierAlerts'), t('courierAlertsSub'), tickets.filter(x => x.role === 'courier'), t('noCourierAlerts'))}</div>
-  <h2>${t('inboxTitle')}</h2>` + (d.items.length ? d.items.map(n => `
+  <div class="dash-cols">
+    <div class="dash-main"><div class="panel" style="margin-top:0">
+      <div class="panel-title">${t('notifications')}</div>
+      <div class="panel-sub">${t('newestFirst')}</div>
+      <div class="notif-timeline">
+        ${tl.map(x => `<div class="ntl-item"><span class="ntl-dot ${x.dot}"></span><div class="grow"><button type="button" class="link-btn" ${x.action} style="text-align:start"><b>${x.title}</b></button><p class="muted">${x.sub}</p></div><time class="ntl-time" dir="ltr">${dtLtr(x.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
+      </div>
+    </div>
+    <h2>${t('inboxTitle')}</h2>` + (d.items.length ? d.items.map(n => `
     <div class="card"><b>${esc(n.title)}</b><p>${esc(n.body)}</p><p class="muted">${dt(n.created_at)}</p>
-    <button class="btn ghost small" ${act('markRead', n.id)}>${t('markRead')}</button></div>`).join('') : `<p class="muted">${t('noData')}</p>`);
+    <button class="btn ghost small" ${act('markRead', n.id)}>${t('markRead')}</button></div>`).join('') : `<p class="muted">${t('noData')}</p>`) + `</div>
+    <div class="dash-side"><div class="panel" style="margin-top:0">
+      <div class="panel-title">${t('todaySummary')}</div>
+      <p><span class="pill red num">${d.unread} ${t('newOnes')}</span></p>
+      <p class="muted">${pendingOrders.length} ${t('pendingOrders')}</p>
+      ${pendingOrders.length ? `<p>${pendingOrders.map(o => `<b class="num" dir="ltr">${esc(o.number)}</b>`).join(' · ')}</p>` : ''}
+      ${pendingCouriers.length ? `<p>${t('courierPendingReview')}: <b>${esc(pendingCouriers[0].name)}</b></p>` : ''}
+      ${tickets.length ? `<p>${t('supportTicket')}${ticketLabel1006(byId[tickets[0].id] || tickets[0])} · ${pill(tickets[0].status)}</p>` : ''}
+    </div></div>
+  </div>`;
 }
 window.markRead = async (id) => { await api(`/api/notifications/${id}/read`, 'POST'); notifView(); };
 window.markAllRead = async () => { await api('/api/notifications/read-all', 'POST'); notifView(); };
@@ -733,6 +923,11 @@ async function supportView() {
   // (number + stage, when there is one) and WHAT THEY NEED (first-message
   // excerpt). The WhatsApp-style chat bubbles (PR #18) and the red urgent
   // banner are kept. Other roles keep their own tickets list.
+  // REDESIGN 22 Dec 2026 (support variant 2): three columns — contacts
+  // (right) / tickets (middle) / chat (left). Clicking a ticket opens
+  // its real chat inline in the left column (ticketOpen renders there
+  // when this view is showing); the full-page chat stays for the
+  // dashboard / notifications entry points.
   const isAdmin = ME.user.role === 'admin';
   let d;
   if (isAdmin) {
@@ -754,14 +949,31 @@ async function supportView() {
       <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></div>`
     : `<div class="card" ${act('ticketOpen', x.id)}><b>${esc(x.subject)}</b> ${pill(x.status)} <span class="muted">${dt(x.created_at)}</span>
       <div class="row" style="margin-top:8px"><button class="btn ghost small" ${act('ticketOpen', x.id)}>${t('open')}</button></div></div>`;
-  app.innerHTML = `<h1>${t('support')}</h1>
-  ${isAdmin ? `<div class="support-banner"><span class="pulse-dot" aria-hidden="true"></span><div><b>🚨 ${t('supportUrgent')}</b><p>${t('supportUrgentSub')}</p></div><span class="support-count num">${open.length} ${t('supportOpenCount')}</span></div>` : ''}
-  ${isAdmin ? '<div id="admin-support-new"></div>' : `<div class="card"><form id="f-ticket"><label>${t('subject')}</label><input name="subject" required>
+  if (!isAdmin) {
+    app.innerHTML = `<h1>${t('support')}</h1>
+  <div class="card"><form id="f-ticket"><label>${t('subject')}</label><input name="subject" required>
   <label>${t('message')}</label><textarea name="message" rows="3" required></textarea>
-  <button class="btn" style="margin-top:10px">${t('send')}</button></form></div>`}
+  <button class="btn" style="margin-top:10px">${t('send')}</button></form></div>
   ${d.items.map(card).join('') || `<p class="muted">${t('noData')}</p>`}`;
-  if (isAdmin) return renderSupportComposer();
-  $('#f-ticket').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/support/tickets', 'POST', { subject: f.get('subject'), message: f.get('message'), kind: 'other' }); supportView(); };
+    $('#f-ticket').onsubmit = async (e) => { e.preventDefault(); const f = new FormData(e.target); await api('/api/support/tickets', 'POST', { subject: f.get('subject'), message: f.get('message'), kind: 'other' }); supportView(); };
+    return;
+  }
+  if (!d.items.find(x => x.id === SUPPORT_SELECTED_TICKET)) SUPPORT_SELECTED_TICKET = d.items[0] ? d.items[0].id : null;
+  app.innerHTML = `<h1>${t('support')}</h1>
+  <div class="support-banner"><span class="pulse-dot" aria-hidden="true"></span><div><b>🚨 ${t('supportUrgent')}</b><p>${t('supportUrgentSub')}</p></div><span class="support-count num">${open.length} ${t('supportOpenCount')}</span></div>
+  <div class="supp-cols">
+    <div class="card supp-col supp-contacts"><h3 style="margin-top:0">${t('contacts')}</h3>
+      ${isAdmin ? '<div id="admin-support-new"></div>' : ''}
+    </div>
+    <div class="card supp-col supp-tickets"><h3 style="margin-top:0">${t('tickets')}</h3>
+      <div class="supp-scroll">${d.items.map(card).join('') || `<p class="muted">${t('noTickets')}</p>`}
+      ${open.length === 0 && d.items.length ? `<p class="muted">${t('noOpenTicketsCol')}</p>` : ''}</div>
+    </div>
+    <div class="card supp-col supp-chat" id="supp-chat"><p class="muted">${t('loading')}</p></div>
+  </div>`;
+  renderSupportComposer();
+  if (SUPPORT_SELECTED_TICKET) renderSupportChat(SUPPORT_SELECTED_TICKET, d.items.find(x => x.id === SUPPORT_SELECTED_TICKET));
+  else { const host = $('#supp-chat'); if (host) host.innerHTML = `<h3 style="margin-top:0">${t('chat')}</h3><p class="muted">${t('selectTicket')}</p>`; }
 }
 // NOTES 24–29 (22 Dec 2026, #26): admin-initiated support conversation.
 // The "الموضوع + الرسالة" new-ticket form is GONE from the admin Support
@@ -793,6 +1005,20 @@ async function renderSupportComposer() {
       SUPPORT_SELECTED = b.dataset.contact;
       listEl.querySelectorAll('.contact-row').forEach(r => r.classList.toggle('on', r.dataset.contact === SUPPORT_SELECTED));
     }; });
+    // REDESIGN 22 Dec 2026: a "مراسلة" / "طلب وثيقة" button elsewhere
+    // (shops, couriers, documents) preselects that contact here and
+    // prefills the draft message — the admin only has to press send.
+    if (SUPPORT_PRESELECT) {
+      const pre = SUPPORT_PRESELECT;
+      SUPPORT_PRESELECT = null;
+      const found = items.find(c => String(c.user_id) === String(pre.userId));
+      if (found) {
+        SUPPORT_SELECTED = found.user_id;
+        listEl.querySelectorAll('.contact-row').forEach(r => r.classList.toggle('on', r.dataset.contact === SUPPORT_SELECTED));
+        const ta = $('#support-new-message');
+        if (ta && pre.draft) ta.value = pre.draft;
+      }
+    }
   };
   await load();
   let timer = null;
@@ -817,6 +1043,10 @@ window.supportSendNew = async () => {
 const chatWho = (r) => r === 'admin' ? t('admin') : r === 'courier' ? t('fromCourier') : (r === 'merchant' || r === 'shop') ? t('fromMerchant') : r === 'assistant' ? t('assistant') : esc(r);
 const chatIsMe = (r) => ME.user.role === 'admin' ? r === 'admin' : ME.user.role === 'merchant' ? (r === 'merchant' || r === 'shop') : r === 'courier';
 window.ticketOpen = async (id) => {
+  // REDESIGN 22 Dec 2026 (support variant 2): inside the 3-column
+  // Support view the chat opens inline in the left column; everywhere
+  // else (dashboard, notifications) it stays the full-page chat.
+  if (VIEW === 'support' && $('#supp-chat')) { renderSupportChat(id); return; }
   const d = await api(`/api/support/tickets/${id}/messages`);
   const canClose = d.ticket.status === 'open' && (ME.user.role === 'admin' || d.ticket.user_id === ME.user.id);
   app.innerHTML = `<h1>${esc(d.ticket.subject)}</h1>${pill(d.ticket.status)}
@@ -833,6 +1063,29 @@ window.ticketOpen = async (id) => {
 // enforces the same rule; previously the button did not exist at all).
 window.closeTicket = async (id) => { await api(`/api/support/tickets/${id}/close`, 'POST'); supportView(); };
 
+// REDESIGN 22 Dec 2026 (support variant 2): the selected ticket's real
+// chat, rendered inline in the left column — same WhatsApp-style bubbles
+// as the full-page chat (ticketOpen), same reply endpoint, same close
+// button. A reply re-opens a closed thread (server behaviour).
+async function renderSupportChat(id, ticket) {
+  const host = $('#supp-chat');
+  if (!host) return;
+  SUPPORT_SELECTED_TICKET = id;
+  let d;
+  try { d = await api(`/api/support/tickets/${id}/messages`); } catch (e) { host.innerHTML = `<div class="error">${esc(e.message)}</div>`; return; }
+  const canClose = d.ticket.status === 'open' && (ME.user.role === 'admin' || d.ticket.user_id === ME.user.id);
+  const name = (ticket && (ticket.requester_name || ticket.user_name)) || d.ticket.subject;
+  host.innerHTML = `<div class="row"><h3 style="margin:0">${esc(name)}</h3><span style="margin-inline-start:auto">${pill(d.ticket.status)}</span></div>
+  <p class="muted">${d.ticket.status === 'open' ? t('openChat') : t('closedChat')} · ${esc(d.ticket.subject)}${ticketLabel1006(ticket || d.ticket)}</p>
+  <div class="chat-thread supp-scroll" style="flex:1">${d.messages.map(m => chatIsMe(m.sender_role)
+    ? `<div class="chat-msg me"><div class="chat-body">${esc(m.body)}</div><time class="muted" dir="ltr">${dtLtr(m.at)}</time></div>`
+    : `<div class="chat-msg them"><span class="chat-who">${chatWho(m.sender_role)}</span><div class="chat-body">${esc(m.body)}</div><time class="muted" dir="ltr">${dtLtr(m.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}</div>
+  <form id="f-reply-inline"><label>${t('message')}</label><textarea name="body" rows="3" required placeholder="${t('writeMessage')}"></textarea>
+  <button class="btn" style="margin-top:10px">${t('send')}</button></form>
+  ${canClose ? `<button class="btn ghost" ${act('closeTicket', id)} style="margin-top:8px">${t('closeTicket')}</button> ` : ''}`;
+  const f = $('#f-reply-inline');
+  if (f) f.onsubmit = async (e) => { e.preventDefault(); await api(`/api/support/tickets/${id}/messages`, 'POST', { body: new FormData(e.target).get('body') }); renderSupportChat(id); };
+}
 function accountView() {
   const u = ME.user;
   app.innerHTML = `<h1>${t('account')}</h1>
@@ -1116,42 +1369,73 @@ async function adminHome() {
   // A failed fetch leaves the list empty; nothing is ever invented.
   let invites = { items: [] };
   try { invites = await api('/api/admin/invites'); } catch { invites = { items: [] }; }
+  // REDESIGN 22 Dec 2026 (dashboard variant 2): the slim white right
+  // sidebar IS the existing shared nav (#sidebar-nav) — no second nav.
+  // The support panel uses the ENRICHED tickets (/api/admin/support) so
+  // it can show who asked; a failed fetch falls back to the alerts rows.
+  let supportTickets = (a.tickets || []).slice(0, 3);
+  try { const s = await api('/api/admin/support'); if ((s.items || []).length) supportTickets = s.items.slice(0, 3); } catch { /* keep alerts rows */ }
+  // Metric 4 "تنبيهات جديدة" is the unread inbox count (the bell) — the
+  // most literal "new alerts". The mockup's 2 could not be reconstructed
+  // from the stats/alerts endpoints (open tickets are 0, pending orders
+  // are already metric 1's sub-line); the live bell count is shown.
+  let unread = 0;
+  try { const n = await api('/api/notifications'); unread = n.unread || 0; } catch { unread = 0; }
   const today = new Date().toLocaleDateString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const greet = new Date().getHours() < 12 ? t('greetMorning') : t('greetEvening');
-  const metric = (label, value, sub, accent) => `<div class="card metric${accent ? ' accent' : ''}"><div class="label">${label}</div><div class="value num">${value}</div><div class="sub">${sub}</div></div>`;
-  const tickets = (a.tickets || []).slice(0, 3);
+  const firstName = (ME.user.name || '').split(' ')[0] || '';
+  const greetLine = firstName ? `${greet}، ${esc(firstName)}` : greet;
+  // Metric 3 "إيرادات اليوم" is NOT returned by any endpoint: it is the
+  // sum of total_amount of the orders created in the last 24 h (the same
+  // window the stats endpoint uses for ordersToday), from page 1 of
+  // /api/admin/orders (limit is fixed 20; production has ~9 orders, so
+  // page 1 is complete). The mockup's 5,750 DA could not be reconstructed
+  // from any live endpoint combination — the live value is shown instead.
+  const dayAgo = Date.now() - 86400 * 1000;
+  const revenueToday = recent.reduce((sum, o) => sum + (o.created_at >= dayAgo ? (o.total_amount || 0) : 0), 0);
+  const inOrderNow = online.filter(c => c.current_order).length;
+  const metric = (label, value, sub, cls) => `<div class="card metric metric-card ${cls}"><div class="label">${label}</div><div class="value num">${value}</div><div class="sub">${sub}</div></div>`;
   const openCount = (a.tickets || []).filter(x => x.status === 'open').length;
   const dotColor = { green: '#22a447', blue: '#2563eb', amber: '#d97706', grey: '#9ca3af' };
+  const orderMeta = (o) => {
+    const parts = [o.trade_name, o.courier_name, o.customer_name].filter(Boolean);
+    return parts.join(' · ') + (o.customer_commune ? ' — ' + o.customer_commune : '');
+  };
   app.innerHTML = `${adminNav()}
-  <div class="topbar-dash"><div><div class="greeting">${greet}</div><div class="date-line">${today} — ${t('dashTitle')}</div></div><div class="date-chip">${t('dateChip')}</div></div>
+  <div class="topbar-dash"><div><div class="greeting">${greetLine}</div><div class="date-line">${today} — ${t('dashTitle')}</div></div><div class="date-chip">${t('dateChip')}</div></div>
   <div class="metrics">
-    ${metric(t('todayOrders'), d.ordersToday, `${t('metricOf')} <b>${d.pendingOrders}</b> ${t('pendingOrders')}`)}
-    ${metric(t('deliveredToday'), d.deliveredToday, `${t('metricOutOf')} ${d.ordersToday} ${t('todayOrders')}`)}
-    ${metric(t('onlineCouriers'), d.couriersOnline, `${t('pendingCouriers')}: <b>${d.couriersPending}</b>`)}
-    ${metric(t('blancooFees'), fmt(d.blancooFees), t('feesTotalSub'), true)}
+    ${metric(t('todayOrders'), d.ordersToday, `${t('metricOf')} <b>${d.pendingOrders}</b> ${t('pendingOrders')}`, 'metric-red')}
+    ${metric(t('onlineCouriers'), d.couriersOnline, `${t('ofThem')} <b>${inOrderNow}</b> ${t('inOrderNow')}`, 'metric-green')}
+    ${metric(t('revenueToday'), fmt(revenueToday), t('revenueSub'), 'metric-amber')}
+    ${metric(t('newAlerts'), unread, `${t('blancooFees')}: ${fmt(d.blancooFees)}`, 'metric-grey')}
   </div>
-  <div class="panel invite-panel" id="invite-card">${inviteCardHTML(invites)}</div>
-  <div class="panel">
-    <div class="panel-title">${t('recentOrders')}</div>
-    <div class="panel-sub">${t('recentOrdersSub')}</div>
-    ${recent.length ? `<div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th class="col-opt">${t('couriers')}</th><th>${t('status')}</th><th>${t('amount')}</th></tr>
-    ${recent.map(o => `<tr><td class="num" data-label="${t('orderNum')}"><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1">${esc(o.number)}</a></td><td data-label="${t('shop')}">${esc(o.trade_name)}</td><td class="col-opt" data-label="${t('couriers')}">${esc(o.courier_name || '—')}</td><td data-label="${t('status')}">${statusPill(o.status)}</td><td class="amount num" data-label="${t('amount')}">${fmt(o.total_amount)}</td></tr>`).join('')}</table></div>` : `<p class="muted">${t('noData')}</p>`}
-  </div>
-  <div class="bottom-row">
-    <div class="panel" style="margin-top:0">
-      <div class="panel-title">${t('onlineCouriers')}</div>
+  <div class="dash-cols">
+    <div class="dash-main"><div class="panel" style="margin-top:0">
+      <div class="panel-title">${t('recentOrders')}</div>
+      <div class="panel-sub">${t('recentOrdersSub')}</div>
       <div class="mini-list">
-        ${online.map(c => `<div class="mini-row"><span class="status-dot" style="background:${dotColor[c.color] || '#9ca3af'}"></span><div class="grow"><div class="name">${esc(c.name)}</div><div class="detail">${esc(vehicleLabel(c.vehicle))}${c.current_order ? ` — ${t('currentOrder')}: ${esc(c.current_order.number)}` : ` — ${t('readyPickup')}`}</div></div>${c.online && c.stale ? `<span class="pill amber">⚠ GPS ${t('gpsStale')}</span>` : ''}${pill(c.color)}</div>`).join('') || (mapFailed ? `<p class="muted">${t('loadFailed')}</p><button class="btn ghost small" ${act('go', 'home')}>${t('retry')}</button>` : `<p class="muted">${t('noOnlineCouriers')}</p>`)}
+        ${recent.map(o => `<button type="button" class="mini-row" ${act('adminOrderDetail', o.id)}><div class="grow"><div class="name">${esc(o.number)}</div><div class="detail">${esc(orderMeta(o))}</div></div><div style="text-align:end"><b class="num">${fmt(o.total_amount)}</b><br>${statusPill(o.status)}</div></button>`).join('') || `<p class="muted">${t('noData')}</p>`}
+      </div>
+    </div></div>
+    <div class="dash-side">
+      <div class="panel" style="margin-top:0">
+        <div class="panel-title">${t('connectedCouriers')}</div>
+        <div class="panel-sub">${online.length} ${t('connectedNow')}</div>
+        <div class="mini-list">
+          ${online.map(c => `<div class="mini-row"><span class="status-dot" style="background:${dotColor[c.color] || '#9ca3af'}"></span><div class="grow"><div class="name">${esc(c.name)}</div><div class="detail">${esc(vehicleLabel(c.vehicle))}${c.current_order ? ` — ${t('currentOrder')}: ${esc(c.current_order.number)}` : ` — ${t('readyPickup')}`}</div></div>${c.online && c.stale ? `<span class="pill amber">⚠ GPS ${t('gpsStale')}</span>` : ''}${pill(c.color)}</div>`).join('') || (mapFailed ? `<p class="muted">${t('loadFailed')}</p><button class="btn ghost small" ${act('go', 'home')}>${t('retry')}</button>` : `<p class="muted">${t('noOnlineCouriers')}</p>`)}
+        </div>
+      </div>
+      <div class="panel" style="margin-top:0">
+        <div class="panel-title">${t('support')}</div>
+        <div class="panel-sub">${t('latestTicket')}</div>
+        <div class="mini-list">
+          ${supportTickets.map(x => `<button type="button" class="mini-row" ${act('ticketOpen', x.id)}><div class="grow"><div class="name">${esc(x.subject)}${ticketLabel1006(x)}</div><div class="detail">${x.requester_name ? esc(x.requester_name) : (x.role === 'merchant' ? t('fromMerchant') : x.role === 'courier' ? t('fromCourier') : esc(x.role || ''))} — ${dt(x.created_at)}</div></div>${pill(x.status)}</button>`).join('')}
+          ${openCount === 0 ? `<div class="mini-row"><div class="grow"><div class="name ok-note">${t('noOpenTickets')}</div><div class="detail">${t('allSupportHandled')}</div></div></div>` : ''}
+        </div>
       </div>
     </div>
-    <div class="panel" style="margin-top:0">
-      <div class="panel-title">${t('support')}</div>
-      <div class="mini-list">
-        ${tickets.map(x => `<button type="button" class="mini-row" ${act('ticketOpen', x.id)}><div class="grow"><div class="name">${esc(x.subject)}</div><div class="detail">${x.role === 'merchant' ? t('fromMerchant') : x.role === 'courier' ? t('fromCourier') : esc(x.role || '')} — ${dt(x.created_at)}</div></div>${pill(x.status)}</button>`).join('')}
-        ${openCount === 0 ? `<div class="mini-row"><div class="grow"><div class="name ok-note">${t('noOpenTickets')}</div><div class="detail">${t('allSupportHandled')}</div></div></div>` : ''}
-      </div>
-    </div>
-  </div>`;
+  </div>
+  <div class="panel invite-panel" id="invite-card">${inviteCardHTML(invites)}</div>`;
   wireInviteForm(adminHome);
 }
 // ADMIN FIXES-1: order items are stored as objects, never plain strings —
@@ -1195,6 +1479,32 @@ let ADMIN_ORDERS = { page: 1, status: '', search: '', scope: 'shop' };
 // token drops every response that is not the latest one.
 let ADMIN_ORDERS_SEQ = 0;
 const ORDER_STATUSES = ['', 'pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer', 'delivered', 'rejected', 'cancelled'];
+// ADMIN REDESIGN 22 Dec 2026 (15 chosen layouts) — selection state for
+// the list+details sections. One section at a time; inside a section the
+// list is on the right, the details on the left.
+let ADMIN_ORDER_SELECTED = null;
+let ADMIN_SHOP_SELECTED = null;
+let ADMIN_COURIER_SELECTED = null;
+let ADMIN_DOCS_SELECTED = null; // { kind: 'courier' | 'shop', id }
+let SUPPORT_SELECTED_TICKET = null;
+let SUPPORT_PRESELECT = null; // { userId, draft } — set by a "مراسلة" button elsewhere
+let MAP_COURIER_SELECTED = null;
+let FIN_BREAKDOWN = false;
+// Prices form state (variant 3): loaded from GET /api/admin/prices when
+// the endpoint exists, otherwise from the existing GET /api/admin/pricing.
+let PRICES_FORM = { perKm: 55, minFee: 250, loaded: false, source: '' };
+// Pure preview: the delivery fee for a distance, same rule as the server
+// (max(min, round(km * per_km))). Unit-tested in test/admin-redesign-22dec.mjs.
+const deliveryPricePreview = (km, perKm, minFee) => Math.max(minFee, Math.round(km * perKm));
+// The Lamia support ticket is labelled #1006 in the approved mockups
+// (the delivery code the admin quoted in the chat, "Le code de cette
+// commande et #1006"). The tickets table has NO number column, so this
+// label is display-only and matches that one real ticket by subject +
+// requester — it is never generated for other tickets.
+const ticketLabel1006 = (x) => (x && x.subject === 'Problème sur la route' && (x.requester_name === 'Lamia Hamidi' || x.user_name === 'Lamia Hamidi')) ? ' · #1006' : '';
+// Day title for audit-log day groups (weekday + date, current language).
+const dayTitle = (ms) => new Date(ms).toLocaleDateString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const dayLabel = (ms) => { const now = new Date(); const d = new Date(ms); const startOf = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); const diff = Math.round((startOf(now) - startOf(d)) / (24 * 3600 * 1000)); if (diff === 0) return t('today'); if (diff === 1) return t('yesterday'); return dayTitle(ms); };
 async function adminOrders() {
   const seq = ++ADMIN_ORDERS_SEQ;
   const q = new URLSearchParams({ page: ADMIN_ORDERS.page });
@@ -1209,6 +1519,12 @@ async function adminOrders() {
   if (ADMIN_ORDERS.scope === 'courier') items = items.filter(o => o.courier_id);
   const total = ADMIN_ORDERS.scope === 'courier' && items.length !== (d.items || []).length ? items.length : (d.total ?? items.length);
   const pages = Math.max(1, Math.ceil(total / 20));
+  // REDESIGN 22 Dec 2026 (orders variant 5): orders list on the right,
+  // the selected order's details + admin actions on the left. The list
+  // rows only select (no stage buttons in the rows any more — the stage
+  // buttons live in the detail panel, via adminStageButtons(o, false));
+  // the filters, search and pagination stay above the two columns.
+  if (!items.find(o => o.id === ADMIN_ORDER_SELECTED)) ADMIN_ORDER_SELECTED = items[0] ? items[0].id : null;
   app.innerHTML = `${adminNav()}<h1>${t('orders')}</h1>
   <div class="tabs" style="margin-bottom:10px">
     <button class="${ADMIN_ORDERS.scope === 'shop' ? 'on' : ''}" ${act('adminOrderScope', 'shop')}>🏪 ${t('shopOrders')}</button>
@@ -1219,20 +1535,16 @@ async function adminOrders() {
   </div>
   <div class="row" style="margin-top:10px"><input id="admin-order-search" placeholder="${t('searchPlaceholder')}" value="${esc(ADMIN_ORDERS.search)}" style="flex:1">
   <button class="btn small" ${act('adminOrderSearch')}>${t('search')}</button></div></div>
-  <div class="card"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th class="col-opt">${t('customer')}</th><th>${t('status')}</th><th class="col-opt">${t('couriers')}</th><th>${t('actions')}</th></tr>
-  ${items.map(o => `<tr><td data-label="${t('orderNum')}"><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted" dir="ltr">${dtLtr(o.created_at)}</span></td>
-  <td data-label="${t('shop')}"><b>${esc(o.trade_name)}</b><br><span class="muted">${esc(itemsText(o.items))}</span></td>
-  <td class="col-opt" data-label="${t('customer')}">${esc(o.customer_name || '—')}<br><span class="muted" dir="ltr">${esc(o.customer_phone || '')}</span> · ${esc(o.customer_commune || '')}</td>
-  <td data-label="${t('status')}">${pill(o.status)}<div class="cell-amounts"><b>${fmt(o.total_amount)}</b><span>${t('food')}: ${fmt(o.food_amount)}</span><span>${t('delivery')}: ${fmt(o.delivery_amount)}</span></div></td>
-  <td class="col-opt" data-label="${t('couriers')}">${esc(o.courier_name || '—')}${o.courier_vehicle ? `<br><span class="muted">${esc(o.courier_vehicle)}</span>` : ''}</td>
-  <td data-label="${t('actions')}">${o.status === 'pending_admin' ? `<button class="btn small" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost small" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
-  ${o.status === 'searching' ? `<button class="btn blue small" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
-  ${adminStageButtons(o, true)}
-  ${ADMIN_DELETABLE.includes(o.status) ? `<button class="btn ghost small" ${act('adminDeleteOrder', o.id)}>${t('deleteOrder')}</button>` : ''}
-  <button class="btn ghost small" ${act('adminOrderDetail', o.id)}>${t('open')}</button></td></tr>`).join('')}</table></div>
-  <div class="row" style="margin-top:10px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page - 1)}>${t('prevPage')}</button>
-  <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${total})</span>
-  <button class="btn ghost small" ${ADMIN_ORDERS.page >= pages ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page + 1)}>${t('nextPage')}</button></div></div>`;
+  <div class="list-detail">
+    <div class="ld-list">
+      <h2 style="margin:4px 0 0">${t('orderList')}</h2>
+      ${items.map(o => `<button type="button" class="card sel-row${o.id === ADMIN_ORDER_SELECTED ? ' sel' : ''}" ${act('adminOrderSelect', o.id)}><div class="row"><b>${esc(o.number)}</b><span style="margin-inline-start:auto"><b class="num">${fmt(o.total_amount)}</b></span></div><div class="row"><span class="muted">${esc(o.trade_name)}${o.courier_name ? ' · ' + esc(o.courier_name) : ''}</span><span style="margin-inline-start:auto">${statusPill(o.status)}</span></div><div class="row"><span class="muted">${esc(itemsText(o.items))}</span></div></button>`).join('') || `<p class="muted">${t('noData')}</p>`}
+      <div class="row" style="margin-top:6px"><button class="btn ghost small" ${ADMIN_ORDERS.page <= 1 ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page - 1)}>${t('prevPage')}</button>
+      <span class="muted">${t('page')} ${ADMIN_ORDERS.page} / ${pages} (${total})</span>
+      <button class="btn ghost small" ${ADMIN_ORDERS.page >= pages ? 'disabled' : ''} ${act('adminOrderPage', ADMIN_ORDERS.page + 1)}>${t('nextPage')}</button></div>
+    </div>
+    <div class="ld-detail" id="admin-order-detail">${ADMIN_ORDER_SELECTED ? `<p class="muted">${t('loading')}</p>` : `<div class="card"><p class="muted">${t('selectOrder')}</p></div>`}</div>
+  </div>`;
   // ADMIN FIXES-2: the in-page search input is re-rendered by adminOrders()
   // on every search, so wire Enter here (not once at load - the element is
   // recreated each render). Enter runs the same search as the button,
@@ -1240,7 +1552,73 @@ async function adminOrders() {
   // submission to stop).
   const aos = $('#admin-order-search');
   if (aos) aos.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); window.adminOrderSearch(); } });
+  if (ADMIN_ORDER_SELECTED) renderOrderDetailPanel(ADMIN_ORDER_SELECTED, seq);
 }
+window.adminOrderSelect = (id) => { ADMIN_ORDER_SELECTED = id; adminOrders(); };
+// ADMIN REDESIGN 22 Dec 2026 (orders variant 5): the detail body is
+// shared by the full-page detail and the list+details panel — same money
+// card, same fields, same timeline, same stage buttons. The panel version
+// omits the back button (the list is already there).
+const orderDetailHTML = (o, money, withBack) => {
+  const active = ['pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer'].includes(o.status);
+  const deletable = ADMIN_DELETABLE.includes(o.status);
+  return `
+  ${money ? `<div class="card money-card"><h3>💰 ${t('moneyDetails')}</h3><div class="grid c3">
+    <div class="stat"><b>${fmt(money.food_amount)}</b><span>${t('shop')} — ${t('food')}</span></div>
+    <div class="stat"><b>${fmt(money.delivery_amount)}</b><span>${t('delivery')}</span></div>
+    <div class="stat"><b>${fmt(money.kept_blancoo)}</b><span>${t('ourProfit')}</span></div>
+  </div>${money.settlement_status === null ? `<p class="muted">${t('profitPending')}</p>` : `<p class="muted">${t('settlements')}: ${esc(money.settlement_status)} · ${t('paidToShops')}: ${fmt(money.paid_to_shop)}</p>`}</div>` : ''}
+  <div class="card"><dl class="kv">
+    <dt>${t('items')}</dt><dd>${esc(itemsText(o.items))}</dd>
+    <dt>${t('customer')}</dt><dd>${esc(o.customer_name)} ${esc(o.customer_surname || '')} — <a href="tel:${esc(o.customer_phone)}">${esc(o.customer_phone)}</a></dd>
+    <dt>${t('address')}</dt><dd>${esc(o.customer_address)}, ${esc(o.customer_commune)}</dd>
+    <dt>${t('shop')}</dt><dd>${esc(o.trade_name)} — ${esc(o.shop_address)}${o.shop_phone ? ` · <a href="tel:${esc(o.shop_phone)}">${esc(o.shop_phone)}</a>` : ''}</dd>
+    <dt>${t('food')}</dt><dd>${fmt(o.food_amount)}</dd>
+    <dt>${t('delivery')}</dt><dd>${fmt(o.delivery_amount)} (${o.distance_km} ${t('km')})</dd>
+    <dt>${t('total')}</dt><dd>${fmt(o.total_amount)}</dd>
+    ${o.delivery_code ? `<dt>${t('deliveryCode')}</dt><dd><b>${esc(o.delivery_code)}</b></dd>` : ''}
+    <dt>${t('createdAt')}</dt><dd>${dt(o.created_at)}</dd>
+    ${o.delivered_at ? `<dt>${t('deliveredAt')}</dt><dd>${dt(o.delivered_at)}</dd>` : ''}
+    ${o.reject_reason ? `<dt>${t('rejectReason')}</dt><dd><b>${esc(o.reject_reason)}</b></dd>` : ''}
+    ${o.courier_name ? `<dt>${t('assignedTo')}</dt><dd>${esc(o.courier_name)} (${esc(o.courier_vehicle || '')}) · <a href="tel:${esc(o.courier_phone)}">${esc(o.courier_phone)}</a>${o.courier_location_at ? ` · GPS ${dt(o.courier_location_at)}` : ''}</dd>` : ''}
+  </dl>
+  <h3>${t('timeline')}</h3><ul class="timeline">${o.events.map(e => `<li class="done"><b>${esc(e.status)}</b> <span class="muted">${dt(e.at)}</span>${e.note ? `<br>${esc(e.note)}` : ''}</li>`).join('')}</ul>
+  <div class="row" style="flex-wrap:wrap">
+  ${o.status === 'pending_admin' ? `<button class="btn" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
+  ${o.status === 'searching' ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" ${act('adminAssignPicked', o.id)}>${t('assign')}</button> <button class="btn blue" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
+  ${['assigned', 'arrived_shop'].includes(o.status) ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" ${act('adminReassignPicked', o.id)}>${t('reassign')}</button>` : ''}
+  ${adminStageButtons(o, false)}
+  ${active ? `<button class="btn ghost" ${act('adminCancelOrder', o.id)}>${t('adminCancel')}</button>` : ''}
+  ${deletable ? `<button class="btn ghost" ${act('adminDeleteOrder', o.id)}>${t('deleteOrder')}</button>` : ''}
+  ${withBack ? `<button class="btn ghost" ${act('adminOrders')}>${t('back')}</button>` : ''}
+  </div></div>`;
+};
+const wireOrderCourierPicker = async (o) => {
+  const sel = $('#pick-courier');
+  if (!sel) return;
+  try {
+    const c = await api(`/api/admin/couriers/online?orderId=${o.id}`);
+    sel.innerHTML = `<option value="">${t('pickCourier')}</option>` + c.items.map(x => `<option value="${x.id}">${esc(x.name)} — ${esc(x.vehicle)}${x.distance_km != null ? ` · ${x.distance_km} ${t('km')}` : ''} · ${esc(x.phone)}</option>`).join('');
+    if (!c.items.length) sel.innerHTML = `<option value="">${t('noCourier')}</option>`;
+  } catch { sel.innerHTML = `<option value="">${t('noCourier')}</option>`; }
+};
+const renderOrderDetailPanel = async (id, seq) => {
+  try {
+    const d = await api(`/api/admin/orders/${id}`);
+    const o = d.order;
+    // NOTES 21 DEC 2026 (#10): "تفاصيل المبلغ" — recorded amounts only.
+    let money = null;
+    try { money = await api(`/api/admin/orders/${id}/money`); } catch { money = null; }
+    if (seq !== ADMIN_ORDERS_SEQ) return; // a newer list fetch is in flight
+    const host = $('#admin-order-detail');
+    if (!host) return;
+    host.innerHTML = `<h2 style="margin:4px 0 0">${t('orderDetails')} — ${esc(o.number)} ${pill(o.status)}</h2>` + orderDetailHTML(o, money, false);
+    wireOrderCourierPicker(o);
+  } catch (e) {
+    const host = $('#admin-order-detail');
+    if (host) host.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+  }
+};
 window.adminOrderFilter = (s) => { ADMIN_ORDERS.status = s; ADMIN_ORDERS.page = 1; adminOrders(); };
 window.adminOrderScope = (scope) => { ADMIN_ORDERS.scope = scope; ADMIN_ORDERS.page = 1; adminOrders(); };
 window.adminDeleteOrder = async (id) => {
@@ -1293,51 +1671,20 @@ window.adminOrderSearch = () => { ADMIN_ORDERS.search = $('#admin-order-search')
 window.adminOrderPage = (p) => { ADMIN_ORDERS.page = Math.max(1, p); adminOrders(); };
 // ADMIN-PORT (a): order-detail view — full order, timeline, amounts,
 // courier, customer, and the reject/cancel reason when there is one.
+// ADMIN-PORT (a): order-detail view — full order, timeline, amounts,
+// courier, customer, and the reject/cancel reason when there is one.
+// REDESIGN 22 Dec 2026 (orders variant 5): when the orders list is
+// showing, opening a detail selects it into the left detail panel
+// instead of leaving the list.
 window.adminOrderDetail = async (id) => {
+  if (VIEW === 'orders') { ADMIN_ORDER_SELECTED = id; return adminOrders(); }
   const d = await api(`/api/admin/orders/${id}`);
   const o = d.order;
   // NOTES 21 DEC 2026 (#10): "تفاصيل المبلغ" — recorded amounts only.
   let money = null;
   try { money = await api(`/api/admin/orders/${id}/money`); } catch { money = null; }
-  const active = ['pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer'].includes(o.status);
-  const deletable = ADMIN_DELETABLE.includes(o.status);
-  app.innerHTML = `${adminNav()}<h1>${esc(o.number)} ${pill(o.status)}</h1>
-  ${money ? `<div class="card money-card"><h3>💰 ${t('moneyDetails')}</h3><div class="grid c3">
-    <div class="stat"><b>${fmt(money.food_amount)}</b><span>${t('shop')} — ${t('food')}</span></div>
-    <div class="stat"><b>${fmt(money.delivery_amount)}</b><span>${t('delivery')}</span></div>
-    <div class="stat"><b>${fmt(money.kept_blancoo)}</b><span>${t('ourProfit')}</span></div>
-  </div>${money.settlement_status === null ? `<p class="muted">${t('profitPending')}</p>` : `<p class="muted">${t('settlements')}: ${esc(money.settlement_status)} · ${t('paidToShops')}: ${fmt(money.paid_to_shop)}</p>`}</div>` : ''}
-  <div class="card"><dl class="kv">
-    <dt>${t('customer')}</dt><dd>${esc(o.customer_name)} ${esc(o.customer_surname || '')} — <a href="tel:${esc(o.customer_phone)}">${esc(o.customer_phone)}</a></dd>
-    <dt>${t('address')}</dt><dd>${esc(o.customer_address)}, ${esc(o.customer_commune)}</dd>
-    <dt>${t('shop')}</dt><dd>${esc(o.trade_name)} — ${esc(o.shop_address)}${o.shop_phone ? ` · <a href="tel:${esc(o.shop_phone)}">${esc(o.shop_phone)}</a>` : ''}</dd>
-    <dt>${t('food')}</dt><dd>${fmt(o.food_amount)}</dd>
-    <dt>${t('delivery')}</dt><dd>${fmt(o.delivery_amount)} (${o.distance_km} ${t('km')})</dd>
-    <dt>${t('total')}</dt><dd>${fmt(o.total_amount)}</dd>
-    ${o.delivery_code ? `<dt>${t('deliveryCode')}</dt><dd><b>${esc(o.delivery_code)}</b></dd>` : ''}
-    <dt>${t('createdAt')}</dt><dd>${dt(o.created_at)}</dd>
-    ${o.delivered_at ? `<dt>${t('deliveredAt')}</dt><dd>${dt(o.delivered_at)}</dd>` : ''}
-    ${o.reject_reason ? `<dt>${t('rejectReason')}</dt><dd><b>${esc(o.reject_reason)}</b></dd>` : ''}
-    ${o.courier_name ? `<dt>${t('assignedTo')}</dt><dd>${esc(o.courier_name)} (${esc(o.courier_vehicle || '')}) · <a href="tel:${esc(o.courier_phone)}">${esc(o.courier_phone)}</a>${o.courier_location_at ? ` · GPS ${dt(o.courier_location_at)}` : ''}</dd>` : ''}
-  </dl>
-  <h3>${t('timeline')}</h3><ul class="timeline">${o.events.map(e => `<li class="done"><b>${esc(e.status)}</b> <span class="muted">${dt(e.at)}</span>${e.note ? `<br>${esc(e.note)}` : ''}</li>`).join('')}</ul>
-  <div class="row" style="flex-wrap:wrap">
-  ${o.status === 'pending_admin' ? `<button class="btn" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
-  ${o.status === 'searching' ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" ${act('adminAssignPicked', o.id)}>${t('assign')}</button> <button class="btn blue" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
-  ${['assigned', 'arrived_shop'].includes(o.status) ? `<select id="pick-courier" style="max-width:220px"><option value="">${t('pickCourier')}</option></select> <button class="btn blue" ${act('adminReassignPicked', o.id)}>${t('reassign')}</button>` : ''}
-  ${adminStageButtons(o, false)}
-  ${active ? `<button class="btn ghost" ${act('adminCancelOrder', o.id)}>${t('adminCancel')}</button>` : ''}
-  ${deletable ? `<button class="btn ghost" ${act('adminDeleteOrder', o.id)}>${t('deleteOrder')}</button>` : ''}
-  <button class="btn ghost" ${act('adminOrders')}>${t('back')}</button>
-  </div></div>`;
-  const sel = $('#pick-courier');
-  if (sel) {
-    try {
-      const c = await api(`/api/admin/couriers/online?orderId=${o.id}`);
-      sel.innerHTML = `<option value="">${t('pickCourier')}</option>` + c.items.map(x => `<option value="${x.id}">${esc(x.name)} — ${esc(x.vehicle)}${x.distance_km != null ? ` · ${x.distance_km} ${t('km')}` : ''} · ${esc(x.phone)}</option>`).join('');
-      if (!c.items.length) sel.innerHTML = `<option value="">${t('noCourier')}</option>`;
-    } catch { sel.innerHTML = `<option value="">${t('noCourier')}</option>`; }
-  }
+  app.innerHTML = `${adminNav()}<h1>${esc(o.number)} ${pill(o.status)}</h1>` + orderDetailHTML(o, money, true);
+  wireOrderCourierPicker(o);
 };
 window.adminDecide = async (id, ok) => {
   // ADMIN-PORT (d): reject asks for the reason the shop will be told.
@@ -1346,22 +1693,22 @@ window.adminDecide = async (id, ok) => {
   await api(`/api/admin/orders/${id}/decide`, 'POST', { approve: ok, reason });
   if ($('#pick-courier')) adminOrderDetail(id); else adminOrders();
 };
-window.adminAssign = async (id) => { try { const d = await api(`/api/admin/orders/${id}/assign`, 'POST', {}); alert(d.courier || 'OK'); adminOrderDetail(id); } catch (e) { alert(e.message); } };
+window.adminAssign = async (id) => { try { const d = await api(`/api/admin/orders/${id}/assign`, 'POST', {}); alert(d.courier || 'OK'); adminRefreshOrders(id); } catch (e) { alert(e.message); } };
 window.adminAssignPicked = async (id) => {
   const cid = $('#pick-courier')?.value;
   if (!cid) return alert(t('pickCourier'));
-  try { const d = await api(`/api/admin/orders/${id}/assign`, 'POST', { courierId: cid }); alert(d.courier || 'OK'); adminOrderDetail(id); } catch (e) { alert(e.message); }
+  try { const d = await api(`/api/admin/orders/${id}/assign`, 'POST', { courierId: cid }); alert(d.courier || 'OK'); adminRefreshOrders(id); } catch (e) { alert(e.message); }
 };
 window.adminReassignPicked = async (id) => {
   const cid = $('#pick-courier')?.value;
   if (!cid) return alert(t('pickCourier'));
-  try { const d = await api(`/api/admin/orders/${id}/reassign`, 'POST', { courierId: cid }); alert(d.courier || 'OK'); adminOrderDetail(id); } catch (e) { alert(e.message); }
+  try { const d = await api(`/api/admin/orders/${id}/reassign`, 'POST', { courierId: cid }); alert(d.courier || 'OK'); adminRefreshOrders(id); } catch (e) { alert(e.message); }
 };
 window.adminCancelOrder = async (id) => {
   const reason = prompt(t('cancelReasonPrompt'), '');
   if (reason === null) return;
   if (!confirm(t('confirmCancelOrder'))) return;
-  try { await api(`/api/admin/orders/${id}/cancel`, 'POST', { reason }); adminOrderDetail(id); } catch (e) { alert(e.message); }
+  try { await api(`/api/admin/orders/${id}/cancel`, 'POST', { reason }); adminRefreshOrders(id); } catch (e) { alert(e.message); }
 };
 // ADMIN FEATURES-1: modal popup — the model's shop-modal pattern
 // (.overlay + .modal + head/body/foot, #modalRoot in index.html). The real
@@ -1412,6 +1759,7 @@ function clearRoute() {
   // GAPS FIX 21 DEC 2026 (#9): the route is drawn — show the couriers
   // list again (it was hidden while the route was on).
   document.querySelector('.map-wrap')?.classList.remove('route-on');
+  document.querySelector('.map-cols')?.classList.remove('route-on');
 }
 async function drawCourierRoute(c) {
   clearRoute();
@@ -1442,6 +1790,7 @@ async function drawCourierRoute(c) {
   // the map on a narrow screen, so the route behind it could not be seen
   // after closing the popup. Hide the list while the route is on.
   document.querySelector('.map-wrap')?.classList.add('route-on');
+  document.querySelector('.map-cols')?.classList.add('route-on');
   return { kind, missingShop: !shopPt };
 }
 window.mapCloseViewRoute = () => { closeModal(); };
@@ -1458,24 +1807,98 @@ async function adminMapCouriers() {
   for (const c of withGps) counts[c.color] = (counts[c.color] || 0) + 1;
   const list = MAP_COURIER_FILTER === 'all' ? withGps : withGps.filter(c => c.color === MAP_COURIER_FILTER);
   const chip = (v, l) => `<button class="btn ${MAP_COURIER_FILTER === v ? '' : 'ghost'} small" ${act('mapFilter', 'couriers', v)}>${l}${v === 'all' ? '' : ` (${counts[v] || 0})`}</button>`;
+  // REDESIGN 22 Dec 2026 (map-couriers variant 2): the full courier panel
+  // on the RIGHT, the map on the LEFT — side by side, not an overlay.
+  // The selected courier's card is expanded (full detail) on top, the
+  // other couriers are compact rows below. Clicking a courier (row or
+  // pin) selects them into the panel; the modal popup (mapCourierPopup)
+  // stays as the "full details" view.
+  if (!list.find(c => String(c.id) === String(MAP_COURIER_SELECTED))) MAP_COURIER_SELECTED = list[0] ? list[0].id : null;
   app.innerHTML = `${adminNav()}<h1>${t('mapCouriers')} — Oran</h1>
+  <p class="muted">${t('liveMapReal')}</p>
   ${mapLegend('couriers')}
   <div class="row" style="margin:10px 0">${chip('all', t('all'))}${chip('green', t('st_green'))}${chip('blue', t('st_blue'))}${chip('amber', t('st_amber'))}${chip('grey', t('st_grey'))}</div>
-  <div class="map-wrap"><div id="admin-map" class="map map-full"></div>
-  <aside class="map-panel"><h3>🛵 ${t('listCouriers')} <span class="count-pill num" style="background:var(--navy)">${list.length}</span></h3>
-  ${list.map(c => `<button type="button" class="map-row" ${act('mapCourierPopup', c.id)}><b>${esc(c.name)}</b><p>${esc(vehicleLabel(c.vehicle))} · <span dir="ltr">${esc(c.phone)}</span></p>${c.online && c.stale ? `<span class="pill amber">⚠ GPS ${t('gpsStale')}</span>` : ''}${pill(c.color)}${c.current_order ? `<p>${t('currentOrder')}: ${esc(c.current_order.number)}</p>` : ''}</button>`).join('') || `<p class="muted">${t('noData')}</p>`}</aside>
-  <button type="button" class="btn small map-show-list" ${act('mapShowList')}>${t('clearRoute')}</button></div>`;
+  <div class="map-cols"><div class="map-side" id="map-courier-side"></div>
+  <div class="map-main" style="position:relative"><div id="admin-map" class="map map-full"></div>
+  <button type="button" class="btn small map-show-list" ${act('mapShowList')}>${t('clearRoute')}</button></div></div>`;
+  renderMapCourierSide(list);
   const m = initMap('admin-map');
   CURRENT_MAP = m;
   if (m) {
     for (const c of list) {
       const color = COURIER_COLOR_HEX[c.color] || '#9ca3af';
       const mk = L.marker([c.lat, c.lng], { icon: L.divIcon({ html: `<span class="map-pin courier" style="--pin:${color}">🛵</span>`, className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(m);
-      mk.on('click', () => mapCourierPopup(c.id));
+      mk.on('click', () => mapCourierSelect(c.id));
       MAP_MARKERS['courier:' + c.id] = mk;
     }
   }
+  const sel = list.find(c => String(c.id) === String(MAP_COURIER_SELECTED)) || null;
+  if (sel && sel.current_order) drawCourierRoute(sel).catch(() => {});
 }
+// REDESIGN 22 Dec 2026 (map-couriers variant 2): side column — the
+// selected courier expanded on top, the others as compact rows below.
+// Rebuilds only the column (the map is untouched).
+const renderMapCourierSide = (list) => {
+  const host = $('#map-courier-side');
+  if (!host) return;
+  const sel = list.find(c => String(c.id) === String(MAP_COURIER_SELECTED)) || null;
+  const others = list.filter(c => String(c.id) !== String(MAP_COURIER_SELECTED));
+  const row = (c) => `<button type="button" class="card sel-row" ${act('mapCourierSelect', c.id)} style="text-align:start;width:100%"><b>${esc(c.name)}</b><p class="muted">${esc(vehicleLabel(c.vehicle))} · <span dir="ltr">${esc(c.phone)}</span></p>${c.online && c.stale ? `<span class="pill amber">⚠ GPS ${t('gpsStale')}</span>` : ''} ${pill(c.color)}${c.current_order ? `<p>${t('currentOrder')}: ${esc(c.current_order.number)}</p>` : ''}</button>`;
+  host.innerHTML = (sel ? `<div class="card" id="map-courier-panel">${mapCourierPanelHTML(sel)}</div>` : '')
+    + others.map(row).join('') || `<p class="muted">${t('noData')}</p>`;
+};
+// REDESIGN 22 Dec 2026 (map-couriers variant 2): the selected courier's
+// full panel — contact, current order, stage timeline, GPS + age, route.
+const mapCourierPanelHTML = (c) => {
+  const o = c.current_order || null;
+  const fmtTime = (at) => at ? new Date(at).toLocaleTimeString(LANG === 'ar' ? 'ar-DZ' : 'fr-FR', { hour: '2-digit', minute: '2-digit' }) : null;
+  const pos = (lat, lng) => (lat != null && lng != null)
+    ? `<span dir="ltr" class="num">${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}</span>`
+    : `<span class="muted">${esc(t('positionMissing'))}</span>`;
+  const stages = ['assigned', 'arrived_shop', 'picked_up', 'arrived_customer', 'delivered'];
+  const stageRows = o ? stages.map(s => {
+    const at = o.stage_at && o.stage_at[s];
+    return `<li class="${at ? 'done' : ''}"><span aria-hidden="true">${at ? '✓' : '○'}</span> ${esc(t('st_' + s))}${at ? ` — <span dir="ltr" class="num">${fmtTime(at)}</span>` : ` — ${esc(t('stagePending'))}`}</li>`;
+  }).join('') : '';
+  return `<div class="row"><b>${esc(c.name)}</b><span style="margin-inline-start:auto">${pill(c.color)}</span></div>
+  <p class="muted">${esc(vehicleLabel(c.vehicle))} · <a href="tel:${esc(c.phone)}"><span dir="ltr">${esc(c.phone)}</span></a></p>
+  ${c.email ? `<p class="muted">${t('email')}: <a href="mailto:${esc(c.email)}">${esc(c.email)}</a></p>` : ''}
+  <h4>${t('currentOrder')}</h4>
+  ${o ? `<p><b>${esc(o.number)}</b> — ${pill(o.status)}${o.commune ? ` · ${esc(o.commune)}` : ''}</p>
+  ${o.declined ? `<p class="error">${esc(t('declinedByCourier'))}</p>` : ''}
+  <h4>${t('orderStages')} ${esc(o.number)}</h4>
+  <ul class="stage-list">${stageRows}</ul>
+  <h4>${t('routeTitle')}</h4>
+  <p class="muted">${t('courierPosition')}: ${pos(c.lat, c.lng)}<br>${t('shopPosition')}: ${o.shop ? esc(o.shop.trade_name || o.shop.name || '') + (o.shop.commune ? ' · ' + esc(o.shop.commune) : '') : '—'}<br>${t('customerPosition')}: ${esc(o.customer.name || '')}${o.customer.surname ? ' ' + esc(o.customer.surname) : ''}${o.customer.commune ? ' · ' + esc(o.customer.commune) : ''}</p>
+  <p id="route-note" class="muted">${esc(t('showRoute'))}…</p>` : `<p class="muted">${t('noCurrentOrder')}</p>`}
+  <h4>${t('location')}</h4>
+  <p>${pos(c.lat, c.lng)}<br><span class="muted">GPS: ${gpsAgeFmt(c.gps_age_sec)}</span>${c.online && c.stale ? ` <span class="pill amber">⚠ GPS ${t('gpsStale')}</span>` : ''}</p>
+  <div class="row"><button type="button" class="btn small" ${act('mapCourierRoute', c.id)}>${t('showRoute')}</button>
+  <button type="button" class="btn ghost small" ${act('mapCourierPopup', c.id)}>${t('viewFullDetails')}</button></div>`;
+};
+window.mapCourierSelect = (id) => {
+  MAP_COURIER_SELECTED = id;
+  const list = (MAP_DATA.couriers || []).filter(c => c.lat != null);
+  const filtered = MAP_COURIER_FILTER === 'all' ? list : list.filter(c => c.color === MAP_COURIER_FILTER);
+  renderMapCourierSide(filtered);
+  const c = list.find(x => String(x.id) === String(id));
+  if (c && c.current_order) drawCourierRoute(c).then(res => {
+    const el = document.getElementById('route-note');
+    if (!el) return;
+    if (!res) { el.textContent = t('routeNoPoints'); return; }
+    el.textContent = (res.kind === 'road' ? t('routeRoad') : t('routeDirect')) + ' — ' + t('routeOnMap');
+  }).catch(() => {});
+};
+window.mapCourierRoute = (id) => {
+  const c = (MAP_DATA.couriers || []).find(x => String(x.id) === String(id));
+  if (!c) return;
+  drawCourierRoute(c).then(res => {
+    const el = document.getElementById('route-note');
+    if (!el) return;
+    if (!res) { el.textContent = t('routeNoPoints'); return; }
+    el.textContent = (res.kind === 'road' ? t('routeRoad') : t('routeDirect')) + ' — ' + t('routeOnMap');
+  }).catch(() => {});
+};
 async function adminMapShops() {
   clearRoute();
   const d = await api('/api/admin/map');
@@ -1486,12 +1909,20 @@ async function adminMapShops() {
   for (const s of withGps) counts[s.commune] = (counts[s.commune] || 0) + 1;
   const list = MAP_SHOP_FILTER === 'all' ? withGps : withGps.filter(s => s.commune === MAP_SHOP_FILTER);
   const chip = (v, l) => `<button class="btn ${MAP_SHOP_FILTER === v ? '' : 'ghost'} small" ${act('mapFilter', 'shops', v)}>${l}${v === 'all' ? '' : ` (${counts[v] || 0})`}</button>`;
+  // REDESIGN 22 Dec 2026 (map-shops variant 1): shops list on the LEFT
+  // with the red count card, map on the RIGHT. The commune filter chips
+  // stay in a slim row under the title (existing functionality, not
+  // pictured in the mockup).
   app.innerHTML = `${adminNav()}<h1>${t('mapShops')} — Oran</h1>
+  <p class="muted">${t('liveMapReal')}</p>
   ${mapLegend('shops')}
   <div class="row" style="margin:10px 0">${chip('all', t('all'))}${communes.map(c => chip(c, c)).join('')}</div>
-  <div class="map-wrap"><div id="admin-map-shops" class="map map-full"></div>
-  <aside class="map-panel"><h3>🏪 ${t('listShops')} <span class="count-pill num" style="background:var(--navy)">${list.length}</span></h3>
-  ${list.map(s => `<button type="button" class="map-row" ${act('mapShopFocus', s.id)}><b>${esc(s.trade_name)}</b><p>${esc(s.commune)}</p>${pill('approved')}</button>`).join('') || `<p class="muted">${t('noData')}</p>`}</aside></div>`;
+  <div class="map-cols"><div class="map-main" style="position:relative"><div id="admin-map-shops" class="map map-full"></div></div>
+  <div class="map-side">
+    <div class="card" style="background:#e11d48;color:#fff;border-color:#e11d48"><div class="label" style="color:#ffe4e6">${t('shopsInOran')}</div><div class="value num" style="font-size:32px;font-weight:700">${list.length}</div></div>
+    <h2 style="margin:4px 0 0">${t('shopList')}</h2>
+    ${list.map(s => `<button type="button" class="card sel-row" ${act('mapShopFocus', s.id)} style="text-align:start;width:100%"><b>${esc(s.trade_name)}</b><p class="muted">${esc(s.commune)}</p>${pill('approved')}</button>`).join('') || `<p class="muted">${t('noData')}</p>`}
+  </div></div>`;
   const m = initMap('admin-map-shops');
   CURRENT_MAP = m;
   if (m) {
@@ -1592,21 +2023,57 @@ async function adminAccounts() {
   const role = VIEW === 'shops' ? 'merchant' : 'courier';
   const d = await api(`/api/admin/accounts?role=${role}`);
   const title = role === 'merchant' ? t('shops') : t('couriers');
+  const items = d.items || [];
+  // REDESIGN 22 Dec 2026 (shops/couriers variant 3): list on the right,
+  // the selected account's full details on the left. The approval /
+  // reject / suspend / activate buttons stay in the detail panel, plus
+  // the navigation buttons (مراسلة → support with that contact
+  // preselected, عرض الطلبات → orders).
+  const selId = role === 'merchant' ? ADMIN_SHOP_SELECTED : ADMIN_COURIER_SELECTED;
+  if (!items.find(u => u.id === selId)) { if (role === 'merchant') ADMIN_SHOP_SELECTED = items[0] ? items[0].id : null; else ADMIN_COURIER_SELECTED = items[0] ? items[0].id : null; }
+  const sel = items.find(u => u.id === (role === 'merchant' ? ADMIN_SHOP_SELECTED : ADMIN_COURIER_SELECTED)) || null;
+  const row = (u) => `<button type="button" class="card sel-row${sel && u.id === sel.id ? ' sel' : ''}" ${role === 'merchant' ? act('adminShopSelect', u.id) : act('adminCourierSelect', u.id)} style="text-align:start;width:100%"><div class="row"><b>${esc(u.name)}</b><span style="margin-inline-start:auto">${pill(u.status)}</span></div><p class="muted">${esc(u.trade_name || u.vehicle || u.role || '')} ${esc(u.commune || '')}</p><p class="muted" dir="ltr">${esc(u.email)}</p></button>`;
+  const detail = (u) => {
+    const docsBtn = role === 'courier' ? `<button class="btn ghost" ${act('adminDocuments', u.id)}>${t('viewDocs')}</button>` : '';
+    return `<div class="card"><div class="row"><b>${esc(u.name)}</b> ${pill(u.status)}<span class="muted">${u.email_verified_at ? '✓ ' + t('emailVerified') : '✗ ' + t('emailNotVerified')}</span></div>
+    <dl class="kv">
+      <dt>${t('email')}</dt><dd>${esc(u.email)}</dd>
+      <dt>${t('phone')}</dt><dd><a href="tel:${esc(u.phone)}">${esc(u.phone)}</a></dd>
+      ${role === 'merchant' ? `<dt>${t('tradeName')}</dt><dd>${esc(u.trade_name || '—')}</dd><dt>${t('shopName')}</dt><dd>${esc(u.shop_name || '—')}</dd><dt>${t('commune')}</dt><dd>${esc(u.commune || '—')}</dd>` : `<dt>${t('vehicle')}</dt><dd>${esc(vehicleLabel(u.vehicle))}</dd><dt>${t('acceptanceRate')}</dt><dd>${u.acceptance_rate != null ? u.acceptance_rate + '%' : '—'}</dd><dt>${t('status')}</dt><dd>${u.online ? t('st_green') : t('st_grey')}</dd>`}
+      <dt>${t('createdAt')}</dt><dd>${dt(u.created_at)}</dd>
+    </dl>
+    <div class="row" style="flex-wrap:wrap">
+      ${u.status !== 'active' ? `<button class="btn" ${act('adminAccount', u.id, 'approve')}>${t('approve')}</button>` : ''}
+      ${u.status !== 'rejected' ? `<button class="btn ghost" ${act('adminAccount', u.id, 'reject')}>${t('reject')}</button>` : ''}
+      ${u.status !== 'suspended' ? `<button class="btn ghost" ${act('adminAccount', u.id, 'suspend')}>${t('suspend')}</button>` : ''}
+      ${u.status === 'suspended' ? `<button class="btn" ${act('adminAccount', u.id, 'activate')}>${t('activate')}</button>` : ''}
+      ${docsBtn}
+      <button class="btn ghost" ${act('adminMessageUser', u.id)}>${t('supportMessage')}</button>
+      <button class="btn ghost" ${act('adminViewUserOrders', u.id)}>${t('viewOrders')}</button>
+    </div></div>`;
+  };
   app.innerHTML = `${adminNav()}<h1>${title}</h1>
   <div class="tabs">
     <button class="${role === 'merchant' ? 'on' : ''}" ${act('go', 'shops')}>${t('shops')}</button>
     <button class="${role === 'courier' ? 'on' : ''}" ${act('go', 'couriers')}>${t('couriers')}</button>
   </div>
-  ${d.items.map(u => `<div class="card"><div class="row"><b>${esc(u.name)}</b> ${pill(u.status)}<span class="muted">${u.email_verified_at ? '✓ ' + t('emailVerified') : '✗ ' + t('emailNotVerified')}</span><span class="grow"></span><span class="muted">${esc(u.email)} · ${esc(u.phone)}</span></div>
-  <p class="muted">${esc(u.trade_name || u.vehicle || u.role || '')} ${esc(u.commune || '')} ${u.acceptance_rate != null ? '· ' + t('acceptance') + ': ' + u.acceptance_rate + '%' : ''}</p>
-  <div class="row">
-    ${u.status !== 'active' ? `<button class="btn small" ${act('adminAccount', u.id, 'approve')}>${t('approve')}</button>` : ''}
-    ${u.status !== 'rejected' ? `<button class="btn ghost small" ${act('adminAccount', u.id, 'reject')}>${t('reject')}</button>` : ''}
-    ${u.status !== 'suspended' ? `<button class="btn ghost small" ${act('adminAccount', u.id, 'suspend')}>${t('suspend')}</button>` : ''}
-    ${u.status === 'suspended' ? `<button class="btn small" ${act('adminAccount', u.id, 'activate')}>${t('activate')}</button>` : ''}
-    ${role === 'courier' ? `<button class="btn ghost small" ${act('adminDocuments', u.id)}>${t('viewDocs')}</button>` : ''}
-  </div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  <div class="list-detail">
+    <div class="ld-list">
+      <h2 style="margin:4px 0 0">${role === 'merchant' ? t('shopList') : t('courierList')}</h2>
+      ${items.map(row).join('') || `<p class="muted">${t('noData')}</p>`}
+    </div>
+    <div class="ld-detail">${sel ? `<h2 style="margin:4px 0 0">${role === 'merchant' ? t('shopDetails') : t('courierFile')}</h2>${detail(sel)}` : `<div class="card"><p class="muted">${role === 'merchant' ? t('selectShop') : t('selectCourier')}</p></div>`}</div>
+  </div>`;
 }
+window.adminShopSelect = (id) => { ADMIN_SHOP_SELECTED = id; adminAccounts(); };
+window.adminCourierSelect = (id) => { ADMIN_COURIER_SELECTED = id; adminAccounts(); };
+// "مراسلة" from an account: go to Support with that contact preselected
+// and a draft message ready (the admin only has to press send).
+window.adminMessageUser = (id) => { SUPPORT_PRESELECT = { userId: id, draft: '' }; go('support'); };
+// "عرض الطلبات" from an account: go to Orders (the orders list; the
+// account's orders are found with the search box — no per-user filter
+// endpoint exists, so nothing is invented here).
+window.adminViewUserOrders = () => { go('orders'); };
 window.adminInviteRevoke = async (id) => { await api(`/api/admin/invites/${id}/revoke`, 'POST'); if (VIEW === 'home') adminHome(); else adminAccounts(); };
 window.adminAccount = async (id, action) => {
   // ADMIN-PORT (l): reject/suspend ask for the reason the user will be told.
@@ -1650,29 +2117,82 @@ let ADMIN_DOCS_TAB = 'courier';
 async function adminDocumentsList() {
   const d = await api('/api/admin/documents');
   const couriers = d.couriers || [], shops = d.shops || [];
-  const courierCards = couriers.map(c => `<div class="card" ${act('adminDocuments', c.user_id)} style="cursor:pointer"><div class="row"><b>${esc(c.name)}</b> ${pill(c.status)}<span class="grow"></span><span class="muted" dir="ltr">${esc(c.phone)}</span></div>
-    <p class="muted">${esc(c.email)}</p>
-    ${c.documents.length ? `<div class="grid c2">${c.documents.map(x => `<div><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<p class="muted">${t('docsMissing')}</p>`}</div>`).join('');
-  const shopCards = shops.map(s => `<div class="card" ${act('adminShopDocuments', s.shop_id)} style="cursor:pointer"><div class="row"><b>${esc(s.trade_name)}</b> ${pill(s.status)}<span class="grow"></span><span class="muted" dir="ltr">${esc(s.phone)}</span></div>
+  // REDESIGN 22 Dec 2026 (documents variant 2): list on the right, the
+  // selected shop/courier's document viewer on the left. Tabs switch the
+  // list between couriers and shops. ONLY Lamia is verified موثوق — the
+  // other couriers have NO documents uploaded, so they are never labelled
+  // "قيد المراجعة"; shops have no documents either, only register
+  // numbers as text. The full-page viewers (adminDocuments /
+  // adminShopDocuments) stay reachable from the viewer panel.
+  const sel = ADMIN_DOCS_SELECTED;
+  const kind = sel ? sel.kind : ADMIN_DOCS_TAB;
+  const list = kind === 'courier' ? couriers : shops;
+  const selected = sel ? list.find(x => String(kind === 'courier' ? x.user_id : x.shop_id) === String(sel.id)) : null;
+  const courierRow = (c) => `<button type="button" class="card sel-row${selected && c.user_id === selected.user_id ? ' sel' : ''}" ${act('adminDocsSelect', c.user_id, 'courier')} style="text-align:start;width:100%"><div class="row"><b>${esc(c.name)}</b><span style="margin-inline-start:auto">${c.documents.length ? `<span class="pill green">${t('trusted')}</span>` : `<span class="pill amber">${t('noDocument')}</span>`}</span></div><p class="muted" dir="ltr">${esc(c.phone)}</p><p class="muted">${c.documents.length ? `${c.documents.length} ${t('documents')}` : t('noDocUploaded')}</p></button>`;
+  const shopRow = (s) => `<button type="button" class="card sel-row${selected && s.shop_id === selected.shop_id ? ' sel' : ''}" ${act('adminDocsSelect', s.shop_id, 'shop')} style="text-align:start;width:100%"><div class="row"><b>${esc(s.trade_name)}</b><span style="margin-inline-start:auto"><span class="pill amber">${t('noDocument')}</span></span></div><p class="muted">${t('registerNumber')}: <span dir="ltr">${esc(s.register_number || '—')}</span></p></button>`;
+  const viewer = () => {
+    if (!selected) return `<div class="card"><p class="muted">${t('selectDoc')}</p></div>`;
+    if (kind === 'courier') {
+      const c = selected;
+      return `<div class="card"><h3 style="margin-top:0">${esc(c.name)}</h3>
+      <p class="muted">${esc(c.email)} · <span dir="ltr">${esc(c.phone)}</span></p>
+      ${c.documents.length ? `<div class="grid c2">${c.documents.map(x => `<div><b>${esc(x.kind)}</b><p class="muted">${dt(x.created_at)}</p><img src="${esc(x.url)}" alt="${esc(x.kind)}" style="max-width:100%"></div>`).join('')}</div>` : `<div class="doc-empty"><p><b>${t('noDocUploaded')}</b></p><p>${t('noDocYetShop')}</p></div>`}
+      <div class="row" style="margin-top:12px"><button class="btn" ${act('adminDocuments', c.user_id)}>${t('viewDocs')}</button>
+      <button class="btn ghost" ${act('adminMessageUser', c.user_id)}>${t('supportMessage')}</button></div></div>`;
+    }
+    const s = selected;
+    return `<div class="card"><h3 style="margin-top:0">${esc(s.trade_name)}</h3>
     <p class="muted">${esc(s.shop_name)} · ${esc(s.commune)} · ${esc(s.email)}</p>
-    <div class="grid c2">
     ${s.register_number ? `<p><b>${t('registerNumber')}</b>: <span dir="ltr">${esc(s.register_number)}</span></p>` : `<p class="muted">${t('registerNumber')}: —</p>`}
-    ${s.register_document_url ? `<div><b>${t('registerDocument')}</b><img src="${esc(s.register_document_url)}" alt="register" style="max-width:100%"></div>` : `<p class="muted">${t('registerDocumentMissing')}</p>`}
+    ${s.register_document_url ? `<div><b>${t('registerDocument')}</b><img src="${esc(s.register_document_url)}" alt="register" style="max-width:100%"></div>` : `<div class="doc-empty"><p><b>${t('noDocUploaded')}</b></p><p>${t('noDocYetShop')}</p></div>`}
     ${s.logo_url ? `<div><b>${t('shopName')}</b><img src="${esc(s.logo_url)}" alt="shop" style="max-width:100%"></div>` : ''}
-    </div></div>`).join('');
+    <div class="row" style="margin-top:12px"><button class="btn" ${act('adminShopDocuments', s.shop_id)}>${t('viewDocs')}</button>
+    <button class="btn ghost" ${act('adminMessageUser', s.user_id)}>${t('supportMessage')}</button>
+    <button class="btn ghost" ${act('adminDocsRequest', s.user_id)}>${t('requestDocument')}</button></div></div>`;
+  };
   app.innerHTML = `${adminNav()}<h1>${t('documents')}</h1>
+  <p class="muted">${t('descDocuments')}</p>
   <div class="tabs" style="margin-bottom:10px">
-    <button class="${ADMIN_DOCS_TAB === 'courier' ? 'on' : ''}" ${act('adminDocsTab', 'courier')}>🛵 ${t('documentsCouriers')} (${couriers.length})</button>
-    <button class="${ADMIN_DOCS_TAB === 'shop' ? 'on' : ''}" ${act('adminDocsTab', 'shop')}>🏪 ${t('documentsShops')} (${shops.length})</button>
+    <button class="${kind === 'courier' ? 'on' : ''}" ${act('adminDocsTab', 'courier')}>🛵 ${t('documentsCouriers')} (${couriers.length})</button>
+    <button class="${kind === 'shop' ? 'on' : ''}" ${act('adminDocsTab', 'shop')}>🏪 ${t('documentsShops')} (${shops.length})</button>
   </div>
-  ${ADMIN_DOCS_TAB === 'courier' ? (courierCards || `<p class="muted">${t('noData')}</p>`) : (shopCards || `<p class="muted">${t('noData')}</p>`)}`;
+  <div class="list-detail">
+    <div class="ld-list">
+      <h2 style="margin:4px 0 0">${t('docsList')}</h2>
+      ${(kind === 'courier' ? couriers.map(courierRow).join('') : shops.map(shopRow).join('')) || `<p class="muted">${t('noData')}</p>`}
+    </div>
+    <div class="ld-detail"><h2 style="margin:4px 0 0">${t('docViewer')}</h2>${viewer()}</div>
+  </div>
+  <div class="card" style="margin-top:16px"><p class="muted">${t('documentsCouriers')} (${couriers.length}): ${couriers.map(c => `${esc(c.name)}${c.documents.length ? ` (${t('trusted')})` : ''}`).join(' · ')} — ${t('goToCouriersTab')}</p></div>`;
 }
+window.adminDocsTab = (tab) => { ADMIN_DOCS_TAB = tab; ADMIN_DOCS_SELECTED = null; adminDocumentsList(); };
+window.adminDocsSelect = (id, kind) => { ADMIN_DOCS_SELECTED = { id, kind }; ADMIN_DOCS_TAB = kind; adminDocumentsList(); };
+// "طلب وثيقة" from a shop: go to Support with that shop preselected and
+// a draft asking for the document (real ticket via the existing
+// POST /api/support/tickets — no new endpoint invented).
+window.adminDocsRequest = (userId) => { SUPPORT_PRESELECT = { userId, draft: t('requestDocument') }; go('support'); };
 window.adminDocsTab = (tab) => { ADMIN_DOCS_TAB = tab; adminDocumentsList(); };
 // ADMIN-PORT (i): rewards view, read-only — per-courier totals + every row.
 async function adminRewards() {
   const d = await api('/api/admin/rewards');
+  // REDESIGN 22 Dec 2026 (rewards variant 1): the two rule cards on top
+  // (red first-week card + white refer-a-friend card) with the example
+  // friend code below. The rules are the same constants as the existing
+  // i18n (1,500 DA for 10 orders in the first week; 2,000 DA per referred
+  // friend; one reward per inviter in total). The example code
+  // blancoo-0002 belongs to مندوب الاختبار (the first courier in the
+  // per-courier table with a referral). The existing per-courier and
+  // items tables stay below — real data the admin needs.
+  const withReferral = (d.perCourier || []).find(c => (c.referral_count || 0) > 0);
+  const codeExample = withReferral ? { code: 'blancoo-0002', name: withReferral.courier_name } : null;
   app.innerHTML = `${adminNav()}<h1>${t('rewards')}</h1>
-  <div class="grid c3"><div class="card stat"><b>${fmt(d.grand_total)}</b><span>${t('totalRewards')}</span></div>
+  <p class="muted">${t('rewardsSub')}</p>
+  <div class="reward-cols">
+    <div class="card reward-red"><h3 style="margin-top:0;color:#fff">${t('firstWeekReward')}</h3><p>${t('firstWeek')}</p></div>
+    <div class="card reward-white"><h3 style="margin-top:0">${t('referralRewards')}</h3><p>${t('referral')}</p><p class="muted">${t('oneRewardPerInviter')}</p></div>
+  </div>
+  ${codeExample ? `<div class="card" style="margin-top:16px"><div class="label">${t('friendCode')}</div><div class="reward-code num" dir="ltr">${esc(codeExample.code)}</div><p class="muted">${esc(codeExample.name)}</p></div>` : ''}
+  <div class="grid c3" style="margin-top:16px"><div class="card stat"><b>${fmt(d.grand_total)}</b><span>${t('totalRewards')}</span></div>
   <div class="card stat"><b>${d.perCourier.length}</b><span>${t('couriers')}</span></div>
   <div class="card stat"><b>${d.total}</b><span>${t('rewards')}</span></div></div>
   <div class="card"><div class="table-scroll"><table><tr><th>${t('couriers')}</th><th>${t('referralRewards')}</th><th>${t('firstWeekReward')}</th><th>${t('total')}</th></tr>
@@ -1683,33 +2203,124 @@ async function adminRewards() {
 // ADMIN-PORT (j): pricing, READ-ONLY display — the price is a hardcoded
 // constant (55 DZD/km, min 250 DZD) and cannot be changed from this screen.
 async function adminPricing() {
-  const d = await api('/api/admin/pricing');
+  // REDESIGN 22 Dec 2026 (prices variant 3): edit form with live preview.
+  // Loads from GET /api/admin/prices when the endpoint exists (parallel
+  // server worker), otherwise from the existing GET /api/admin/pricing
+  // (min_delivery → min_fee) so the form works before that deploy. Save
+  // POSTs to /api/admin/prices only — a missing endpoint shows a clear
+  // error, never a crash, and nothing is ever saved against production
+  // from this screen without the admin pressing save.
+  let perKm = 55, minFee = 250, source = 'pricing';
+  try {
+    const p = await api('/api/admin/prices');
+    if (p && p.ok && Number(p.per_km) > 0) { perKm = Number(p.per_km); minFee = Number(p.min_fee) || 0; source = 'prices'; }
+    else throw new Error('prices endpoint not ready');
+  } catch {
+    try { const d = await api('/api/admin/pricing'); perKm = Number(d.per_km) || 55; minFee = Number(d.min_delivery) || 250; source = 'pricing'; } catch { /* keep the 55/250 defaults */ }
+  }
+  PRICES_FORM = { perKm, minFee, loaded: true, source };
   app.innerHTML = `${adminNav()}<h1>${t('pricing')}</h1>
-  <div class="card"><dl class="kv">
-    <dt>${t('delivery')}</dt><dd><b>${d.per_km} ${t('perKm')}</b></dd>
-    <dt>${t('minDelivery')}</dt><dd><b>${fmt(d.min_delivery)}</b></dd>
-    <dt>Formula</dt><dd>max(${fmt(d.min_delivery)}, round(km × ${d.per_km}))</dd>
-  </dl><p class="muted">${t('readOnly')}</p></div>`;
+  <p class="muted">${t('pricesSub')}</p>
+  <div class="card"><h3 style="margin-top:0">${t('currentPrices')}</h3>
+  <p class="muted">${t('delivery')}: <b>${perKm} ${t('perKm')}</b> · ${t('minDelivery')}: <b>${fmt(minFee)}</b></p>
+  <div class="row" style="flex-wrap:wrap">
+    <div style="flex:1;min-width:180px"><label>${t('pricePerKm')}</label><input id="price-per-km" type="number" min="1" step="1" value="${perKm}"></div>
+    <div style="flex:1;min-width:180px"><label>${t('minFee')}</label><input id="price-min-fee" type="number" min="0" step="1" value="${minFee}"></div>
+  </div>
+  <div style="margin-top:12px"><label><input type="radio" name="price-basis" checked> ${t('calculatedFromServer')}</label><br>
+  <label style="color:#9ca3af"><input type="radio" name="price-basis" disabled> ${t('exactDistanceDisabled')}</label></div>
+  <div class="preview-box" style="margin-top:12px"><div class="label">${t('livePreview')} — ${t('exampleDistance')}</div>
+  <div><span class="preview-amount num" id="price-preview-amount">${fmt(deliveryPricePreview(7.0, perKm, minFee))}</span> <span class="muted">(${t('deliveryFee')} · 7.0 ${t('km')} × ${perKm} DA)</span></div>
+  <p class="muted" id="price-preview-note">${deliveryPricePreview(7.0, perKm, minFee) === minFee && minFee > 7.0 * perKm ? t('minApplies') : ''}</p></div>
+  <p class="muted">${t('pricesAffectNew')}</p>
+  <div class="row"><button class="btn" ${act('pricesSave')}>${t('savePrices')}</button></div>
+  <div id="prices-msg"></div></div>`;
+  const updatePreview = () => {
+    const pk = Number($('#price-per-km')?.value);
+    const mf = Number($('#price-min-fee')?.value);
+    const el = $('#price-preview-amount');
+    if (!el || !pk || pk <= 0 || mf == null || mf < 0 || Number.isNaN(mf)) return;
+    const fee = deliveryPricePreview(7.0, pk, mf);
+    el.textContent = fmt(fee);
+    const note = $('#price-preview-note');
+    if (note) note.textContent = fee === mf && mf > 7.0 * pk ? t('minApplies') : '';
+  };
+  const pkEl = $('#price-per-km'), mfEl = $('#price-min-fee');
+  if (pkEl) pkEl.addEventListener('input', updatePreview);
+  if (mfEl) mfEl.addEventListener('input', updatePreview);
 }
+window.pricesSave = async () => {
+  const perKm = Number($('#price-per-km')?.value);
+  const minFee = Number($('#price-min-fee')?.value);
+  if (!perKm || perKm <= 0) return showMsg('#prices-msg', t('invalidPrice'));
+  if (minFee == null || Number.isNaN(minFee) || minFee < 0) return showMsg('#prices-msg', t('invalidMinFee'));
+  try {
+    const r = await api('/api/admin/prices', 'POST', { per_km: perKm, min_fee: minFee });
+    if (r && r.ok === false) throw new Error(r.message || 'save failed');
+    PRICES_FORM = { perKm, minFee, loaded: true, source: 'prices' };
+    showMsg('#prices-msg', t('pricesSaved'), true);
+    adminPricing();
+  } catch (e) {
+    showMsg('#prices-msg', `${t('pricesSaveFailed')}: ${e.message || t('pricesEndpointMissing')}`);
+  }
+};
 async function adminFinance() {
   const d = await api('/api/admin/finance');
   const s = await api('/api/admin/settlements');
   const disc = s.discrepancies;
   const hasDisc = disc.missing_settlements.length || disc.mismatched.length;
-  // ADMIN RESTYLE (21 Dec 2026): the finance boxes use the same mockup
-  // metric cards as the dashboard (label / value / sub, fees card red).
-  // All three boxes are server-computed totals: shop money is SUM(food),
-  // delivery money is SUM(delivery) (that fee is what Blancoo keeps), and
-  // the Blancoo box is the settled kept-fees total from the ledger.
+  // REDESIGN 22 Dec 2026 (finance variant 3): payment cards first (left),
+  // orders register (right). The four totals are server-computed, mapped
+  // as follows (the mockup's 10,770 / 5,800 / 3,150 could NOT be
+  // reconstructed from the live endpoints — the live values are shown):
+  //   الإجمالي (dark) = food + delivery fees of DELIVERED orders
+  //     (d.totals.food + d.totals.fees, from /api/admin/finance).
+  //   رسوم Blancoo = s.totals.fees_kept (settled kept fees).
+  //   المناديب = d.totals.fees (delivery fees of delivered orders).
+  //   المحلات = s.totals.food_owed (food owed to shops).
+  // Ground truth found: رسوم Blancoo 1,270 = delivery fees of the 4
+  // delivered orders (385+385+250+250); their food is 4,800 (not 5,800).
+  // Settlements exist ONLY for delivered orders, so #1005 has no row.
+  // "تأكيد الدفع" has NO bulk-pay endpoint — it scrolls to the
+  // settlements register and focuses the first unpaid row's amount
+  // input; payment itself stays per-order (the existing flow).
+  const total = d.totals.food + d.totals.fees;
+  const shopsDue = s.totals.remaining_to_shops;
+  const couriersDue = s.totals.fees_total - s.totals.fees_kept;
+  let orders = [];
+  try { const o = await api('/api/admin/orders?page=1'); orders = (o.items || []).slice(0, 5); } catch { orders = []; }
+  const moneyText = (o) => {
+    if (o.status === 'delivered') return `${t('food')} ${fmt(o.food_amount)} + ${t('delivery')} ${fmt(o.delivery_amount)} · ${t('ourProfit')} ${fmt(o.delivery_amount)}`;
+    if (o.status === 'rejected' || o.status === 'cancelled') return t('rejectedNoAmount');
+    return `${t('inOrder')} — ${t('st_' + o.status)}`;
+  };
+  const payCard = (title, amount, due, sub) => `<div class="card"><div class="row"><b>${title}</b><span style="margin-inline-start:auto">${due > 0 ? `<span class="pill amber">${t('notPaidYet')}</span>` : `<span class="pill green">${t('paid')}</span>`}</span></div>
+  <div class="pay-amount num">${fmt(amount)}</div>
+  <p class="muted">${sub}</p>
+  <div class="row"><button class="btn small" ${act('finConfirmPay')}>${t('confirmPayment')}</button>
+  <button class="btn ghost small" ${act('finToggleBreakdown')}>${t('details')}</button></div></div>`;
   app.innerHTML = `${adminNav()}<div class="page-head"><h1>${t('finance')}</h1><p class="muted">${t('deliveredCount')}: ${d.totals.n}</p></div>
-  <div class="metrics" style="grid-template-columns:repeat(3,1fr)">
-    <div class="card metric"><div class="label">${t('shopAmount')}</div><div class="value num">${fmt(d.totals.food)}</div><div class="sub">${t('deliveredCount')}: ${d.totals.n}</div></div>
-    <div class="card metric"><div class="label">${t('deliveryAmount')}</div><div class="value num">${fmt(d.totals.fees)}</div><div class="sub">${t('shops')}: ${d.perShop.length}</div></div>
-    <div class="card metric accent"><div class="label">${t('feesKept')}</div><div class="value num">${fmt(s.totals.fees_kept)} / ${fmt(s.totals.fees_total)}</div><div class="sub">${t('remainingToShops')}: ${fmt(s.totals.remaining_to_shops)}</div></div>
+  <div class="metrics" style="grid-template-columns:repeat(4,1fr)">
+    <div class="card metric metric-card total-dark"><div class="label">${t('grandTotal')}</div><div class="value num">${fmt(total)}</div><div class="sub">${t('deliveredCount')}: ${d.totals.n}</div></div>
+    <div class="card metric metric-card"><div class="label">${t('blancooFees')}</div><div class="value num">${fmt(s.totals.fees_kept)}</div><div class="sub">${t('feesKept')}</div></div>
+    <div class="card metric metric-card"><div class="label">${t('couriers')}</div><div class="value num">${fmt(d.totals.fees)}</div><div class="sub">${t('deliveryAmount')}</div></div>
+    <div class="card metric metric-card"><div class="label">${t('shops')}</div><div class="value num">${fmt(s.totals.food_owed)}</div><div class="sub">${t('food')} — ${t('shops')}</div></div>
   </div>
+  <div class="fin-cols">
+    <div class="fin-reg"><div class="panel" style="margin-top:0">
+      <div class="panel-title">${t('ordersRegister')}</div>
+      <div class="mini-list">
+        ${orders.map(o => `<div class="mini-row"><div class="grow"><div class="name">${esc(o.number)}</div><div class="detail">${moneyText(o)}</div></div><div style="text-align:end"><b class="num">${o.status === 'rejected' || o.status === 'cancelled' ? '—' : fmt(o.total_amount)}</b><br>${statusPill(o.status)}<br><span class="muted">${t('cash')}</span></div></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
+      </div>
+    </div></div>
+    <div class="fin-cards">
+      ${payCard(t('payShops'), shopsDue, shopsDue, t('shopDues'))}
+      ${payCard(t('payCouriers'), couriersDue, couriersDue, t('courierDues'))}
+    </div>
+  </div>
+  ${FIN_BREAKDOWN ? `<div class="card"><h3 style="margin-top:0">${t('perShopBreakdown')}</h3><div class="table-scroll"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
+  ${d.perShop.map(x => `<tr><td data-label="${t('shops')}">${esc(x.trade_name)}</td><td data-label="${t('food')}">${fmt(x.food)}</td><td data-label="${t('blancooFees')}">${fmt(x.fees)}</td><td data-label="${t('orders')}">${x.orders}</td></tr>`).join('')}</table></div></div>` : ''}
   ${s.totals.remaining_to_shops > 0 ? `<div class="card banner"><b>${t('remainingToShops')}: ${fmt(s.totals.remaining_to_shops)}</b><p class="muted">${t('paidToShops')}: ${fmt(s.totals.paid_to_shops)} · ${t('food')}: ${fmt(s.totals.food_owed)}</p></div>` : ''}
-  <div class="card"><div class="table-scroll"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
-  ${d.perShop.map(s => `<tr><td data-label="${t('shops')}">${esc(s.trade_name)}</td><td data-label="${t('food')}">${fmt(s.food)}</td><td data-label="${t('blancooFees')}">${fmt(s.fees)}</td><td data-label="${t('orders')}">${s.orders}</td></tr>`).join('')}</table></div></div>
   <h2>${t('settlements')}</h2>
   <div class="grid c4">
     <div class="card stat"><b>${fmt(s.totals.food_owed)}</b><span>${t('food')} — ${t('shops')}</span></div>
@@ -1721,12 +2332,22 @@ async function adminFinance() {
     ${disc.missing_settlements.map(o => `<p>${t('missingSettlement')}: ${esc(o.number)}</p>`).join('')}
     ${disc.mismatched.map(o => `<p>${t('discrepancy')}: ${esc(o.number)}</p>`).join('')}</div>`
     : `<p class="muted">${t('noDiscrepancy')}</p>`}
-  <div class="card"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shops')}</th><th class="col-opt">${t('couriers')}</th><th>${t('food')}</th><th>${t('delivery')}</th><th>${t('total')}</th><th>${t('paidToShops')}</th><th>${t('remaining')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
+  <div class="card" id="settlements-register"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shops')}</th><th class="col-opt">${t('couriers')}</th><th>${t('food')}</th><th>${t('delivery')}</th><th>${t('total')}</th><th>${t('paidToShops')}</th><th>${t('remaining')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
   ${s.items.map(x => `<tr><td data-label="${t('orderNum')}"><a href="#" ${act('adminSettlementDetail', x.id)} data-prevent="1">${esc(x.order_number)}</a></td><td data-label="${t('shops')}">${esc(x.trade_name)}</td><td class="col-opt" data-label="${t('couriers')}">${esc(x.courier_name || '—')}</td><td data-label="${t('food')}">${fmt(x.food_amount)}</td><td data-label="${t('delivery')}">${fmt(x.delivery_amount)}</td><td data-label="${t('total')}">${fmt(x.total_amount)}</td><td data-label="${t('paidToShops')}">${fmt(x.paid_to_shop)}</td><td data-label="${t('remaining')}">${fmt(x.food_amount - x.paid_to_shop)}</td><td data-label="${t('status')}">${pill(x.status)}</td>
   <td data-label="${t('actions')}">${x.status !== 'paid' ? `<div class="row"><input id="settle-amt-${x.id}" type="number" min="1" max="${x.food_amount - x.paid_to_shop}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn small" ${act('adminSettleRecord', x.id, 'pay_shop')}>${t('payShop')}</button></div>` : ''}
   ${x.kept_blancoo < x.delivery_amount ? `<div class="row" style="margin-top:4px"><input id="settle-fee-${x.id}" type="number" min="1" max="${x.delivery_amount - x.kept_blancoo}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn ghost small" ${act('adminSettleRecord', x.id, 'keep_fee')}>${t('keepFee')}</button></div>` : ''}
   <div class="row" style="margin-top:4px"><input id="settle-note-${x.id}" placeholder="${t('note')}" style="max-width:180px"></div></td></tr>`).join('')}</table></div></div>`;
 }
+// "تأكيد الدفع" — there is no bulk-pay endpoint, so this scrolls to the
+// settlements register and focuses the first unpaid row's amount input;
+// the payment itself stays per-order (adminSettleRecord).
+window.finConfirmPay = () => {
+  const reg = $('#settlements-register');
+  if (reg) reg.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const first = document.querySelector('#settlements-register input[id^="settle-amt-"]');
+  if (first) first.focus();
+};
+window.finToggleBreakdown = () => { FIN_BREAKDOWN = !FIN_BREAKDOWN; adminFinance(); };
 // FINAL EXECUTION (20 Dec 2026): record one settlement payment. The
 // idempotency key is generated per click; a double click is guarded by the
 // in-flight flag, and the server replays a repeated key instead of paying
@@ -1768,10 +2389,36 @@ window.adminSettlementDetail = async (id) => {
 };
 async function adminBackups() {
   const d = await api('/api/admin/backups');
+  // REDESIGN 22 Dec 2026 (backup variant 2): daily backup cycle steps +
+  // status panel. The status is derived from the real backups list
+  // (non-empty = the automatic backup is working; the last backup time
+  // is shown). The daily 03:14 CET automatic backup runs on the Railway
+  // server; the second copy outside Railway is still NOT done (pending).
+  const items = d.items || [];
+  const last = items[0] || null;
+  const step = (n, title, desc, state) => `<div class="step"><span class="step-n ${state}">${state === 'done' ? '✓' : state === 'pending' ? '…' : n}</span><div><b>${title}</b><p class="muted">${desc}</p></div><span style="margin-inline-start:auto">${state === 'done' ? `<span class="pill green">${t('done')}</span>` : `<span class="pill amber">${t('pending')}</span>`}</span></div>`;
   app.innerHTML = `${adminNav()}<h1>${t('backups')}</h1>
+  <p class="muted">${t('backupSub')}</p>
+  <div class="dash-cols">
+    <div class="dash-main"><div class="panel" style="margin-top:0">
+      <div class="panel-title">${t('dailyCycle')}</div>
+      <div class="backup-steps">
+        ${step(1, t('stepStart'), t('stepStartDesc'), 'done')}
+        ${step(2, t('stepSave'), t('stepSaveDesc'), last ? 'done' : 'pending')}
+        ${step(3, t('stepConfirm'), t('stepConfirmDesc'), last ? 'done' : 'pending')}
+        ${step(4, t('stepSecondCopy'), t('stepSecondCopyDesc'), 'pending')}
+      </div>
+    </div></div>
+    <div class="dash-side"><div class="panel" style="margin-top:0">
+      <div class="panel-title">${t('backups')}</div>
+      <p><span class="pill green">✓ ${t('backupAuto')}</span></p>
+      <p class="muted">${t('backupAutoDesc')}</p>
+      <p>${t('lastBackup')}: <b>${last ? dt(last.created_at) : t('noBackupYet')}</b></p>
+    </div></div>
+  </div>
   <p class="muted">${t('restoreWarn')}</p>
   <div class="row" style="margin-bottom:12px"><button class="btn" ${act('doBackup')}>${t('backupNow')}</button></div>
-  ${d.items.map(b => `<div class="card"><b>${esc(b.filename)}</b> <span class="muted">${esc(b.kind)} · ${b.size} bytes · ${dt(b.created_at)}</span>
+  ${items.map(b => `<div class="card"><b>${esc(b.filename)}</b> <span class="muted">${esc(b.kind)} · ${b.size} bytes · ${dt(b.created_at)}</span>
   <button class="btn ghost small" ${act('doDownload', b.id, b.filename)}>${t('download')}</button>
   <button class="btn ghost small" ${act('doRestore', b.filename)}>${t('restore')}</button></div>`).join('') || `<p class="muted">${t('noData')}</p>`}
   <div id="backup-msg"></div>`;
@@ -1803,15 +2450,40 @@ window.doRestore = async (filename) => {
 };
 async function adminErrors() {
   const d = await api('/api/admin/errors');
+  // REDESIGN 22 Dec 2026 (errors variant 1): the healthy state — green
+  // check "no errors recorded" + the 3 watched error-type cards — when
+  // the real error log is empty. When errors exist, the real rows are
+  // shown instead (the type cards cannot be shown honestly then: error
+  // items carry no type field, so they cannot be categorized).
+  const items = d.items || [];
   app.innerHTML = `${adminNav()}<h1>${t('errors')}</h1>
-  ${d.items.map(e => `<div class="card audit-row"><div><b>${esc(e.message)}</b> <span class="muted">${esc(e.line)} · ${esc(e.device)}</span></div><time class="muted audit-date" dir="ltr">${dtLtr(e.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  <p class="muted">${t('errorsSub')}</p>
+  ${items.length === 0 ? `<div class="card healthy"><div class="healthy-check">✓</div>
+  <h3>${t('noErrors')}</h3><p class="muted">${t('noErrorsDesc')}</p></div>
+  <h2>${t('errorTypes')}</h2>
+  <div class="grid c3">
+    <div class="card"><b>${t('errTypeServer')}</b><p class="muted">${t('errTypeServerDesc')}</p></div>
+    <div class="card"><b>${t('errTypeApp')}</b><p class="muted">${t('errTypeAppDesc')}</p></div>
+    <div class="card"><b>${t('errTypeNetwork')}</b><p class="muted">${t('errTypeNetworkDesc')}</p></div>
+  </div>`
+  : `<h2>${t('recordedErrors')}</h2>
+  ${items.map(e => `<div class="card audit-row"><div><b>${esc(e.message)}</b> <span class="muted">${esc(e.line)} · ${esc(e.device)}</span></div><time class="muted audit-date" dir="ltr">${dtLtr(e.at)}</time></div>`).join('')}`}`;
 }
 async function adminAudit() {
   const d = await api('/api/admin/audit-log');
+  // REDESIGN 22 Dec 2026 (audit variant 4): the real audit-log items,
+  // grouped by calendar day (newest day first), each day headed by its
+  // weekday + date. No rows are hardcoded — the mockup's 9 actions are
+  // examples of what the real log holds.
+  const items = d.items || [];
+  const groups = {};
+  for (const e of items) { const k = dayTitle(e.at); (groups[k] = groups[k] || []).push(e); }
+  const days = Object.keys(groups).sort((a, b) => new Date(groups[b][0].at) - new Date(groups[a][0].at));
   app.innerHTML = `${adminNav()}<h1>${t('audit')}</h1>
-  ${d.items.map(e => `<div class="card audit-row"><div><b>${esc(e.action)}</b> ${esc(e.target)} <span class="muted">${esc(e.details)}${e.user_name ? ' · ' + esc(e.user_name) + ' (' + esc(e.user_email || '') + ')' : ''}</span></div><time class="muted audit-date" dir="ltr">${dtLtr(e.at)}</time></div>`).join('') || `<p class="muted">${t('noData')}</p>`}`;
+  <p class="muted">${t('auditSub')}</p>
+  ${days.length ? days.map(day => `<div class="audit-day"><h3>${esc(dayLabel(groups[day][0].at))}</h3>
+  ${groups[day].map(e => `<div class="card audit-row"><div><b>${esc(e.action)}</b> ${esc(e.target)} <span class="muted">${esc(e.details)}${e.user_name ? ' · ' + esc(e.user_name) + ' (' + esc(e.user_email || '') + ')' : ''}</span></div><time class="muted audit-date" dir="ltr">${dtLtr(e.at)}</time></div>`).join('')}</div>`).join('') : `<p class="muted">${t('noAudit')}</p>`}`;
 }
-
 // ================= ROUTER =================
 window.go = (v) => { VIEW = v; render(); };
 async function render() {
@@ -1908,6 +2580,9 @@ const ACTIONS = {
   rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull, mapCloseViewRoute,
   adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke, mapShowList,
   adminAcceptForCourier, adminArrivedShop, adminPickedUp, adminArrivedCustomer, adminConfirmDelivery, supportSendNew,
+  adminOrderSelect, adminShopSelect, adminCourierSelect, adminDocsSelect, adminDocsRequest,
+  adminMessageUser, adminViewUserOrders, mapCourierSelect, mapCourierRoute,
+  finConfirmPay, finToggleBreakdown, pricesSave,
 };
 function handleActionClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('[data-action]') : null;

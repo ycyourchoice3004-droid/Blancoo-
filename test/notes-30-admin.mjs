@@ -61,10 +61,11 @@ check('stage buttons gate confirm-delivery to arrived_customer with no photo',
 
 // 4. Functional check: evaluate the real adminStageButtons with stub
 //    t()/act() and render it for every stage — the button must appear
-//    ONLY at arrived_customer with no photo. This is the rendered-detail
-//    behaviour (the same function renders the list row and the detail
-//    view; both call sites pass the orderView row, which carries
-//    delivery_photo_url).
+//    ONLY at arrived_customer with no photo. REDESIGN 22 Dec 2026
+//    (orders variant 5): the list rows no longer render stage buttons
+//    (selection only); the detail panel renders them via
+//    adminStageButtons(o, false). Both views pass the orderView row,
+//    which carries delivery_photo_url.
 const t = (k) => `[${k}]`;
 const act = (name, ...args) => `data-action="${name}"`;
 const stageSrc = stageBody.trim();
@@ -78,8 +79,8 @@ check('button absent at arrived_customer WITH a photo',
 for (const s of ['pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'delivered', 'cancelled', 'rejected']) {
   check(`button absent at stage ${s}`, !render(s, null).includes('adminConfirmDelivery'));
 }
-check('stage buttons still used in orders list + detail',
-  appJs.includes('adminStageButtons(o, true)') && appJs.includes('adminStageButtons(o, false)'));
+check('stage buttons still used in the order detail panel (list is selection-only)',
+  appJs.includes('adminStageButtons(o, false)') && !appJs.includes('adminStageButtons(o, true)'));
 
 // 5. Handler: posts to the confirm-delivery endpoint, refreshes the
 //    orders/detail view on success, alerts the error on failure.
@@ -103,11 +104,11 @@ check('old "NO admin mark-delivered" wording gone',
 
 // 7. Cache buster + test script wiring
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-google-signin') &&
-  html.includes('/app.js?v=20261222-google-signin') &&
+  html.includes('/style.css?v=20261222-admin-redesign') &&
+  html.includes('/app.js?v=20261222-admin-redesign') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
-  pkg.scripts.test.endsWith(' && node test/admin-prices.mjs'));
+  pkg.scripts.test.endsWith(' && node test/admin-redesign-22dec.mjs'));
 
 // ---- live end-to-end check (throwaway DB, port 3469) ----
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-30-admin-'));
@@ -224,7 +225,7 @@ try {
 
   // 9. The SERVED bundle carries the handler: the exact endpoint string,
   //    the handler name and the i18n key must be in the live /app.js.
-  const bundle = await (await fetch(BASE + '/app.js?v=20261222-google-signin')).text();
+  const bundle = await (await fetch(BASE + '/app.js?v=20261222-admin-redesign')).text();
   check('served /app.js contains the confirm-delivery endpoint',
     bundle.includes('/api/admin/orders/${id}/confirm-delivery'));
   check('served /app.js contains the adminConfirmDelivery handler',

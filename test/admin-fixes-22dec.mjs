@@ -213,9 +213,13 @@ try {
   check('#2 CSS braces balance (final depth 0)', opens === closes && opens > 0, `open=${opens} close=${closes}`);
   check('#2 first 900px block is closed before the second one',
     css.includes('.date-chip { display: none; }\n}'));
+  // REDESIGN 22 Dec 2026: was >= 6 — the dashboard + orders tables
+  // were removed by design (variant 2 rows, variant 5 cards). The 5
+  // remaining .table-scroll tables: rewards x2, finance breakdown,
+  // settlements register, ops log.
   check('#2 .table-scroll rule + wrappers present',
     css.includes('.table-scroll { overflow-x: auto; }') &&
-    (appJs.match(/<div class="table-scroll"><table>/g) || []).length >= 6);
+    (appJs.match(/<div class="table-scroll"><table>/g) || []).length >= 5);
   check('#2 no overflow-x hidden on body', !css.includes('overflow-x: hidden'));
   const overlayZ = /\.overlay \{[^}]*z-index:\s*(\d+)/.exec(css);
   const panelZ = /\.map-show-list \{[^}]*z-index:\s*(\d+)/.exec(css);

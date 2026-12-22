@@ -87,37 +87,46 @@ check('old nav scroll rule is gone',
 check('admin nav still has all 15 items',
   (appJs.match(/^ *pillBtn\('/gm) || []).length === 15);
 
-// 5. app.js — .col-opt placement: exactly the low-priority columns
-check('col-opt th total = 4 (3 couriers + 1 customer)',
-  count(appJs, '<th class="col-opt">') === 4);
-check('courier th hidden in dashboard + orders + finance',
-  count(appJs, `<th class="col-opt">\${t('couriers')}</th>`) === 3);
-check('customer th hidden in orders only',
-  count(appJs, `<th class="col-opt">\${t('customer')}</th>`) === 1);
+// 5. app.js — .col-opt placement: exactly the low-priority columns.
+// REDESIGN 22 Dec 2026: the dashboard table and the orders table are GONE
+// by design — dashboard variant 2 renders recent orders as rows (mockup
+// .orow) and orders variant 5 renders list + detail cards, not a table.
+// The only remaining .table-scroll table with a col-opt column is the
+// finance settlements register (courier). Counts updated accordingly;
+// the hide/reflow rules above still guard every remaining table.
+check('col-opt th total = 1 (finance courier only)',
+  count(appJs, '<th class="col-opt">') === 1);
+check('courier th hidden in finance only',
+  count(appJs, `<th class="col-opt">\${t('couriers')}</th>`) === 1);
+check('customer th hidden nowhere (orders table removed by redesign)',
+  count(appJs, `<th class="col-opt">\${t('customer')}</th>`) === 0);
 check('plain courier th left = 2 (rewards tables only)',
   count(appJs, `<th>\${t('couriers')}</th>`) === 2);
 check('plain customer th left = 0',
   count(appJs, `<th>\${t('customer')}</th>`) === 0);
-check('kept th untouched: orderNum ×4 (incl. merchant wallet)',
-  count(appJs, `<th>\${t('orderNum')}</th>`) === 4);
-check('kept th untouched: status ×3',
-  count(appJs, `<th>\${t('status')}</th>`) === 3);
-check('kept th untouched: amount ×3',
-  count(appJs, `<th>\${t('amount')}</th>`) === 3);
+check('kept th untouched: orderNum ×2 (settlements + merchant wallet)',
+  count(appJs, `<th>\${t('orderNum')}</th>`) === 2);
+check('kept th untouched: status ×1 (settlements)',
+  count(appJs, `<th>\${t('status')}</th>`) === 1);
+check('kept th untouched: amount ×2 (rewards items + ops log)',
+  count(appJs, `<th>\${t('amount')}</th>`) === 2);
 check('kept th untouched: total ×3',
   count(appJs, `<th>\${t('total')}</th>`) === 3);
 check('kept th untouched: shops ×2',
   count(appJs, `<th>\${t('shops')}</th>`) === 2);
-check('col-opt td total = 4 (dashboard courier, orders customer+courier, finance courier)',
-  count(appJs, 'class="col-opt" data-label=') === 4);
+check('col-opt td total = 1 (finance courier only)',
+  count(appJs, 'class="col-opt" data-label=') === 1);
 
 // 6. app.js — data-label coverage: every td in a .table-scroll table has
-// one (37), except the single colspan empty-state td (§5.10) and the
+// one (26 now: rewards 4+4, finance breakdown 4, settlements 10, ops log
+// 4), except the single colspan empty-state td (§5.10) and the
 // out-of-scope merchant-wallet table (4 tds, no .table-scroll wrapper).
-check('data-label count = 37 (all table-scroll tds)',
-  count(appJs, 'data-label="') === 37);
-check('no rows added or removed: <td count unchanged at 42',
-  count(appJs, '<td') === 42);
+// Was 37 / 42 tds before the redesign removed the dashboard + orders
+// tables (22 Dec 2026, variants 2 and 5).
+check('data-label count = 26 (all table-scroll tds)',
+  count(appJs, 'data-label="') === 26);
+check('no rows added or removed: <td count unchanged at 31',
+  count(appJs, '<td') === 31);
 
 // 7. Width budget — kept columns fit at 886px with ≥40px slack, both
 // languages, using the measured baselines from the header comment.
@@ -142,8 +151,8 @@ for (const [table, lang, base, hidden, keptCols] of BUDGET) {
 //    Updated per the PR #19 precedent: only the assertion this program
 //    supersedes changes.
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-google-signin') &&
-  html.includes('/app.js?v=20261222-google-signin') &&
+  html.includes('/style.css?v=20261222-admin-redesign') &&
+  html.includes('/app.js?v=20261222-admin-redesign') &&
   !html.includes('20261222-notes30'));
 check('test script still runs table-slice-fix',
   pkg.scripts.test.includes('node test/table-slice-fix.mjs'));
