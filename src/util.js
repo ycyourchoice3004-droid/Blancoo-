@@ -38,6 +38,14 @@ export const config = {
   // skipped (logged) — email + in-app notifications still fire.
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramAdminChatId: process.env.TELEGRAM_ADMIN_CHAT_ID || '',
+  // Google sign-in (idea #32, 22 Dec 2026): OAuth client ID + secret for
+  // the Web-application client whose authorized redirect URI is
+  // <baseUrl>/api/auth/google/callback. When either is unset, Google
+  // sign-in is disabled (GET /api/auth/google/enabled → false) and the
+  // login screens show no Google button. The secret never leaves the
+  // server and is never printed anywhere.
+  googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+  googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
 };
 
 // ---- password hashing: scrypt (Node built-in, stronger than SHA-256 x N) ----

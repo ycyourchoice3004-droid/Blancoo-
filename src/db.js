@@ -204,6 +204,31 @@ CREATE TABLE IF NOT EXISTS twofa_codes (
   created_at INTEGER NOT NULL
 );
 
+-- Google sign-in (idea #32, 22 Dec 2026): OAuth2 code flow state +
+-- one-time login codes. Both single-use, short-lived, stored only as
+-- hashes (like twofa_codes / email_verifications). The state row also
+-- records which app started the flow, so the callback can only ever
+-- redirect back to one of the three allowlisted Blancoo apps.
+CREATE TABLE IF NOT EXISTS google_oauth_states (
+  id TEXT PRIMARY KEY,
+  state_hash TEXT NOT NULL,
+  app TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_google_states_hash ON google_oauth_states(state_hash);
+
+CREATE TABLE IF NOT EXISTS google_login_codes (
+  id TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  expires_at INTEGER NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_google_codes_hash ON google_login_codes(code_hash);
+
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,

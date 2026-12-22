@@ -7,10 +7,28 @@ import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, hash
 import { audit, nextOrderNumber, applyAutoKeepFee } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
+import { googleEnabled, googleAuthUrl, exchangeGoogleCode, verifyGoogleIdToken } from './google-auth.js';
 import { notifyTelegram } from './telegram.js';
 import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, verifySnapshotChecksum, sha256File } from './backup.js';
 
 const SESSION_DAYS = 7;
+const GOOGLE_STATE_MS = 10 * 60 * 1000; // OAuth state: single-use, 10 min
+const GOOGLE_CODE_MS = 5 * 60 * 1000; // one-time login code: single-use, 5 min
+// Google sign-in return URLs (idea #32). The ONLY URLs the Google
+// callback ever redirects to — the app comes from the allowlisted state
+// row, never from a request parameter, so no open-redirect is possible.
+const GOOGLE_APPS = {
+  merchant: 'https://blancoo-merchant.pages.dev/',
+  courier: 'https://blancoo-courier.pages.dev/',
+  admin: 'https://blancoo.xyz/',
+};
+function googleRedirect(res, app, params) {
+  const base = GOOGLE_APPS[app] || GOOGLE_APPS.admin;
+  const u = new URL(base);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  res.writeHead(302, { Location: u.toString() });
+  res.end();
+}
 // 21 Dec 2026 (note #19): AI support chatbot — RULE-BASED ONLY.
 // Every reply below comes from Blancoo's REAL rules only: the order-flow
 // stages (accept → arrived_shop → picked_up → arrived_customer → photo
@@ -794,6 +812,91 @@ export async function handleApi(db, req, res, url) {
       const { title, body } = codeMail('2fa', code, 30);
       await sendMail(user.email, title, body);
       return json(res, 200, { ok: true, twofaId: newId });
+    }
+
+    // ---- Google sign-in (idea #32, 22 Dec 2026) ----
+    // Server-side OAuth2 code flow: the browser goes to Google, Google
+    // sends the code back HERE, the server exchanges it and verifies the
+    // id_token signature against Google's JWKS (see src/google-auth.js).
+    // The client secret never leaves the server. Google sign-in NEVER
+    // creates an account: the Google email must already belong to an
+    // approved Blancoo account. Email+password login stays untouched.
+    // Admin 2FA still applies — Google does not skip it: an admin with
+    // 2FA on gets a 2FA code exactly like a password login, and the
+    // existing POST /api/login/2fa completes the login.
+    if (p === '/api/auth/google/enabled' && req.method === 'GET') {
+      return json(res, 200, { ok: true, enabled: googleEnabled() });
+    }
+    if (p === '/api/auth/google/start' && req.method === 'GET') {
+      if (!googleEnabled()) return err(res, 503, 'GOOGLE_NOT_CONFIGURED', 'Google sign-in is not configured yet');
+      if (sourceBlocked(db, source)) return err(res, 429, 'SOURCE_BLOCKED', 'Too many attempts from this network. Try again in 15 minutes.');
+      const appName = q.app || '';
+      // Allowlist only: any other value is refused, never redirected to.
+      // The callback can only ever send the user back to one of these
+      // three Blancoo apps (the app is stored with the state row).
+      if (!GOOGLE_APPS[appName]) return err(res, 400, 'INVALID_APP', 'Unknown app');
+      const state = randomBytes(32).toString('hex');
+      db.prepare('INSERT INTO google_oauth_states (id, state_hash, app, expires_at, created_at) VALUES (?,?,?,?,?)')
+        .run(randomId('gs_'), tokenHash(state), appName, Date.now() + GOOGLE_STATE_MS, Date.now());
+      res.writeHead(302, { Location: googleAuthUrl(state) });
+      return res.end();
+    }
+    if (p === '/api/auth/google/callback' && req.method === 'GET') {
+      if (!googleEnabled()) return err(res, 503, 'GOOGLE_NOT_CONFIGURED', 'Google sign-in is not configured yet');
+      const state = String(q.state || '');
+      const row = state ? db.prepare('SELECT * FROM google_oauth_states WHERE state_hash=? AND used=0').get(tokenHash(state)) : null;
+      // No usable state row: the app is unknown (Google returns only
+      // code+state), so fall back to the admin app — a fixed allowlisted
+      // URL, never anything from the request.
+      if (!row || row.expires_at < Date.now()) {
+        if (row) db.prepare('UPDATE google_oauth_states SET used=1 WHERE id=?').run(row.id);
+        recordSecurityEvent(db, source, 'google_auth_fail', 'callback:bad_state');
+        return googleRedirect(res, 'admin', { google_error: 'invalid_state' });
+      }
+      db.prepare('UPDATE google_oauth_states SET used=1 WHERE id=?').run(row.id);
+      let email;
+      try {
+        const idToken = await exchangeGoogleCode(String(q.code || ''));
+        email = await verifyGoogleIdToken(idToken);
+      } catch (e) {
+        recordSecurityEvent(db, source, 'google_auth_fail', 'callback:google_failed');
+        return googleRedirect(res, row.app, { google_error: 'google_failed' });
+      }
+      const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
+      if (!user) return googleRedirect(res, row.app, { google_error: 'no_account' });
+      if (user.status !== 'active') return googleRedirect(res, row.app, { google_error: 'not_active' });
+      if (user.must_reset_password) return googleRedirect(res, row.app, { google_error: 'reset_required' });
+      if (user.role === 'admin' && user.twofa_enabled) {
+        // EXACTLY like /api/login: mint a login-purpose 2FA code (30
+        // min, single-use, max 5 attempts) and email it. The existing
+        // POST /api/login/2fa completes the login — no session yet.
+        const code = makeCode();
+        const rowId = randomId('t_');
+        db.prepare('UPDATE twofa_codes SET used=1 WHERE user_id=? AND used=0').run(user.id);
+        db.prepare('INSERT INTO twofa_codes (id, user_id, code_hash, expires_at, purpose, created_at) VALUES (?,?,?,?,?,?)')
+          .run(rowId, user.id, hashCode(code), Date.now() + 30 * 60 * 1000, 'login', Date.now());
+        const { title, body } = codeMail('2fa', code, 30);
+        await sendMail(user.email, title, body);
+        audit(db, user.id, 'google_login_2fa', user.email);
+        return googleRedirect(res, row.app, { twofaId: rowId });
+      }
+      const loginCode = randomBytes(32).toString('hex');
+      db.prepare('INSERT INTO google_login_codes (id, code_hash, user_id, expires_at, created_at) VALUES (?,?,?,?,?)')
+        .run(randomId('gc_'), tokenHash(loginCode), user.id, Date.now() + GOOGLE_CODE_MS, Date.now());
+      return googleRedirect(res, row.app, { google_code: loginCode });
+    }
+    if (p === '/api/auth/google/complete' && req.method === 'POST') {
+      const b = await readBody(req);
+      const code = String(b.code || '');
+      const row = code ? db.prepare('SELECT * FROM google_login_codes WHERE code_hash=? AND used=0').get(tokenHash(code)) : null;
+      if (!row || row.expires_at < Date.now()) {
+        recordSecurityEvent(db, source, 'google_auth_fail', 'complete:bad_code');
+        return err(res, 401, 'CODE_EXPIRED', 'The Google sign-in code expired or is invalid. Try again.');
+      }
+      db.prepare('UPDATE google_login_codes SET used=1 WHERE id=?').run(row.id);
+      const user = db.prepare('SELECT * FROM users WHERE id=?').get(row.user_id);
+      if (!user || user.status !== 'active' || user.must_reset_password) return err(res, 403, 'ACCOUNT_NOT_ACTIVE', 'Your account is not active');
+      return finishLogin(db, res, user, 'google');
     }
 
     // ---- password reset ----
@@ -2378,11 +2481,13 @@ export async function handleApi(db, req, res, url) {
   }
 }
 
-function finishLogin(db, res, user) {
+function finishLogin(db, res, user, via = '') {
   const token = makeToken();
   db.prepare('INSERT INTO sessions (id, token_hash, user_id, expires_at, created_at, rotated_at) VALUES (?,?,?,?,?,?)')
     .run(randomId('se_'), tokenHash(token), user.id, Date.now() + SESSION_DAYS * 86400 * 1000, Date.now(), Date.now());
   setSessionCookie(res, token);
-  audit(db, user.id, 'login', user.email);
+  // via='google' records a Google sign-in in the audit trail (same
+  // session cookie, same response shape as a password login).
+  audit(db, user.id, 'login', user.email, via === 'google' ? 'google' : '');
   return json(res, 200, { ok: true, user: { id: user.id, role: user.role, email: user.email, name: user.name } });
 }

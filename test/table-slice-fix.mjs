@@ -142,9 +142,9 @@ for (const [table, lang, base, hidden, keptCols] of BUDGET) {
 //    Updated per the PR #19 precedent: only the assertion this program
 //    supersedes changes.
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-notes30') &&
-  html.includes('/app.js?v=20261222-notes30') &&
-  !html.includes('20261222-notes24-29'));
+  html.includes('/style.css?v=20261222-google-signin') &&
+  html.includes('/app.js?v=20261222-google-signin') &&
+  !html.includes('20261222-notes30'));
 check('test script still runs table-slice-fix',
   pkg.scripts.test.includes('node test/table-slice-fix.mjs'));
 
