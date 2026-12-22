@@ -108,7 +108,7 @@ check('cache buster bumped on both refs, old value gone',
   html.includes('/app.js?v=20261222-admin-redesign') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
-  pkg.scripts.test.endsWith(' && node test/admin-redesign-22dec.mjs'));
+  pkg.scripts.test.endsWith(' && node test/privacy-page.mjs')); // UPDATED 22 Dec 2026 (privacy page): the test script now ends with privacy-page.mjs, after admin-redesign-22dec.mjs (PR #29).
 
 // ---- live end-to-end check (throwaway DB, port 3469) ----
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-30-admin-'));
