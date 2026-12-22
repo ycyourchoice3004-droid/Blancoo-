@@ -19,7 +19,9 @@ for (const d of [config.uploadDir, config.backupDir]) fs.mkdirSync(path.isAbsolu
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
 
 function serveStatic(req, res, pathname) {
-  let file = pathname === '/' ? 'index.html' : pathname.slice(1);
+  // PRIVACY (22 Dec 2026): /privacy serves the static privacy policy page
+  // (public/privacy.html — Arabic + French). Explicit route, no SPA fallback.
+  let file = pathname === '/' ? 'index.html' : pathname === '/privacy' ? 'privacy.html' : pathname.slice(1);
   file = path.normalize(file).replace(/^(\.\.[/\\])+/, '');
   const full = path.join(PUBLIC, file);
   if (!full.startsWith(PUBLIC) || !fs.existsSync(full) || !fs.statSync(full).isFile()) {
