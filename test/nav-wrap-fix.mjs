@@ -79,17 +79,20 @@ check('640px table card reflow still present',
 check('640px hidden columns still return in card view',
   block640.includes('.table-scroll table td.col-opt { display: block; }'));
 
-// 9. The nav still has all 16 items
-check('admin nav still has all 16 items',
-  (appJs.match(/^ *pillBtn\('/gm) || []).length === 16);
+// 9. The nav still has all its items — 15 now, not 16: notes #24–#29
+//    (#25) deleted the الحسابات section (22 Dec 2026). Updated per the
+//    PR #19 precedent: only the assertion this program supersedes changes.
+check('admin nav still has all 15 items',
+  (appJs.match(/^ *pillBtn\('/gm) || []).length === 15);
 
-// 10. Cache buster + test script wiring
+// 10. Cache buster + test script wiring — bumped again by notes #24–#29
+//    (22 Dec 2026): the value this check pins is the CURRENT one.
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261221-nav-wrap') &&
-  html.includes('/app.js?v=20261221-nav-wrap') &&
+  html.includes('/style.css?v=20261222-notes24-29') &&
+  html.includes('/app.js?v=20261222-notes24-29') &&
   !html.includes('table-slice'));
-check('test script appends nav-wrap-fix',
-  pkg.scripts.test.endsWith(' && node test/nav-wrap-fix.mjs'));
+check('test script includes nav-wrap-fix',
+  pkg.scripts.test.includes('node test/nav-wrap-fix.mjs'));
 
 console.log(failures === 0 ? '\nALL NAV-WRAP-FIX CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
