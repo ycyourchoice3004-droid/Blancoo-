@@ -7,7 +7,8 @@
 //     metrics, so the kept columns fit with room to spare.
 //   Tier 2 (≤640px): tables reflow to labelled stacked cards, so no
 //     column can ever be sliced at phone widths; hidden columns return.
-//   Nav: wraps at 641–900px (no scroll), scrolls again at ≤640px.
+//   Nav: wraps at 641–900px (no scroll); since the 22 Dec nav-wrap fix
+//     it keeps wrapping at ≤640px too (was: scrolled again at ≤640px).
 // Width numbers are MEASURED (21 Dec 2026 ~23:00 CET, Chrome 159
 // headless, live style.css md5 e7e24580…, replica rows from the real live
 // values #1009/#1005, real dtLtr strings, real shop/courier names):
@@ -71,11 +72,13 @@ for (const r of [
 const reflowIdx = css.indexOf('.table-scroll table td.col-opt { display: block; }');
 check('reflow override comes AFTER the hide rule', reflowIdx > hideIdx);
 
-// 4. Nav — wraps at ≤900px, scrolls again at ≤640px, old scroll rule gone
+// 4. Nav — wraps at ≤900px and keeps wrapping at ≤640px
+//     (nav-wrap fix 22 Dec 2026 supersedes the ≤640px scroll fallback),
+//     old scroll rule gone
 check('nav wraps at ≤900px',
   css.includes('.sidebar .nav { flex-direction: row; flex-wrap: wrap;'));
-check('nav scrolls again at ≤640px',
-  block640.includes('.sidebar .nav { flex-wrap: nowrap; overflow-x: auto;'));
+check('nav keeps wrapping at ≤640px (nav-wrap fix)',
+  block640.includes('.sidebar .nav { flex-wrap: wrap; overflow-x: visible; overflow-y: visible; }'));
 check('old nav scroll rule is gone',
   !css.includes('.sidebar .nav { flex-direction: row; overflow-x: auto;'));
 check('admin nav still has all 16 items',
@@ -133,11 +136,11 @@ for (const [table, lang, base, hidden, keptCols] of BUDGET) {
 
 // 8. Cache buster + test script wiring
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261221-table-slice') &&
-  html.includes('/app.js?v=20261221-table-slice') &&
-  !html.includes('admin-fixes2'));
-check('test script appends table-slice-fix',
-  pkg.scripts.test.endsWith(' && node test/table-slice-fix.mjs'));
+  html.includes('/style.css?v=20261221-nav-wrap') &&
+  html.includes('/app.js?v=20261221-nav-wrap') &&
+  !html.includes('table-slice'));
+check('test script still runs table-slice-fix',
+  pkg.scripts.test.includes('node test/table-slice-fix.mjs'));
 
 console.log(failures === 0 ? '\nALL TABLE-SLICE-FIX CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
