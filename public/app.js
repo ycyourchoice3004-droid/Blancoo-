@@ -594,11 +594,34 @@ function refreshTopNav() {
 // the role is known, and with false on the login screen.
 function setAdminChrome(on) {
   document.body.classList.toggle('admin-mode', on);
+  document.body.classList.remove('nav-open');
   const sb = $('#admin-sidebar');
   if (sb) sb.hidden = !on;
   const tn = $('#topnav');
   if (tn) tn.style.display = on ? 'none' : '';
 }
+// NAV DRAWER (22 Dec 2026): on phones (≤640px) the admin sidebar is a
+// slide-in drawer from the right, hidden by default behind the ☰ button
+// in the top bar (see style.css). Desktop keeps the fixed sidebar — the
+// button only shows at ≤640px in admin mode. Tapping outside (the
+// scrim), the ✕ in the drawer, a nav item, or Escape closes it. The nav
+// items themselves still navigate through the existing global
+// data-action delegate; this only closes the drawer after the tap.
+function setNavDrawer(open) {
+  document.body.classList.toggle('nav-open', open);
+}
+function wireNavDrawer() {
+  const btn = $('#nav-drawer-btn');
+  if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); setNavDrawer(!document.body.classList.contains('nav-open')); });
+  const scrim = $('#nav-scrim');
+  if (scrim) scrim.addEventListener('click', () => setNavDrawer(false));
+  const close = $('#nav-drawer-close');
+  if (close) close.addEventListener('click', () => setNavDrawer(false));
+  const nav = $('#sidebar-nav');
+  if (nav) nav.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.nav-item')) setNavDrawer(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setNavDrawer(false); });
+}
+wireNavDrawer();
 document.documentElement.lang = LANG;
 document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
 

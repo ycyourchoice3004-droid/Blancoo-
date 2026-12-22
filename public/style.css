@@ -361,10 +361,11 @@ body.login-page footer { display: none; }
      row is hidden; every cell becomes a labelled block (label from its
      data-label attribute, same i18n key as the column header, so it stays
      Arabic/French). Columns hidden at ≤900px (.col-opt) return here, so
-     nothing is lost on a phone. The nav keeps wrapping at this width
-     too, with tighter item sizing — at ~390px effective width one
-     scrolling row showed only 2–3 of 16 items (22 Dec 2026 check), so
-     the scroll fallback is gone; the nav takes 5 rows / ~197px there. */
+     nothing is lost on a phone. (NAV DRAWER, 22 Dec 2026: for the ADMIN
+     the nav below is now a slide-in drawer instead of the wrapping bar
+     — same 15 items, hidden behind the ☰ button until tapped; the
+     wrapping bar below stays for non-admin widths only. See the drawer
+     block at the end of this file.) */
   .sidebar .nav { flex-wrap: wrap; overflow-x: visible; overflow-y: visible; }
   .nav-item { padding: 8px 10px; font-size: 13px; gap: 6px; }
   .table-scroll { overflow-x: visible; }
@@ -585,3 +586,55 @@ body.login-page footer { display: none; }
 
 .map-cols.route-on .map-show-list { display: inline-flex; }
 .link-btn { background: none; border: none; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }
+
+/* ---------- NAV DRAWER (22 Dec 2026): the admin nav slides in from the
+   right on phones ---------- */
+/* The ☰ button, the ✕ inside the drawer and the scrim exist only for the
+   admin at phone width (≤640px). At every other width they stay hidden
+   and the sidebar keeps its current behaviour: fixed right column on
+   desktop, wrapping bar on top at 641–900px. */
+#nav-drawer-btn { display: none; }
+#nav-scrim { display: none; }
+.nav-drawer-close { display: none; }
+@media (max-width: 640px) {
+  /* At phone width the admin sidebar stops being the 5-row wrapping bar
+     on top (it crowded every page) and becomes a drawer: hidden
+     off-screen to the right by default, sliding in when the ☰ button in
+     the top bar is tapped. The content keeps the full width underneath.
+     Same 15 items, same order, same badges, same clean-white style —
+     only the placement changes. */
+  body.admin-mode #nav-drawer-btn { display: inline-flex; }
+  body.admin-mode .sidebar {
+    position: fixed; top: 0; bottom: 0; right: 0;
+    width: min(300px, 85vw); height: 100dvh;
+    z-index: 1200;
+    transform: translateX(102%);
+    transition: transform .25s ease;
+    padding: 14px 20px 20px;
+    box-shadow: -12px 0 32px rgba(15, 23, 42, .18);
+  }
+  body.admin-mode .sidebar .logo,
+  body.admin-mode .sidebar-user { display: flex; }
+  body.admin-mode .sidebar .nav {
+    flex-direction: column; flex-wrap: nowrap;
+    overflow-x: visible; overflow-y: auto; margin-top: 6px;
+  }
+  body.admin-mode .sidebar .nav-item {
+    width: 100%; white-space: normal;
+    padding: 12px 14px; font-size: 15px; gap: 12px;
+  }
+  body.admin-mode.nav-open .sidebar { transform: translateX(0); }
+  body.admin-mode.nav-open #nav-scrim { display: block; }
+  #nav-scrim {
+    position: fixed; inset: 0; z-index: 1100;
+    background: rgba(10, 16, 34, .45);
+  }
+  body.admin-mode .nav-drawer-close {
+    display: inline-flex; align-self: flex-end;
+    align-items: center; justify-content: center;
+    width: 36px; height: 36px; border: 0; border-radius: 10px;
+    background: transparent; color: var(--muted); font-size: 18px;
+    cursor: pointer; flex: none;
+  }
+  body.admin-mode .nav-drawer-close:hover { background: #f5f7fc; color: var(--ink); }
+}
