@@ -30,11 +30,11 @@ const jsNoComments = appJs.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g,
 
 // ---- 1. cache buster + test script wiring ----
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-nav-drawer') &&
-  html.includes('/app.js?v=20261222-nav-drawer') &&
+  html.includes('/style.css?v=20261222-list-drawer') &&
+  html.includes('/app.js?v=20261222-list-drawer') &&
   !html.includes('20261222-google-signin'));
 check('test script appends admin-redesign-22dec',
-  pkg.scripts.test.endsWith(' && node test/nav-drawer.mjs')); // UPDATED 22 Dec 2026 (nav drawer): the test script now ends with nav-drawer.mjs, after privacy-page.mjs.
+  pkg.scripts.test.endsWith(' && node test/list-drawer.mjs')); // UPDATED 22 Dec 2026 (nav drawer): the test script now ends with nav-drawer.mjs, after privacy-page.mjs.
 
 // ---- 2. shared frame: one nav, list right / details left ----
 check('shared nav still 15 items, no second nav',
@@ -298,11 +298,11 @@ try {
   await authed('admin');
 
   // 19. served bundle carries the redesign markers
-  const bundle = await (await fetch(BASE + '/app.js?v=20261222-nav-drawer')).text();
+  const bundle = await (await fetch(BASE + '/app.js?v=20261222-list-drawer')).text();
   for (const m of ['adminOrderSelect', 'deliveryPricePreview', 'notif-timeline', 'mapCourierPanelHTML', 'finConfirmPay', 'pricesSave', 'audit-day', 'healthy-check', 'renderSupportChat', 'ticketLabel1006']) {
     check(`served /app.js contains ${m}`, bundle.includes(m));
   }
-  const servedCss = await (await fetch(BASE + '/style.css?v=20261222-nav-drawer')).text();
+  const servedCss = await (await fetch(BASE + '/style.css?v=20261222-list-drawer')).text();
   for (const m of ['.metric-card', '.notif-timeline', '.map-cols', '.list-detail', '.supp-cols', '.fin-cols']) {
     check(`served /style.css contains ${m}`, servedCss.includes(m));
   }

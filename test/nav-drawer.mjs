@@ -106,11 +106,11 @@ check('drawer wired at startup',
 // 9. Cache buster + test script wiring — bumped by the drawer change
 //    (22 Dec 2026): the value this check pins is the CURRENT one.
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-nav-drawer') &&
-  html.includes('/app.js?v=20261222-nav-drawer') &&
+  html.includes('/style.css?v=20261222-list-drawer') &&
+  html.includes('/app.js?v=20261222-list-drawer') &&
   !html.includes('20261222-admin-redesign'));
 check('test script appends nav-drawer',
-  pkg.scripts.test.endsWith(' && node test/nav-drawer.mjs'));
+  pkg.scripts.test.endsWith(' && node test/list-drawer.mjs'));
 
 console.log(failures === 0 ? '\nALL NAV-DRAWER CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

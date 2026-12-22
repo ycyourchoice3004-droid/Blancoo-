@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blancoo — Oran</title>
 <!-- CACHE-BUSTING (20 Dec 2026, round 3 / features-1): bump ?v= on EVERY public/ front-end change, otherwise browsers reuse the cached JS/CSS for up to 1 hour after a deploy (server sends max-age=3600, no ETag). -->
-<link rel="stylesheet" href="/style.css?v=20261222-nav-drawer">
+<link rel="stylesheet" href="/style.css?v=20261222-list-drawer">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="/api/map-tiles.js"></script>
@@ -49,6 +49,11 @@
         <option value="fr">Français</option>
       </select>
       <button id="logout-btn" class="logout-btn" style="display:none">⏻</button>
+      <!-- LIST DRAWER (22 Dec 2026): opens the section's list drawer on
+           phones (≤640px); hidden everywhere else by CSS/JS. Label (the
+           list's name) is set by JS per section. Last in .tb-actions so
+           in RTL it sits at the far left of the top bar. -->
+      <button id="list-drawer-btn" class="list-drawer-btn" aria-label="القائمة" hidden>☰ <span id="list-drawer-label"></span></button>
     </div>
   </div>
   <nav class="tb-nav" id="topnav"></nav>
@@ -63,6 +68,6 @@
 <!-- ADMIN FEATURES-1: modal popup root (courier popup) — filled by openModal(), emptied by closeModal(). -->
 <div id="modal-root"></div>
 <!-- CACHE-BUSTING: same ?v= as the stylesheet above - bump on EVERY public/ front-end change. -->
-<script src="/app.js?v=20261222-nav-drawer"></script>
+<script src="/app.js?v=20261222-list-drawer"></script>
 </body>
 </html>

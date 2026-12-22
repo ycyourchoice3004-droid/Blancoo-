@@ -123,16 +123,16 @@ check('support composer + contact-row styles present',
 check('invite panel style present', css.includes('.invite-panel'));
 
 // 9. Cache buster + test script wiring — UPDATED 22 Dec 2026 (privacy
-//    page): the buster is still ?v=20261222-nav-drawer and the test
+//    page): the buster is still ?v=20261222-list-drawer and the test
 //    script now ends with privacy-page.mjs, after admin-redesign-22dec.mjs
 //    (PR #29). (PR #19 precedent: a stale assertion is updated only for
 //    the value this change supersedes).
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-nav-drawer') &&
-  html.includes('/app.js?v=20261222-nav-drawer') &&
+  html.includes('/style.css?v=20261222-list-drawer') &&
+  html.includes('/app.js?v=20261222-list-drawer') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
-  pkg.scripts.test.endsWith(' && node test/nav-drawer.mjs')); // UPDATED 22 Dec 2026 (nav drawer): the test script now ends with nav-drawer.mjs, after privacy-page.mjs.
+  pkg.scripts.test.endsWith(' && node test/list-drawer.mjs')); // UPDATED 22 Dec 2026 (nav drawer): the test script now ends with nav-drawer.mjs, after privacy-page.mjs.
 
 console.log(failures === 0 ? '\nALL NOTES-24-29-ADMIN CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
