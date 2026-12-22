@@ -223,16 +223,22 @@ try {
   check('#8 deleted order is gone from the courier app', r.status === 200 && !r.data.items.some(o => o.id === orderA));
   r = await req('shop', 'GET', '/api/orders');
   check('#8 deleted order is gone from the shop app', r.status === 200 && !r.data.items.some(o => o.id === orderA));
-  // an ACTIVE order cannot be deleted — it must be cancelled first
+  // 22 Dec 2026 (note #25) SUPERSEDES the old #8 rule below: an ACTIVE
+  // non-delivered order CAN now be deleted outright (no cancel first);
+  // only a DELIVERED order is refused. Order B is assigned (active), so
+  // the delete must succeed and the order must disappear everywhere.
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234603', customer_commune: 'Bir El Djir' });
   const orderB = r.data.id;
   await req('admin', 'POST', `/api/admin/orders/${orderB}/decide`, { approve: true });
   await req('courier1', 'POST', `/api/courier/orders/${orderB}/accept`);
-  r = await req('admin', 'POST', `/api/admin/orders/${orderB}/delete`, {});
-  check('#8 active order cannot be deleted (cancel first)', r.status === 400 && r.data.error === 'CANNOT_DELETE', JSON.stringify(r.data));
-  // scope=courier now lists order B but scope=shop lists both B and the rest
+  // scope=courier lists order B (and only courier orders) — checked
+  // BEFORE the delete, since the delete removes B from every scope.
   r = await req('admin', 'GET', '/api/admin/orders?scope=courier');
   check('#8 scope=courier only returns courier orders', r.status === 200 && r.data.items.length > 0 && r.data.items.every(o => o.courier_id), JSON.stringify(r.data.items.map(o => o.number)));
+  r = await req('admin', 'POST', `/api/admin/orders/${orderB}/delete`, {});
+  check('#25 active assigned order CAN be deleted (no cancel first)', r.status === 200, JSON.stringify(r.data));
+  r = await req('admin', 'GET', `/api/admin/orders/${orderB}`);
+  check('#25 deleted active order is gone (admin detail 404)', r.status === 404, JSON.stringify(r.data));
 
   // 5. #10 — deliver order C end to end, then check the money breakdown
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234604', customer_commune: 'Bir El Djir' });
@@ -250,8 +256,12 @@ try {
   check('#10 money: shop price = food, delivery price = fee, profit automatic at delivery',
     r.status === 200 && r.data.food_amount === 1200 && r.data.delivery_amount === deliveryC && r.data.total_amount === 1200 + deliveryC
     && r.data.kept_blancoo === deliveryC && r.data.settlement_status === 'unpaid', JSON.stringify(r.data));
+  // 22 Dec 2026 (note #25): order B is DELETED by the #25 edit above, so
+  // it cannot serve as the "pending order" here any more — a fresh
+  // pending order (never approved) plays that role instead.
+  const orderD = (await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234605', customer_commune: 'Bir El Djir' })).data.id;
   check('#10 money on a pending order has no settlement yet',
-    (await req('admin', 'GET', `/api/admin/orders/${orderB}/money`)).data.settlement_status === null);
+    (await req('admin', 'GET', `/api/admin/orders/${orderD}/money`)).data.settlement_status === null);
   // 21 Dec 2026 (#10 profit is AUTOMATIC): the fee is already kept at
   // delivery, so a manual keep_fee for the same fee must NOT double-count
   // — the OVERPAY guard rejects it, and the money card keeps showing it.
