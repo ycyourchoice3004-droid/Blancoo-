@@ -303,8 +303,9 @@ body.login-page footer { display: none; }
      a wrapping nav bar on top (logo + user card hidden); every section
      stays visible — no horizontal scrolling. Measured: 16 items =
      1,917px vs 858px available, so the old scroll strip is replaced by a
-     wrapped row (3 rows at 886px). At ≤640px it scrolls again — one row —
-     to save vertical space (see the 640 block). */
+     wrapped row (3 rows at 886px). At ≤640px it keeps wrapping with
+     tighter sizing (see the 640 block) — the checker's effective width
+     is ~390px, where one scrolling row showed only 2–3 of 16 items. */
   body.admin-mode .shell { display: block; }
   .sidebar { position: static; width: 100%; height: auto; padding: 10px 14px; border-inline-end: 0; border-bottom: 1px solid var(--line); }
   .sidebar .logo, .sidebar-user { display: none; }
@@ -358,10 +359,12 @@ body.login-page footer { display: none; }
      row is hidden; every cell becomes a labelled block (label from its
      data-label attribute, same i18n key as the column header, so it stays
      Arabic/French). Columns hidden at ≤900px (.col-opt) return here, so
-     nothing is lost on a phone. The nav goes back to one scrolling row
-     at this width: wrapping 16 items would take ~5 rows. */
-  .sidebar .nav { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
-  .nav-item { padding: 12px 14px; font-size: 15px; gap: 12px; }
+     nothing is lost on a phone. The nav keeps wrapping at this width
+     too, with tighter item sizing — at ~390px effective width one
+     scrolling row showed only 2–3 of 16 items (22 Dec 2026 check), so
+     the scroll fallback is gone; the nav takes 5 rows / ~197px there. */
+  .sidebar .nav { flex-wrap: wrap; overflow-x: visible; overflow-y: visible; }
+  .nav-item { padding: 8px 10px; font-size: 13px; gap: 6px; }
   .table-scroll { overflow-x: visible; }
   .table-scroll table, .table-scroll table tbody { display: block; }
   .table-scroll table tr:first-child { display: none; }
