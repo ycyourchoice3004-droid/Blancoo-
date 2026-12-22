@@ -978,8 +978,8 @@ async function adminHome() {
   <div class="panel">
     <div class="panel-title">${t('recentOrders')}</div>
     <div class="panel-sub">${t('recentOrdersSub')}</div>
-    ${recent.length ? `<div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('couriers')}</th><th>${t('status')}</th><th>${t('amount')}</th></tr>
-    ${recent.map(o => `<tr><td class="num"><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1">${esc(o.number)}</a></td><td>${esc(o.trade_name)}</td><td>${esc(o.courier_name || '—')}</td><td>${statusPill(o.status)}</td><td class="amount num">${fmt(o.total_amount)}</td></tr>`).join('')}</table></div>` : `<p class="muted">${t('noData')}</p>`}
+    ${recent.length ? `<div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th class="col-opt">${t('couriers')}</th><th>${t('status')}</th><th>${t('amount')}</th></tr>
+    ${recent.map(o => `<tr><td class="num" data-label="${t('orderNum')}"><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1">${esc(o.number)}</a></td><td data-label="${t('shop')}">${esc(o.trade_name)}</td><td class="col-opt" data-label="${t('couriers')}">${esc(o.courier_name || '—')}</td><td data-label="${t('status')}">${statusPill(o.status)}</td><td class="amount num" data-label="${t('amount')}">${fmt(o.total_amount)}</td></tr>`).join('')}</table></div>` : `<p class="muted">${t('noData')}</p>`}
   </div>
   <div class="bottom-row">
     <div class="panel" style="margin-top:0">
@@ -1062,13 +1062,13 @@ async function adminOrders() {
   </div>
   <div class="row" style="margin-top:10px"><input id="admin-order-search" placeholder="${t('searchPlaceholder')}" value="${esc(ADMIN_ORDERS.search)}" style="flex:1">
   <button class="btn small" ${act('adminOrderSearch')}>${t('search')}</button></div></div>
-  <div class="card"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th>${t('customer')}</th><th>${t('status')}</th><th>${t('couriers')}</th><th>${t('actions')}</th></tr>
-  ${items.map(o => `<tr><td><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted" dir="ltr">${dtLtr(o.created_at)}</span></td>
-  <td><b>${esc(o.trade_name)}</b><br><span class="muted">${esc(itemsText(o.items))}</span></td>
-  <td>${esc(o.customer_name || '—')}<br><span class="muted" dir="ltr">${esc(o.customer_phone || '')}</span> · ${esc(o.customer_commune || '')}</td>
-  <td>${pill(o.status)}<div class="cell-amounts"><b>${fmt(o.total_amount)}</b><span>${t('food')}: ${fmt(o.food_amount)}</span><span>${t('delivery')}: ${fmt(o.delivery_amount)}</span></div></td>
-  <td>${esc(o.courier_name || '—')}${o.courier_vehicle ? `<br><span class="muted">${esc(o.courier_vehicle)}</span>` : ''}</td>
-  <td>${o.status === 'pending_admin' ? `<button class="btn small" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost small" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
+  <div class="card"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shop')}</th><th class="col-opt">${t('customer')}</th><th>${t('status')}</th><th class="col-opt">${t('couriers')}</th><th>${t('actions')}</th></tr>
+  ${items.map(o => `<tr><td data-label="${t('orderNum')}"><a href="#" ${act('adminOrderDetail', o.id)} data-prevent="1"><b>${esc(o.number)}</b></a><br><span class="muted" dir="ltr">${dtLtr(o.created_at)}</span></td>
+  <td data-label="${t('shop')}"><b>${esc(o.trade_name)}</b><br><span class="muted">${esc(itemsText(o.items))}</span></td>
+  <td class="col-opt" data-label="${t('customer')}">${esc(o.customer_name || '—')}<br><span class="muted" dir="ltr">${esc(o.customer_phone || '')}</span> · ${esc(o.customer_commune || '')}</td>
+  <td data-label="${t('status')}">${pill(o.status)}<div class="cell-amounts"><b>${fmt(o.total_amount)}</b><span>${t('food')}: ${fmt(o.food_amount)}</span><span>${t('delivery')}: ${fmt(o.delivery_amount)}</span></div></td>
+  <td class="col-opt" data-label="${t('couriers')}">${esc(o.courier_name || '—')}${o.courier_vehicle ? `<br><span class="muted">${esc(o.courier_vehicle)}</span>` : ''}</td>
+  <td data-label="${t('actions')}">${o.status === 'pending_admin' ? `<button class="btn small" ${act('adminDecide', o.id, true)}>${t('approve')}</button> <button class="btn ghost small" ${act('adminDecide', o.id, false)}>${t('reject')}</button>` : ''}
   ${o.status === 'searching' ? `<button class="btn blue small" ${act('adminAssign', o.id)}>${t('autoAssign')}</button>` : ''}
   ${['pending_admin', 'rejected', 'cancelled'].includes(o.status) ? `<button class="btn ghost small" ${act('adminDeleteOrder', o.id)}>${t('deleteOrder')}</button>` : ''}
   <button class="btn ghost small" ${act('adminOrderDetail', o.id)}>${t('open')}</button></td></tr>`).join('')}</table></div>
@@ -1492,9 +1492,9 @@ async function adminRewards() {
   <div class="card stat"><b>${d.perCourier.length}</b><span>${t('couriers')}</span></div>
   <div class="card stat"><b>${d.total}</b><span>${t('rewards')}</span></div></div>
   <div class="card"><div class="table-scroll"><table><tr><th>${t('couriers')}</th><th>${t('referralRewards')}</th><th>${t('firstWeekReward')}</th><th>${t('total')}</th></tr>
-  ${d.perCourier.map(c => `<tr><td>${esc(c.courier_name)} · ${esc(c.courier_phone)}</td><td>${fmt(c.referral_amount)} (${c.referral_count})</td><td>${c.first_week_orders}/10 — ${c.first_week_reward ? fmt(c.first_week_reward) : '—'}</td><td>${fmt(c.total_amount)}</td></tr>`).join('')}</table></div></div>
+  ${d.perCourier.map(c => `<tr><td data-label="${t('couriers')}">${esc(c.courier_name)} · ${esc(c.courier_phone)}</td><td data-label="${t('referralRewards')}">${fmt(c.referral_amount)} (${c.referral_count})</td><td data-label="${t('firstWeekReward')}">${c.first_week_orders}/10 — ${c.first_week_reward ? fmt(c.first_week_reward) : '—'}</td><td data-label="${t('total')}">${fmt(c.total_amount)}</td></tr>`).join('')}</table></div></div>
   <div class="card"><div class="table-scroll"><table><tr><th>${t('couriers')}</th><th>${t('kind')}</th><th>${t('amount')}</th><th>${t('at')}</th></tr>
-  ${d.items.map(r => `<tr><td>${esc(r.courier_name)}</td><td>${esc(r.kind)}</td><td>${fmt(r.amount)}</td><td>${dt(r.at)}</td></tr>`).join('')}</table></div></div>`;
+  ${d.items.map(r => `<tr><td data-label="${t('couriers')}">${esc(r.courier_name)}</td><td data-label="${t('kind')}">${esc(r.kind)}</td><td data-label="${t('amount')}">${fmt(r.amount)}</td><td data-label="${t('at')}">${dt(r.at)}</td></tr>`).join('')}</table></div></div>`;
 }
 // ADMIN-PORT (j): pricing, READ-ONLY display — the price is a hardcoded
 // constant (55 DZD/km, min 250 DZD) and cannot be changed from this screen.
@@ -1525,7 +1525,7 @@ async function adminFinance() {
   </div>
   ${s.totals.remaining_to_shops > 0 ? `<div class="card banner"><b>${t('remainingToShops')}: ${fmt(s.totals.remaining_to_shops)}</b><p class="muted">${t('paidToShops')}: ${fmt(s.totals.paid_to_shops)} · ${t('food')}: ${fmt(s.totals.food_owed)}</p></div>` : ''}
   <div class="card"><div class="table-scroll"><table><tr><th>${t('shops')}</th><th>${t('food')}</th><th>${t('blancooFees')}</th><th>${t('orders')}</th></tr>
-  ${d.perShop.map(s => `<tr><td>${esc(s.trade_name)}</td><td>${fmt(s.food)}</td><td>${fmt(s.fees)}</td><td>${s.orders}</td></tr>`).join('')}</table></div></div>
+  ${d.perShop.map(s => `<tr><td data-label="${t('shops')}">${esc(s.trade_name)}</td><td data-label="${t('food')}">${fmt(s.food)}</td><td data-label="${t('blancooFees')}">${fmt(s.fees)}</td><td data-label="${t('orders')}">${s.orders}</td></tr>`).join('')}</table></div></div>
   <h2>${t('settlements')}</h2>
   <div class="grid c4">
     <div class="card stat"><b>${fmt(s.totals.food_owed)}</b><span>${t('food')} — ${t('shops')}</span></div>
@@ -1537,9 +1537,9 @@ async function adminFinance() {
     ${disc.missing_settlements.map(o => `<p>${t('missingSettlement')}: ${esc(o.number)}</p>`).join('')}
     ${disc.mismatched.map(o => `<p>${t('discrepancy')}: ${esc(o.number)}</p>`).join('')}</div>`
     : `<p class="muted">${t('noDiscrepancy')}</p>`}
-  <div class="card"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shops')}</th><th>${t('couriers')}</th><th>${t('food')}</th><th>${t('delivery')}</th><th>${t('total')}</th><th>${t('paidToShops')}</th><th>${t('remaining')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
-  ${s.items.map(x => `<tr><td><a href="#" ${act('adminSettlementDetail', x.id)} data-prevent="1">${esc(x.order_number)}</a></td><td>${esc(x.trade_name)}</td><td>${esc(x.courier_name || '—')}</td><td>${fmt(x.food_amount)}</td><td>${fmt(x.delivery_amount)}</td><td>${fmt(x.total_amount)}</td><td>${fmt(x.paid_to_shop)}</td><td>${fmt(x.food_amount - x.paid_to_shop)}</td><td>${pill(x.status)}</td>
-  <td>${x.status !== 'paid' ? `<div class="row"><input id="settle-amt-${x.id}" type="number" min="1" max="${x.food_amount - x.paid_to_shop}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn small" ${act('adminSettleRecord', x.id, 'pay_shop')}>${t('payShop')}</button></div>` : ''}
+  <div class="card"><div class="table-scroll"><table><tr><th>${t('orderNum')}</th><th>${t('shops')}</th><th class="col-opt">${t('couriers')}</th><th>${t('food')}</th><th>${t('delivery')}</th><th>${t('total')}</th><th>${t('paidToShops')}</th><th>${t('remaining')}</th><th>${t('status')}</th><th>${t('actions')}</th></tr>
+  ${s.items.map(x => `<tr><td data-label="${t('orderNum')}"><a href="#" ${act('adminSettlementDetail', x.id)} data-prevent="1">${esc(x.order_number)}</a></td><td data-label="${t('shops')}">${esc(x.trade_name)}</td><td class="col-opt" data-label="${t('couriers')}">${esc(x.courier_name || '—')}</td><td data-label="${t('food')}">${fmt(x.food_amount)}</td><td data-label="${t('delivery')}">${fmt(x.delivery_amount)}</td><td data-label="${t('total')}">${fmt(x.total_amount)}</td><td data-label="${t('paidToShops')}">${fmt(x.paid_to_shop)}</td><td data-label="${t('remaining')}">${fmt(x.food_amount - x.paid_to_shop)}</td><td data-label="${t('status')}">${pill(x.status)}</td>
+  <td data-label="${t('actions')}">${x.status !== 'paid' ? `<div class="row"><input id="settle-amt-${x.id}" type="number" min="1" max="${x.food_amount - x.paid_to_shop}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn small" ${act('adminSettleRecord', x.id, 'pay_shop')}>${t('payShop')}</button></div>` : ''}
   ${x.kept_blancoo < x.delivery_amount ? `<div class="row" style="margin-top:4px"><input id="settle-fee-${x.id}" type="number" min="1" max="${x.delivery_amount - x.kept_blancoo}" placeholder="${t('amount')}" style="max-width:110px"><button class="btn ghost small" ${act('adminSettleRecord', x.id, 'keep_fee')}>${t('keepFee')}</button></div>` : ''}
   <div class="row" style="margin-top:4px"><input id="settle-note-${x.id}" placeholder="${t('note')}" style="max-width:180px"></div></td></tr>`).join('')}</table></div></div>`;
 }
@@ -1579,7 +1579,7 @@ window.adminSettlementDetail = async (id) => {
   </dl></div>
   <h2>${t('settlementOps')}</h2>
   <div class="card"><div class="table-scroll"><table><tr><th>${t('at')}</th><th>${t('kind')}</th><th>${t('amount')}</th><th>${t('note')}</th></tr>
-  ${d.ops.map(o => `<tr><td>${dt(o.at)}</td><td>${esc(o.kind)}</td><td>${fmt(o.amount)}</td><td>${esc(o.note || '')}</td></tr>`).join('') || `<tr><td colspan="4">${t('noData')}</td></tr>`}</table></div></div>
+  ${d.ops.map(o => `<tr><td data-label="${t('at')}">${dt(o.at)}</td><td data-label="${t('kind')}">${esc(o.kind)}</td><td data-label="${t('amount')}">${fmt(o.amount)}</td><td data-label="${t('note')}">${esc(o.note || '')}</td></tr>`).join('') || `<tr><td colspan="4">${t('noData')}</td></tr>`}</table></div></div>
   <button class="btn ghost" ${act('go', 'finance')}>${t('back')}</button>`;
 };
 async function adminBackups() {

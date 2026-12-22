@@ -299,14 +299,17 @@ body.login-page footer { display: none; }
 
 @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, 1fr); } .metrics { grid-template-columns: repeat(2, 1fr); } .bottom-row { grid-template-columns: 1fr; } }
 @media (max-width: 900px) {
-  /* ADMIN RESTYLE: on a narrow screen the sidebar becomes a horizontal
-     scrollable nav bar on top (logo + user card hidden); every section
-     stays reachable. */
+  /* TABLE SLICE FIX (22 Dec 2026): on a narrow screen the sidebar becomes
+     a wrapping nav bar on top (logo + user card hidden); every section
+     stays visible — no horizontal scrolling. Measured: 16 items =
+     1,917px vs 858px available, so the old scroll strip is replaced by a
+     wrapped row (3 rows at 886px). At ≤640px it scrolls again — one row —
+     to save vertical space (see the 640 block). */
   body.admin-mode .shell { display: block; }
   .sidebar { position: static; width: 100%; height: auto; padding: 10px 14px; border-inline-end: 0; border-bottom: 1px solid var(--line); }
   .sidebar .logo, .sidebar-user { display: none; }
-  .sidebar .nav { flex-direction: row; overflow-x: auto; overflow-y: hidden; margin-top: 0; }
-  .nav-item { white-space: nowrap; width: auto; flex: none; }
+  .sidebar .nav { flex-direction: row; flex-wrap: wrap; overflow-x: visible; overflow-y: visible; margin-top: 0; }
+  .nav-item { white-space: nowrap; width: auto; flex: none; padding: 9px 11px; font-size: 13.5px; gap: 8px; }
   .metrics { grid-template-columns: 1fr 1fr; gap: 11px; }
   .metric .value { font-size: 26px; }
   .greeting { font-size: 22px; }
@@ -318,6 +321,22 @@ body.login-page footer { display: none; }
   .login-view { margin: -20px -14px -48px; }
   .map-full { margin-inline: -14px; }
   .search { display: none; }
+}
+/* TABLE SLICE FIX (22 Dec 2026): at ≤900px the admin tables sit exactly
+   at the edge of their cards (measured min-content: Orders 538, Finance
+   669, dashboard 366 vs 797px available; Finance in French 788 vs 797 —
+   9px of slack). Hide the two lowest-priority columns and tighten the
+   table metrics so the kept columns fit with room to spare. Kept visible:
+   رقم الطلب، المحل، الحالة (+amounts inside it)، المبلغ، إجراءات. Hidden
+   here — customer + courier in Orders, courier in dashboard + Finance —
+   are one tap away in the order detail. Below 640px these columns return:
+   the card reflow in the 640 block shows every field. */
+@media (max-width: 900px) {
+  .table-scroll table { font-size: .85rem; }
+  .table-scroll th, .table-scroll td { padding: 7px 6px; }
+  .table-scroll .pill { padding: 3px 9px; }
+  .table-scroll .btn.small { padding: 5px 9px; }
+  .table-scroll .col-opt { display: none; }
 }
 @media (max-width: 640px) {
   .kv { grid-template-columns: 1fr; }
@@ -333,6 +352,25 @@ body.login-page footer { display: none; }
   .login-card h1 { font-size: 19px; margin-top: 14px; }
   .login-center { padding: 70px 20px 22px; }
   .logout-btn span { display: none; }
+  /* TABLE SLICE FIX (22 Dec 2026): at phone widths no table can fit as a
+     table (measured: Orders needs 538px, Finance 669px, vs ~303px
+     available at 390px) — so the tables become stacked cards. The header
+     row is hidden; every cell becomes a labelled block (label from its
+     data-label attribute, same i18n key as the column header, so it stays
+     Arabic/French). Columns hidden at ≤900px (.col-opt) return here, so
+     nothing is lost on a phone. The nav goes back to one scrolling row
+     at this width: wrapping 16 items would take ~5 rows. */
+  .sidebar .nav { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
+  .nav-item { padding: 12px 14px; font-size: 15px; gap: 12px; }
+  .table-scroll { overflow-x: visible; }
+  .table-scroll table, .table-scroll table tbody { display: block; }
+  .table-scroll table tr:first-child { display: none; }
+  .table-scroll table tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line-2); }
+  .table-scroll table tr:last-child { border-bottom: none; }
+  .table-scroll table td { display: block; padding: 3px 0; border-bottom: none; }
+  .table-scroll table td.col-opt { display: block; }
+  .table-scroll table td::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 600; color: var(--muted); }
+  .table-scroll table td[colspan]::before { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
