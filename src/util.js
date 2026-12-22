@@ -219,7 +219,7 @@ export function inOran(lat, lng) {
 // distance always reproduces the charged fee exactly.
 export const PRICE_PER_KM = 55;
 export const MIN_DELIVERY = 250;
-export function deliveryPrice(distanceKm) {
+export function deliveryPrice(distanceKm, perKm = PRICE_PER_KM, minFee = MIN_DELIVERY) {
   const displayedKm = Math.round(distanceKm * 10) / 10;
-  return Math.max(MIN_DELIVERY, Math.round(displayedKm * PRICE_PER_KM));
+  return Math.max(minFee, Math.round(displayedKm * perKm));
 }

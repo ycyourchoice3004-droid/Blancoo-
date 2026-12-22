@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import { config, randomId, hashPassword } from './util.js';
 import { backfillSettlements } from './db.js';
 
-export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'tickets', 'ticket_messages', 'notifications', 'settlements', 'settlement_ops'];
+export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'tickets', 'ticket_messages', 'notifications', 'settlements', 'settlement_ops', 'delivery_prices'];
 
 // Tables restore clears even though they are NOT snapshotted: they reference
 // users (FK) and hold only ephemeral state (sessions / one-time codes / logs).
@@ -344,8 +344,8 @@ export function restoreSnapshot(db, snap) {
   // F1: 'rewards' is deleted just before 'couriers' (its only parent) and
   // inserted just after it. Without the delete, any pre-existing reward row
   // blocks DELETE FROM couriers with FOREIGN KEY constraint failed.
-  const DELETE_ORDER = ['notifications', 'ticket_messages', 'tickets', 'declines', 'settlement_ops', 'settlements', 'order_events', 'orders', 'courier_documents', 'rewards', 'couriers', 'shops', 'users'];
-  const INSERT_ORDER = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'settlements', 'settlement_ops', 'declines', 'tickets', 'ticket_messages', 'notifications'];
+  const DELETE_ORDER = ['notifications', 'ticket_messages', 'tickets', 'declines', 'settlement_ops', 'settlements', 'order_events', 'orders', 'courier_documents', 'rewards', 'couriers', 'shops', 'users', 'delivery_prices'];
+  const INSERT_ORDER = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'settlements', 'settlement_ops', 'declines', 'tickets', 'ticket_messages', 'notifications', 'delivery_prices'];
   const snapCounts = Object.fromEntries(Object.entries(snap.tables).map(([t, rows]) => [t, Array.isArray(rows) ? rows.length : 0]));
   logRestore(`${new Date().toISOString()} RESTORE_ATTEMPT snapshot_created_at=${snap.created_at || '?'} tables=${JSON.stringify(snapCounts)}`);
   db.exec('BEGIN');

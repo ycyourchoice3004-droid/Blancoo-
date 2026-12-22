@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES, ORAN_COMMUNE_DAIRA, esc } from './util.js';
-import { audit, nextOrderNumber, applyAutoKeepFee } from './db.js';
+import { audit, nextOrderNumber, applyAutoKeepFee, getDeliveryPrices, setDeliveryPrices } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
 import { googleEnabled, googleAuthUrl, exchangeGoogleCode, verifyGoogleIdToken } from './google-auth.js';
@@ -1238,7 +1238,11 @@ export async function handleApi(db, req, res, url) {
         const food = Math.round(Number(b.food_amount));
         if (!isNum(food) || food <= 0) return err(res, 400, 'INVALID_INPUT', 'Food price must be a positive number');
         const distance = haversineKm(shopRow.lat, shopRow.lng, b.customer_lat, b.customer_lng);
-        const delivery = deliveryPrice(distance); // server-side only — client prices are ignored
+        // 22 Dec 2026 (admin prices): new orders use the saved price;
+        // defaults (55 DZD/km, min 250 DZD) when nothing was ever saved.
+        // Existing orders keep the delivery_amount stored at creation.
+        const prices = getDeliveryPrices(db);
+        const delivery = deliveryPrice(distance, prices.per_km, prices.min_fee); // server-side only — client prices are ignored
         // 21 Dec 2026 (note #5): the shop GPS snapshot at order time. The
         // app may send pickup_lat/pickup_lng (its live GPS at the shop);
         // when present they must be numeric and inside Oran, else 400.
@@ -2271,8 +2275,34 @@ export async function handleApi(db, req, res, url) {
       // hardcoded constant (55 DZD/km, minimum 250 DZD — B18 recommends
       // keeping it that way); this endpoint only shows it, it cannot
       // change it. No pricing logic is touched anywhere.
+      // NOTE (22 Dec 2026, admin prices): the live price is now editable
+      // via GET/POST /api/admin/prices below. This display endpoint still
+      // shows the defaults — it was deliberately left untouched (no other
+      // behaviour changes in the prices PR); the admin UI reads /prices.
       if (p === '/api/admin/pricing' && req.method === 'GET') {
         return json(res, 200, { ok: true, per_km: PRICE_PER_KM, min_delivery: MIN_DELIVERY, currency: 'DZD', formula: 'max(min_delivery, round(round(distance_km, 1) * per_km))', editable: false });
+      }
+      // ---- ADMIN PRICES (22 Dec 2026): the delivery price the admin can
+      // edit. GET returns the current values (defaults 55/250 when nothing
+      // was ever saved). POST validates, saves, and audits old → new.
+      // New orders use the saved values; existing orders keep the price
+      // they were created with. Admin-only (the /api/admin/* gate above
+      // returns 403 for any other role, 401 unauthenticated).
+      if (p === '/api/admin/prices' && req.method === 'GET') {
+        const prices = getDeliveryPrices(db);
+        return json(res, 200, { ok: true, per_km: prices.per_km, min_fee: prices.min_fee });
+      }
+      if (p === '/api/admin/prices' && req.method === 'POST') {
+        const b = await readBody(req);
+        const perKm = b.per_km, minFee = b.min_fee;
+        if (typeof perKm !== 'number' || !Number.isFinite(perKm) || perKm <= 0 || perKm > 1000
+          || typeof minFee !== 'number' || !Number.isFinite(minFee) || minFee < 0 || minFee > 10000) {
+          return err(res, 400, 'INVALID_PRICE', 'per_km must be a number greater than 0 (max 1000) and min_fee a number of 0 or more (max 10000)');
+        }
+        const old = getDeliveryPrices(db);
+        setDeliveryPrices(db, perKm, minFee);
+        audit(db, me.id, 'admin_price_change', 'delivery prices', `per_km ${old.per_km} → ${perKm}, min_fee ${old.min_fee} → ${minFee}`);
+        return json(res, 200, { ok: true, per_km: perKm, min_fee: minFee });
       }
       if (p === '/api/admin/alerts' && req.method === 'GET') {
         const tickets = db.prepare("SELECT * FROM tickets WHERE status='open' ORDER BY created_at DESC LIMIT 20").all();
