@@ -137,14 +137,14 @@ for (const [table, lang, base, hidden, keptCols] of BUDGET) {
     kept < AVAILABLE_886 - 40, `kept=${kept}`);
 }
 
-// 8. Cache buster + test script wiring — bumped again by notes #24–#29
-//    (22 Dec 2026): the value this check pins is the CURRENT one.
+// 8. Cache buster + test script wiring — bumped again by note #30
+//    admin (22 Dec 2026): the value this check pins is the CURRENT one.
 //    Updated per the PR #19 precedent: only the assertion this program
 //    supersedes changes.
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-notes24-29') &&
-  html.includes('/app.js?v=20261222-notes24-29') &&
-  !html.includes('table-slice'));
+  html.includes('/style.css?v=20261222-notes30') &&
+  html.includes('/app.js?v=20261222-notes30') &&
+  !html.includes('20261222-notes24-29'));
 check('test script still runs table-slice-fix',
   pkg.scripts.test.includes('node test/table-slice-fix.mjs'));
 

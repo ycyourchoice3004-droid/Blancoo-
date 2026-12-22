@@ -106,6 +106,9 @@ const T = {
     confirmArrivedShop: 'تأكيد الوصول إلى المحل',
     confirmPickedUp: 'تأكيد استلام الطلب',
     confirmArrivedCustomer: 'تأكيد الوصول إلى الزبون',
+    // NOTE #30 (22 Dec 2026) — admin confirms delivery ONLY when the
+    // courier took no photo (emergency fallback, arrived_customer only).
+    confirmDeliveryNoPhoto: 'تأكيد التسليم (لا توجد صورة)',
     messageTo: 'مراسلة مندوب أو محل',
     chooseContact: 'اختر مندوباً أو محلاً',
     searchContacts: 'بحث بالاسم أو الهاتف…',
@@ -251,6 +254,9 @@ const T = {
     confirmArrivedShop: 'Confirmer l’arrivée à la boutique',
     confirmPickedUp: 'Confirmer la récupération',
     confirmArrivedCustomer: 'Confirmer l’arrivée chez le client',
+    // NOTE #30 (22 Dec 2026) — admin confirms delivery ONLY when the
+    // courier took no photo (emergency fallback, arrived_customer only).
+    confirmDeliveryNoPhoto: 'Confirmer la livraison (sans photo)',
     messageTo: 'Écrire à un livreur ou une boutique',
     chooseContact: 'Choisir un livreur ou une boutique',
     searchContacts: 'Rechercher par nom ou téléphone…',
@@ -1212,8 +1218,11 @@ window.adminDeleteOrder = async (id) => {
 // picked (detail view) or nearest online (list) courier AND accept for
 // them; assigned → confirm the acceptance. arrived-shop / picked-up /
 // arrived-customer confirm that stage on the courier's behalf (no GPS
-// required for admin actions). There is NO admin mark-delivered —
-// delivery stays photo-proof-only by the courier. Delete is guarded:
+// required for admin actions). NOTE #30 (22 Dec 2026) — the ONE emergency
+// exception to "no admin mark-delivered": admin confirm-delivery exists
+// ONLY at arrived_customer when NO delivery photo was taken (the courier
+// did not photograph the order at the customer); normal delivery stays
+// photo-proof-only by the courier. Delete is guarded:
 // every stage except delivered.
 const ADMIN_DELETABLE = ['pending_admin', 'searching', 'assigned', 'arrived_shop', 'picked_up', 'arrived_customer', 'cancelled', 'rejected'];
 const adminStageButtons = (o, small) => {
@@ -1223,6 +1232,11 @@ const adminStageButtons = (o, small) => {
   if (o.status === 'assigned') h += `<button class="${cls}" ${act('adminAcceptForCourier', o.id)}>${t('acceptForCourier')}</button> <button class="${cls}" ${act('adminArrivedShop', o.id)}>${t('confirmArrivedShop')}</button> `;
   if (o.status === 'arrived_shop') h += `<button class="${cls}" ${act('adminPickedUp', o.id)}>${t('confirmPickedUp')}</button> `;
   if (o.status === 'picked_up') h += `<button class="${cls}" ${act('adminArrivedCustomer', o.id)}>${t('confirmArrivedCustomer')}</button> `;
+  // NOTE #30 (22 Dec 2026): admin confirm-delivery — ONLY at
+  // arrived_customer AND only when no delivery photo exists (the courier
+  // did not photograph the order). The server enforces the same gate
+  // (400 WRONG_STAGE / 400 PHOTO_EXISTS); this hides the button otherwise.
+  if (o.status === 'arrived_customer' && !o.delivery_photo_url) h += `<button class="${cls}" ${act('adminConfirmDelivery', o.id)}>${t('confirmDeliveryNoPhoto')}</button> `;
   return h;
 };
 const adminRefreshOrders = (id) => { if ($('#admin-order-search')) adminOrders(); else adminOrderDetail(id); };
@@ -1234,6 +1248,11 @@ window.adminAcceptForCourier = async (id) => {
 window.adminArrivedShop = async (id) => { try { await api(`/api/admin/orders/${id}/arrived-shop`, 'POST'); adminRefreshOrders(id); } catch (e) { alert(e.message); } };
 window.adminPickedUp = async (id) => { try { await api(`/api/admin/orders/${id}/picked-up`, 'POST'); adminRefreshOrders(id); } catch (e) { alert(e.message); } };
 window.adminArrivedCustomer = async (id) => { try { await api(`/api/admin/orders/${id}/arrived-customer`, 'POST'); adminRefreshOrders(id); } catch (e) { alert(e.message); } };
+// NOTE #30 (22 Dec 2026): admin confirm-delivery — the emergency fallback
+// when the courier took NO photo at the customer. The button only renders
+// at arrived_customer with no delivery photo; the server re-checks the
+// same gate (400 WRONG_STAGE / 400 PHOTO_EXISTS).
+window.adminConfirmDelivery = async (id) => { try { await api(`/api/admin/orders/${id}/confirm-delivery`, 'POST'); adminRefreshOrders(id); } catch (e) { alert(e.message); } };
 window.adminOrderSearch = () => { ADMIN_ORDERS.search = $('#admin-order-search').value.trim(); ADMIN_ORDERS.page = 1; adminOrders(); };
 window.adminOrderPage = (p) => { ADMIN_ORDERS.page = Math.max(1, p); adminOrders(); };
 // ADMIN-PORT (a): order-detail view — full order, timeline, amounts,
@@ -1852,7 +1871,7 @@ const ACTIONS = {
   doRestore, adminSettleRecord, adminSettlementDetail, toggleMore,
   rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull, mapCloseViewRoute,
   adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke, mapShowList,
-  adminAcceptForCourier, adminArrivedShop, adminPickedUp, adminArrivedCustomer, supportSendNew,
+  adminAcceptForCourier, adminArrivedShop, adminPickedUp, adminArrivedCustomer, adminConfirmDelivery, supportSendNew,
 };
 function handleActionClick(e) {
   const el = e.target && e.target.closest ? e.target.closest('[data-action]') : null;

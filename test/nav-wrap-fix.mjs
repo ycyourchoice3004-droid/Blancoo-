@@ -85,12 +85,12 @@ check('640px hidden columns still return in card view',
 check('admin nav still has all 15 items',
   (appJs.match(/^ *pillBtn\('/gm) || []).length === 15);
 
-// 10. Cache buster + test script wiring — bumped again by notes #24–#29
-//    (22 Dec 2026): the value this check pins is the CURRENT one.
+// 10. Cache buster + test script wiring — bumped again by note #30
+//    admin (22 Dec 2026): the value this check pins is the CURRENT one.
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-notes24-29') &&
-  html.includes('/app.js?v=20261222-notes24-29') &&
-  !html.includes('table-slice'));
+  html.includes('/style.css?v=20261222-notes30') &&
+  html.includes('/app.js?v=20261222-notes30') &&
+  !html.includes('20261222-notes24-29'));
 check('test script includes nav-wrap-fix',
   pkg.scripts.test.includes('node test/nav-wrap-fix.mjs'));
 
