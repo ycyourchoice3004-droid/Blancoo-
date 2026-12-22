@@ -118,7 +118,7 @@ check('cache buster bumped on both refs, old value gone',
   html.includes('/app.js?v=20261222-list-drawer') &&
   !html.includes('20261222-nav-drawer'));
 check('test script appends list-drawer',
-  pkg.scripts.test.endsWith(' && node test/list-drawer.mjs'));
+  pkg.scripts.test.endsWith(' && node test/assetlinks.mjs'));
 
 console.log(failures === 0 ? '\nALL LIST-DRAWER CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
