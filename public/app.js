@@ -11,6 +11,9 @@ const T = {
   ar: {
     login: 'تسجيل الدخول', email: 'البريد الإلكتروني', password: 'كلمة السر', name: 'الاسم الكامل',
     phone: 'رقم الهاتف', register: 'إنشاء حساب', forgot: 'نسيت كلمة السر؟', logout: 'تسجيل الخروج',
+    // GOOGLE SIGN-IN (idea #32, 22 Dec 2026)
+    googleSignIn: 'الدخول عبر Google', googleNoAccount: 'لا يوجد حساب بهذا البريد الإلكتروني في Blancoo — أنشئ حساباً أولاً',
+    googleFailed: 'تعذّر الدخول عبر Google — أعد المحاولة',
     merchant: 'محل', courier: 'مندوب', admin: 'الإدارة',
     home: 'الرئيسية', orders: 'الطلبات', newOrder: 'طلب جديد', wallet: 'المحفظة', customers: 'الزبائن',
     notifications: 'الإشعارات', support: 'الدعم', account: 'حسابي', map: 'الخريطة', shops: 'المحلات',
@@ -159,6 +162,9 @@ const T = {
   fr: {
     login: 'Connexion', email: 'E-mail', password: 'Mot de passe', name: 'Nom complet',
     phone: 'Téléphone', register: 'Créer un compte', forgot: 'Mot de passe oublié ?', logout: 'Déconnexion',
+    // GOOGLE SIGN-IN (idea #32, 22 Dec 2026)
+    googleSignIn: 'Se connecter avec Google', googleNoAccount: 'Aucun compte Blancoo avec cet e-mail Google — créez d’abord un compte',
+    googleFailed: 'La connexion Google a échoué — réessayez',
     merchant: 'Boutique', courier: 'Livreur', admin: 'Administration',
     home: 'Accueil', orders: 'Commandes', newOrder: 'Nouvelle commande', wallet: 'Portefeuille', customers: 'Clients',
     notifications: 'Notifications', support: 'Support', account: 'Mon compte', map: 'Carte', shops: 'Boutiques',
@@ -522,8 +528,38 @@ function loginForm() {
       <button class="btn block" style="margin-top:14px">${t('login')}</button>
     </form>
     <p style="margin-top:10px"><a href="#" id="forgot-link">${t('forgot')}</a></p>
+    <div id="google-row" style="display:none;margin-top:14px">
+      <button type="button" class="btn ghost block" id="google-btn">${t('googleSignIn')}</button>
+    </div>
     <div id="twofa-box"></div>`;
   $('#forgot-link').onclick = (e) => { e.preventDefault(); resetForm(); };
+  // GOOGLE SIGN-IN (idea #32, 22 Dec 2026): the button is an ADDED row
+  // only — nothing else on the login screen moves or changes. It is
+  // shown only when the server says Google sign-in is configured, so
+  // there is never a fake button. The label follows the current language
+  // through t() (Arabic / French), never hard-coded.
+  api('/api/auth/google/enabled').then(d => { if (d.enabled) { const row = $('#google-row'); if (row) row.style.display = ''; } }).catch(() => {});
+  $('#google-btn').onclick = () => { location.href = '/api/auth/google/start?app=admin'; };
+  // Return from Google: ?google_code= completes the login,
+  // ?twofaId= opens the existing 2FA screen, ?google_error= shows a
+  // localized message. The query is stripped at once so a refresh never
+  // replays the code.
+  const qp = new URLSearchParams(location.search);
+  const gCode = qp.get('google_code');
+  const gErr = qp.get('google_error');
+  const gTwofa = qp.get('twofaId');
+  if (gCode || gErr || gTwofa) {
+    history.replaceState(null, '', location.pathname);
+    if (gCode) {
+      api('/api/auth/google/complete', 'POST', { code: gCode }).then(async () => { await loadMe(); render(); }).catch(e => showMsg('#auth-msg', e.message));
+    } else if (gTwofa) {
+      twofaForm(gTwofa);
+    } else if (gErr === 'no_account') {
+      showMsg('#auth-msg', t('googleNoAccount'));
+    } else {
+      showMsg('#auth-msg', t('googleFailed'));
+    }
+  }
   $('#f-login').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
