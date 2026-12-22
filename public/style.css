@@ -508,3 +508,80 @@ body.login-page footer { display: none; }
    as the other panels. */
 .money-card { border: 1px solid var(--line); border-inline-start: 4px solid var(--red); }
 .money-card h3 { margin-bottom: 10px; }
+
+/* ---- admin redesign 22 Dec 2026 (15 chosen layouts) ---- */
+/* Dashboard metric cards: coloured top border (variant 2) */
+.metric-card { border-top: 4px solid #e5e7eb; }
+.metric-red { border-top-color: #e11d48; }
+.metric-green { border-top-color: #16a34a; }
+.metric-amber { border-top-color: #f59e0b; }
+.metric-grey { border-top-color: #6b7280; }
+/* Two-column dashboard: recent orders (right) + side panels (left) */
+.dash-cols { display: flex; gap: 16px; align-items: flex-start; }
+.dash-main { flex: 1; min-width: 0; }
+.dash-side { width: 350px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px; }
+/* List + details two-column layouts (orders / shops / couriers / documents) */
+.list-detail { display: flex; gap: 16px; align-items: flex-start; }
+.ld-list { width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; }
+.ld-detail { flex: 1; min-width: 0; }
+.sel-row { cursor: pointer; }
+.sel-row.sel { border-color: #e11d48; box-shadow: 0 0 0 1px #e11d48; }
+/* Notifications timeline (variant 4) */
+.notif-timeline { position: relative; padding-inline-start: 24px; }
+.notif-timeline::before { content: ''; position: absolute; inset-inline-start: 7px; top: 10px; bottom: 10px; width: 2px; background: #e5e7eb; }
+.ntl-item { position: relative; padding-bottom: 18px; }
+.ntl-dot { position: absolute; inset-inline-start: -24px; top: 5px; width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid #e11d48; box-sizing: border-box; }
+.ntl-dot.amber { border-color: #f59e0b; }
+.ntl-dot.green { border-color: #16a34a; }
+.ntl-dot.grey { border-color: #9ca3af; }
+.ntl-time { color: #9ca3af; font-size: 12px; }
+/* Support three columns (variant 2): contacts | tickets | chat */
+.supp-cols { display: flex; gap: 16px; align-items: stretch; }
+.supp-col { display: flex; flex-direction: column; min-width: 0; }
+.supp-contacts { width: 300px; flex-shrink: 0; }
+.supp-tickets { width: 340px; flex-shrink: 0; }
+.supp-chat { flex: 1; }
+.supp-scroll { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+/* Finance: register (right) + payment cards (left) */
+.fin-cols { display: flex; gap: 16px; align-items: flex-start; }
+.fin-reg { flex: 1; min-width: 0; }
+.fin-cards { width: 300px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px; }
+.pay-amount { font-size: 28px; font-weight: 900; color: #e11d48; }
+.total-dark { background: #111827; color: #fff; border-color: #111827; }
+.total-dark .muted { color: #d1d5db; }
+/* Map layouts: panel + map */
+.map-cols { display: flex; gap: 16px; align-items: stretch; }
+.map-main { flex: 1; min-width: 0; }
+.map-side { width: 380px; flex-shrink: 0; display: flex; flex-direction: column; gap: 10px; }
+/* Rewards two cards */
+.reward-cols { display: flex; gap: 16px; }
+.reward-cols > * { flex: 1; min-width: 0; }
+.reward-red { background: #e11d48; color: #fff; border-color: #e11d48; }
+.reward-red .muted { color: #ffe4e6; }
+.reward-code { font-size: 22px; font-weight: 900; letter-spacing: 1px; }
+/* Prices form + live preview */
+.preview-box { background: #f9fafb; border: 1px dashed #d1d5db; border-radius: 12px; padding: 14px; }
+.preview-amount { font-size: 26px; font-weight: 900; color: #e11d48; }
+/* Backup daily cycle steps */
+.backup-steps { display: flex; flex-direction: column; gap: 12px; }
+.step { display: flex; gap: 10px; align-items: flex-start; }
+.step-n { width: 28px; height: 28px; border-radius: 50%; background: #e11d48; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; flex-shrink: 0; }
+.step-n.done { background: #16a34a; }
+.step-n.pending { background: #f59e0b; }
+/* Errors healthy state */
+.healthy { text-align: center; padding: 32px 16px; }
+.healthy-check { width: 64px; height: 64px; border-radius: 50%; background: #dcfce7; color: #16a34a; font-size: 34px; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px; }
+/* Audit day groups */
+.audit-day { margin-bottom: 18px; }
+.audit-day h3 { margin: 0 0 8px; font-size: 15px; }
+/* Documents empty viewer */
+.doc-empty { border: 2px dashed #d1d5db; border-radius: 12px; padding: 32px 16px; text-align: center; color: #6b7280; }
+@media (max-width: 640px) {
+  .dash-cols, .list-detail, .supp-cols, .fin-cols, .map-cols, .reward-cols { flex-direction: column; }
+  .dash-side, .ld-list, .supp-contacts, .supp-tickets, .fin-cards, .map-side { width: 100%; }
+  .supp-chat { min-height: 420px; }
+  .map-main { min-height: 420px; }
+}
+
+.map-cols.route-on .map-show-list { display: inline-flex; }
+.link-btn { background: none; border: none; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; }

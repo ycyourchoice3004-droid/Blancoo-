@@ -98,8 +98,14 @@ check('arrived-shop gated to assigned',
 check('picked-up gated to arrived_shop', stageBody.includes("if (o.status === 'arrived_shop')"));
 check('arrived-customer gated to picked_up', stageBody.includes("if (o.status === 'picked_up')"));
 check('no stage button for delivered', !stageBody.includes("o.status === 'delivered'"));
-check('stage buttons used in orders list + detail',
-  appJs.includes('adminStageButtons(o, true)') && appJs.includes('adminStageButtons(o, false)'));
+// REDESIGN 22 Dec 2026 (orders variant 5): the list rows only SELECT an
+// order into the detail panel — the stage buttons live in the detail
+// panel only (adminStageButtons(o, false)); the (o, true) list-row call
+// site is gone by design of the chosen shape.
+check('stage buttons used in the order detail panel only',
+  appJs.includes('adminStageButtons(o, false)') && !appJs.includes('adminStageButtons(o, true)'));
+check('orders list rows select into the detail panel',
+  appJs.includes("act('adminOrderSelect', o.id)") && appJs.includes('ADMIN_ORDER_SELECTED'));
 check('stage handlers call the new admin endpoints',
   appJs.includes("api(`/api/admin/orders/${id}/accept-for-courier`") &&
   appJs.includes("api(`/api/admin/orders/${id}/arrived-shop`") &&
@@ -117,15 +123,16 @@ check('support composer + contact-row styles present',
 check('invite panel style present', css.includes('.invite-panel'));
 
 // 9. Cache buster + test script wiring — UPDATED 22 Dec 2026 (admin
-//    prices): the test script now ends with admin-prices.mjs (PR #19
-//    precedent: a stale assertion is updated only for the value this
-//    change supersedes).
+//    redesign): the buster moved to ?v=20261222-admin-redesign and the
+//    test script now ends with admin-redesign-22dec.mjs, after
+//    admin-prices.mjs (PR #28). (PR #19 precedent: a stale assertion is
+//    updated only for the value this change supersedes).
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-google-signin') &&
-  html.includes('/app.js?v=20261222-google-signin') &&
+  html.includes('/style.css?v=20261222-admin-redesign') &&
+  html.includes('/app.js?v=20261222-admin-redesign') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
-  pkg.scripts.test.endsWith(' && node test/admin-prices.mjs'));
+  pkg.scripts.test.endsWith(' && node test/admin-redesign-22dec.mjs'));
 
 console.log(failures === 0 ? '\nALL NOTES-24-29-ADMIN CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
