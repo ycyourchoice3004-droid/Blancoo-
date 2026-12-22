@@ -348,6 +348,19 @@ CREATE TABLE IF NOT EXISTS meta (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+-- 22 Dec 2026 (admin prices): the delivery price the admin can edit
+-- (GET/POST /api/admin/prices). Single row, id = 1. No row yet means the
+-- defaults (55 DZD/km, minimum 250 DZD). It is business data, so it IS
+-- backed up (SNAPSHOT_TABLES) and restored like orders — a restore never
+-- silently resets the price. Old orders keep the delivery_amount stored
+-- at creation; only new orders read this row.
+CREATE TABLE IF NOT EXISTS delivery_prices (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  per_km REAL NOT NULL,
+  min_fee REAL NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `;
 
 // 21 Dec 2026 (note #10 — profit is AUTOMATIC): the delivery fee is
@@ -604,4 +617,20 @@ export function audit(db, userId, action, target = '', details = '') {
     .run(randomId('a_'), userId, action, target, details, Date.now());
 }
 
-import { randomId, hashCode } from './util.js';
+import { randomId, hashCode, PRICE_PER_KM, MIN_DELIVERY } from './util.js';
+
+// 22 Dec 2026 (admin prices): read the saved delivery price, or the
+// defaults when nothing was ever saved. Returns { per_km, min_fee }.
+export function getDeliveryPrices(db) {
+  const row = db.prepare('SELECT per_km, min_fee FROM delivery_prices WHERE id=1').get();
+  if (!row) return { per_km: PRICE_PER_KM, min_fee: MIN_DELIVERY };
+  return { per_km: row.per_km, min_fee: row.min_fee };
+}
+
+// 22 Dec 2026 (admin prices): save the delivery price (single row, id=1).
+// Callers validate first (per_km > 0, min_fee >= 0, sane caps).
+export function setDeliveryPrices(db, perKm, minFee) {
+  db.prepare(`INSERT INTO delivery_prices (id, per_km, min_fee, updated_at) VALUES (1,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET per_km=excluded.per_km, min_fee=excluded.min_fee, updated_at=excluded.updated_at`)
+    .run(perKm, minFee, Date.now());
+}

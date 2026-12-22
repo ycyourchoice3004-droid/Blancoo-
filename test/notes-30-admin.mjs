@@ -107,7 +107,7 @@ check('cache buster bumped on both refs, old value gone',
   html.includes('/app.js?v=20261222-google-signin') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
-  pkg.scripts.test.endsWith(' && node test/google-signin-server.mjs'));
+  pkg.scripts.test.endsWith(' && node test/admin-prices.mjs'));
 
 // ---- live end-to-end check (throwaway DB, port 3469) ----
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-30-admin-'));
