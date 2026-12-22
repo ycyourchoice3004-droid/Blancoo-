@@ -116,13 +116,17 @@ check('support composer + contact-row styles present',
   css.includes('.support-thread-head') && css.includes('.contact-row') && css.includes('.contact-row.on'));
 check('invite panel style present', css.includes('.invite-panel'));
 
-// 9. Cache buster + test script wiring
+// 9. Cache buster + test script wiring — UPDATED 22 Dec 2026 (note #30
+//    admin, PR #26): the buster moved to ?v=20261222-notes30 and the
+//    test script now ends with notes-30-admin.mjs (PR #19 precedent:
+//    a stale assertion is updated only for the value this change
+//    supersedes).
 check('cache buster bumped on both refs, old value gone',
-  html.includes('/style.css?v=20261222-notes24-29') &&
-  html.includes('/app.js?v=20261222-notes24-29') &&
-  !html.includes('20261221-nav-wrap'));
-check('test script appends notes-30-server',
-  pkg.scripts.test.endsWith(' && node test/notes-30-server.mjs'));
+  html.includes('/style.css?v=20261222-notes30') &&
+  html.includes('/app.js?v=20261222-notes30') &&
+  !html.includes('20261222-notes24-29'));
+check('test script appends notes-30-admin',
+  pkg.scripts.test.endsWith(' && node test/notes-30-admin.mjs'));
 
 console.log(failures === 0 ? '\nALL NOTES-24-29-ADMIN CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
