@@ -19,7 +19,7 @@ const T = {
     notifications: 'الإشعارات', support: 'الدعم', account: 'حسابي', map: 'الخريطة', shops: 'المحلات',
     couriers: 'المندوبون', finance: 'المالية', accounts: 'الحسابات', backups: 'النسخ الاحتياطي',
     errors: 'الأخطاء', audit: 'سجل التدقيق', stats: 'الأرقام', alerts: 'التنبيهات',
-    todayOrders: 'طلبات اليوم', deliveredToday: 'تم تسليمها اليوم', pendingOrders: 'بانتظار المراجعة',
+    todayOrders: 'طلبات اليوم', deliveredToday: 'تم تسليمها اليوم', pendingOrders: 'بانتظار المراجعة', waitingOrders: 'بانتظار مندوب',
     pendingShops: 'محلات بانتظار القبول', pendingCouriers: 'مندوبون بانتظار القبول', onlineCouriers: 'مندوبون متصلون',
     blancooFees: 'رسوم Blancoo', total: 'المجموع', food: 'ثمن الأكل', delivery: 'التوصيل',
     customer: 'الزبون', address: 'العنوان', commune: 'البلدية', status: 'الحالة', actions: 'إجراءات',
@@ -166,7 +166,7 @@ const T = {
     latestTicket: 'آخر تذكرة دعم',
     newestFirst: 'الأحدث أولًا — خط زمني', todaySummary: 'ملخص اليوم', newOnes: 'جديدة',
     ordersPendingReview: 'طلبات بانتظار المراجعة', courierPendingReview: 'مندوب ينتظر المراجعة',
-    supportTicket: 'تذكرة دعم', orderPendingReview: 'طلب بانتظار المراجعة',
+    supportTicket: 'تذكرة دعم', orderPendingReview: 'طلب يبحث عن مندوب',
     newCourierPending: 'مندوب جديد بانتظار المراجعة', assignedToOrder: 'تم تعيين المندوب للطلب',
     liveMapReal: 'خريطة حية — مواقع حقيقية فقط', location: 'الموقع',
     shopsInOran: 'محلات في وهران', shopList: 'قائمة المحلات',
@@ -246,7 +246,7 @@ const T = {
     notifications: 'Notifications', support: 'Support', account: 'Mon compte', map: 'Carte', shops: 'Boutiques',
     couriers: 'Livreurs', finance: 'Finances', accounts: 'Comptes', backups: 'Sauvegardes',
     errors: 'Erreurs', audit: 'Journal', stats: 'Chiffres', alerts: 'Alertes',
-    todayOrders: 'Commandes du jour', deliveredToday: 'Livrées aujourd’hui', pendingOrders: 'En attente de révision',
+    todayOrders: 'Commandes du jour', deliveredToday: 'Livrées aujourd’hui', pendingOrders: 'En attente de révision', waitingOrders: 'En attente de livreur',
     pendingShops: 'Boutiques en attente', pendingCouriers: 'Livreurs en attente', onlineCouriers: 'Livreurs en ligne',
     blancooFees: 'Frais Blancoo', total: 'Total', food: 'Nourriture', delivery: 'Livraison',
     customer: 'Client', address: 'Adresse', commune: 'Commune', status: 'Statut', actions: 'Actions',
@@ -393,7 +393,7 @@ const T = {
     latestTicket: 'Dernier ticket de support',
     newestFirst: 'Les plus récentes d’abord — chronologie', todaySummary: 'Résumé du jour', newOnes: 'nouvelles',
     ordersPendingReview: 'Commandes en attente de révision', courierPendingReview: 'Livreur en attente de révision',
-    supportTicket: 'Ticket de support', orderPendingReview: 'Commande en attente de révision',
+    supportTicket: 'Ticket de support', orderPendingReview: 'Commande en recherche de livreur',
     newCourierPending: 'Nouveau livreur en attente de révision', assignedToOrder: 'Livreur assigné à la commande',
     liveMapReal: 'Carte en direct — positions réelles uniquement', location: 'Position',
     shopsInOran: 'boutiques à Oran', shopList: 'Liste des boutiques',
@@ -560,7 +560,9 @@ window.rabbitHop = () => {
 function updateNavCounts(stats, alerts) {
   if (stats) {
     NAV_COUNTS.map = stats.couriersOnline;
-    NAV_COUNTS.orders = stats.pendingOrders;
+    // 25 Dec 2026 (auto-dispatch): the badge counts orders waiting for
+    // a courier (broadcast 'searching') plus legacy 'pending_admin'.
+    NAV_COUNTS.orders = (stats.searchingOrders || 0) + (stats.pendingOrders || 0);
     NAV_COUNTS.shops = stats.shopsPending;
   }
   if (alerts) { NAV_COUNTS.notif = alerts.tickets.length; NAV_COUNTS.support = alerts.tickets.length; }
@@ -919,8 +921,11 @@ async function notifView() {
   const byId = {};
   for (const x of (enriched.items || [])) byId[x.id] = x;
   const tickets = (tk.items || []).slice().sort((a, b) => ((a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1)) || (b.created_at - a.created_at));
-  let pendingOrders = [];
-  try { const o = await api('/api/admin/orders?status=pending_admin'); pendingOrders = o.items || []; } catch { pendingOrders = []; }
+  // 25 Dec 2026 (auto-dispatch): new orders are born 'searching' (no
+  // admin review gate), so the timeline's waiting-orders list reads the
+  // broadcast pool, not legacy 'pending_admin'.
+  let waitingOrders = [];
+  try { const o = await api('/api/admin/orders?status=searching'); waitingOrders = o.items || []; } catch { waitingOrders = []; }
   let pendingCouriers = [];
   try { const c = await api('/api/admin/accounts?role=courier'); pendingCouriers = (c.items || []).filter(u => u.courier_status === 'pending'); } catch { pendingCouriers = []; }
   let assigned = [];
@@ -934,7 +939,7 @@ async function notifView() {
       sub: `${e.requester_name ? esc(e.requester_name) + ' · ' : ''}${x.role === 'merchant' ? t('fromMerchant') : t('fromCourier')} · ${x.status === 'open' ? t('st_open') : t('st_closed')}`,
       action: act('ticketOpen', x.id) });
   }
-  for (const o of pendingOrders) tl.push({ at: o.created_at, dot: 'amber',
+  for (const o of waitingOrders) tl.push({ at: o.created_at, dot: 'amber',
     title: `${t('orderPendingReview')} ${esc(o.number)}`,
     sub: `${esc(o.trade_name)} — ${fmt(o.total_amount)}`,
     action: act('adminOrderDetail', o.id) });
@@ -968,8 +973,8 @@ async function notifView() {
     <div class="dash-side"><div class="panel" style="margin-top:0">
       <div class="panel-title">${t('todaySummary')}</div>
       <p><span class="pill red num">${d.unread} ${t('newOnes')}</span></p>
-      <p class="muted">${pendingOrders.length} ${t('pendingOrders')}</p>
-      ${pendingOrders.length ? `<p>${pendingOrders.map(o => `<b class="num" dir="ltr">${esc(o.number)}</b>`).join(' · ')}</p>` : ''}
+      <p class="muted">${waitingOrders.length} ${t('waitingOrders')}</p>
+      ${waitingOrders.length ? `<p>${waitingOrders.map(o => `<b class="num" dir="ltr">${esc(o.number)}</b>`).join(' · ')}</p>` : ''}
       ${pendingCouriers.length ? `<p>${t('courierPendingReview')}: <b>${esc(pendingCouriers[0].name)}</b></p>` : ''}
       ${tickets.length ? `<p>${t('supportTicket')}${ticketLabel1006(byId[tickets[0].id] || tickets[0])} · ${pill(tickets[0].status)}</p>` : ''}
     </div></div>
@@ -1469,7 +1474,7 @@ async function adminHome() {
   app.innerHTML = `${adminNav()}
   <div class="topbar-dash"><div><div class="greeting">${greetLine}</div><div class="date-line">${today} — ${t('dashTitle')}</div></div><div class="date-chip">${t('dateChip')}</div></div>
   <div class="metrics">
-    ${metric(t('todayOrders'), d.ordersToday, `${t('metricOf')} <b>${d.pendingOrders}</b> ${t('pendingOrders')}`, 'metric-red')}
+    ${metric(t('todayOrders'), d.ordersToday, `${t('metricOf')} <b>${(d.searchingOrders || 0) + (d.pendingOrders || 0)}</b> ${t('waitingOrders')}`, 'metric-red')}
     ${metric(t('onlineCouriers'), d.couriersOnline, `${t('ofThem')} <b>${inOrderNow}</b> ${t('inOrderNow')}`, 'metric-green')}
     ${metric(t('revenueToday'), fmt(revenueToday), t('revenueSub'), 'metric-amber')}
     ${metric(t('newAlerts'), unread, `${t('blancooFees')}: ${fmt(d.blancooFees)}`, 'metric-grey')}

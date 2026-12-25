@@ -3,7 +3,7 @@
 // visibility. Full flow against a throwaway DB on a random port (same
 // pattern as test/notes-21dec-admin.mjs). Run: npm test. Exits non-zero
 // on the first failure.
-//   #8  scope=courier excludes unassigned orders (live shape: pending_admin
+//   #8  scope=courier excludes unassigned orders (live shape: searching
 //       + rejected orders with courier_id NULL, like live #1002/#1003/#1008);
 //       scope=shop (and no scope) lists everything. Client bundle carries
 //       the stale-response guard + client-side scope filter.
@@ -152,18 +152,28 @@ try {
     customer_lat: CUSTOMER.lat, customer_lng: CUSTOMER.lng, food_amount: 1200, prep_minutes: 20,
   };
 
-  // 3. #8 — three orders mirroring the LIVE shape: one pending_admin
-  // (never decided), one rejected, one delivered by a courier.
+  // 3. #8 — three orders mirroring the LIVE shape: one searching
+  // (never assigned), one rejected, one delivered by a courier.
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234601' });
-  check('create order P (pending_admin)', r.status === 200 && r.data.status === 'pending_admin', JSON.stringify(r.data));
+  check('create order P (searching)', r.status === 200 && r.data.status === 'searching', JSON.stringify(r.data));
   const orderP = r.data.id;
-  r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234602' });
-  const orderR = r.data.id;
+  // 25 Dec 2026 (auto-dispatch): new orders are 'searching' and skip
+  // /decide — the rejected order R is a legacy 'pending_admin' order
+  // inserted directly (pre-deploy shape).
+  let orderR;
+  {
+    const wdb = new DatabaseSync(DB);
+    const shopRow = wdb.prepare('SELECT id FROM shops WHERE user_id=?').get(shopUser.id);
+    wdb.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, delivery_code_hash, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run('o_legacy_reject', 9001, shopRow.id, 'Amine', '0661234602', 'Rue 12, Bir El Djir', 'Bir El Djir', 35.6892, -0.5843, 5.0, 1200, 275, 1475, 'h', 'pending_admin', Date.now(), Date.now());
+    wdb.close();
+    orderR = 'o_legacy_reject';
+  }
   r = await req('admin', 'POST', `/api/admin/orders/${orderR}/decide`, { approve: false, reason: 'Test rejection' });
   check('reject order R', r.status === 200, JSON.stringify(r.data));
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234603' });
   const orderD = r.data.id;
-  await req('admin', 'POST', `/api/admin/orders/${orderD}/decide`, { approve: true });
+  // (auto-dispatch: order D is searching at creation — no admin approval)
   await req('courier', 'POST', '/api/courier/gps', { lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   await req('courier', 'POST', '/api/courier/online', { online: true });
   r = await req('courier', 'POST', `/api/courier/orders/${orderD}/accept`);

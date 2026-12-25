@@ -145,6 +145,9 @@ try {
   };
   r = await req('shop', 'POST', '/api/orders', orderBody);
   check('create order', r.status === 200, JSON.stringify(r.data));
+  // 25 Dec 2026 (auto-dispatch, point 4): a new order goes straight to
+  // the broadcast pool — 'searching', no admin approval step.
+  check('new order is searching at creation (auto-dispatch)', r.data.status === 'searching', JSON.stringify(r.data));
   const dist = r.data.distance_km;
   const expectedDelivery = Math.max(250, Math.round(dist * 55));
   check('server-side delivery price (55/km, min 250)', r.data.delivery_amount === expectedDelivery && r.data.total_amount === 1500 + expectedDelivery, `got ${r.data.delivery_amount}, dist ${dist}`);
@@ -173,9 +176,10 @@ try {
   await loginAs('courier', 'flow-courier@blancoo.dz', 'FlowCour@2026');
   await authed('courier');
 
-  // 6. admin approves the order -> searching; courier sees it WITHOUT customer data
-  r = await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true });
-  check('admin approves order', r.status === 200, JSON.stringify(r.data));
+  // 6. the order is already searching (auto-dispatch at creation);
+  // the courier sees it WITHOUT customer data
+  r = await req('admin', 'GET', `/api/admin/orders/${orderId}`);
+  check('order already searching, no admin approval needed', r.status === 200 && r.data.order.status === 'searching', JSON.stringify(r.data.order?.status));
   r = await req('courier', 'GET', '/api/courier/available-orders');
   const avail = r.data.items.find(o => o.id === orderId);
   check('courier sees searching order', !!avail);
@@ -207,7 +211,7 @@ try {
   // 9. no lockout any more either: a second order delivers with no code
   // at all, and a repeat deliver is a plain WRONG_STAGE (not a lockout).
   const o2 = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
-  await req('admin', 'POST', `/api/admin/orders/${o2.data.id}/decide`, { approve: true });
+  // (auto-dispatch: the second order is searching at creation too)
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_shop' });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'picked_up' });

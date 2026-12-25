@@ -31,10 +31,10 @@ const jsNoComments = appJs.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g,
 // ---- 1. cache buster + test script wiring ----
 check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-list-drawer') &&
-  html.includes('/app.js?v=20261222-list-drawer') &&
+  html.includes('/app.js?v=20261225-auto-dispatch') &&
   !html.includes('20261222-google-signin'));
 check('test script appends admin-redesign-22dec',
-  pkg.scripts.test.endsWith(' && node test/assetlinks.mjs')); // UPDATED 22 Dec 2026 (nav drawer): the test script now ends with nav-drawer.mjs, after privacy-page.mjs.
+  pkg.scripts.test.endsWith(' && node test/auto-dispatch.mjs')); // UPDATED 25 Dec 2026 (auto-dispatch, PR #34): the test script now ends with auto-dispatch.mjs, after assetlinks.mjs.
 
 // ---- 2. shared frame: one nav, list right / details left ----
 check('shared nav still 15 items, no second nav',
@@ -66,8 +66,8 @@ check('notifications: timeline + today summary',
   appJs.includes('class="notif-timeline"') && appJs.includes("t('todaySummary')") &&
   appJs.includes("t('newestFirst')") && appJs.includes("act('markAllRead')") &&
   appJs.includes("t('inboxTitle')") && appJs.includes("act('markRead', n.id)"));
-check('notifications: timeline built from real tickets + pending orders/couriers',
-  appJs.includes("api('/api/admin/orders?status=pending_admin')") &&
+check('notifications: timeline built from real tickets + waiting (searching) orders/couriers',
+  appJs.includes("api('/api/admin/orders?status=searching')") &&
   appJs.includes("api('/api/admin/accounts?role=courier')") &&
   appJs.includes("api('/api/admin/support')"));
 
@@ -298,7 +298,7 @@ try {
   await authed('admin');
 
   // 19. served bundle carries the redesign markers
-  const bundle = await (await fetch(BASE + '/app.js?v=20261222-list-drawer')).text();
+  const bundle = await (await fetch(BASE + '/app.js?v=20261225-auto-dispatch')).text();
   for (const m of ['adminOrderSelect', 'deliveryPricePreview', 'notif-timeline', 'mapCourierPanelHTML', 'finConfirmPay', 'pricesSave', 'audit-day', 'healthy-check', 'renderSupportChat', 'ticketLabel1006']) {
     check(`served /app.js contains ${m}`, bundle.includes(m));
   }
@@ -343,8 +343,7 @@ try {
   check('shop creates order', r.status === 200 && r.data.number === '#1001', JSON.stringify(r.data));
   const orderId = r.data.id;
   const deliveryFee = r.data.delivery_amount; // distance-dependent; read it, never assume 385
-  r = await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true, reason: '' });
-  check('admin approves order', r.status === 200, JSON.stringify(r.data));
+  // (auto-dispatch: the order is searching at creation — no admin approval)
   r = await req('admin', 'POST', `/api/admin/orders/${orderId}/accept-for-courier`, { courierId });
   check('admin accepts for courier', r.status === 200, JSON.stringify(r.data));
   await req('admin', 'POST', `/api/admin/orders/${orderId}/arrived-shop`, {});

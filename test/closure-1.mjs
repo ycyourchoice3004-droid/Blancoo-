@@ -228,7 +228,7 @@ try {
   await req('admin', 'POST', `/api/admin/accounts/${courierUser.id}/decide`, { action: 'approve' });
   await loginAs('courier', 'closure-courier@blancoo.dz', 'Closure@2026');
   await authed('courier');
-  await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true });
+  // (auto-dispatch: the order is searching at creation — no admin approval)
   await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
   await req('courier', 'POST', '/api/courier/online', { online: true });
   await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
@@ -239,7 +239,7 @@ try {
   check('F7 stray code field ignored, order delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   // No lockout any more: a second order delivers with no code at all.
   const o2 = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
-  await req('admin', 'POST', `/api/admin/orders/${o2.data.id}/decide`, { approve: true });
+  // (auto-dispatch: the second order is searching at creation too)
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
   for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
     await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage });

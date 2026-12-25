@@ -148,7 +148,7 @@ try {
     customer_lat: CUSTOMER.lat, customer_lng: CUSTOMER.lng, food_amount: 1200, prep_minutes: 20,
   };
   r = await req('shop', 'POST', '/api/orders', orderBody);
-  check('#23 order to newly-added commune Ben Freha accepted', r.status === 200 && r.data.status === 'pending_admin', JSON.stringify(r.data));
+  check('#23 order to newly-added commune Ben Freha accepted', r.status === 200 && r.data.status === 'searching', JSON.stringify(r.data));
   const orderA = r.data.id;
   const deliveryA = r.data.delivery_amount;
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234602', customer_commune: 'Paris' });
@@ -194,9 +194,10 @@ try {
     check('#21 Telegram skipped without token', tg.sent === false && tg.skipped === true, JSON.stringify(tg));
   }
 
-  // 4. #8 — approve order A, courier1 accepts, admin cancels, then deletes
-  r = await req('admin', 'POST', `/api/admin/orders/${orderA}/decide`, { approve: true });
-  check('admin approves order A', r.status === 200, JSON.stringify(r.data));
+  // 4. #8 — order A is searching at creation (auto-dispatch); courier1
+  // accepts, admin cancels, then deletes
+  r = await req('admin', 'GET', `/api/admin/orders/${orderA}`);
+  check('order A is searching (auto-dispatch)', r.status === 200 && r.data.order.status === 'searching', JSON.stringify(r.data.order?.status));
   await req('courier1', 'POST', '/api/courier/gps', { lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   await req('courier1', 'POST', '/api/courier/online', { online: true });
   r = await req('courier1', 'POST', `/api/courier/orders/${orderA}/accept`);
@@ -229,7 +230,7 @@ try {
   // the delete must succeed and the order must disappear everywhere.
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234603', customer_commune: 'Bir El Djir' });
   const orderB = r.data.id;
-  await req('admin', 'POST', `/api/admin/orders/${orderB}/decide`, { approve: true });
+  // (auto-dispatch: order B is searching at creation — no admin approval)
   await req('courier1', 'POST', `/api/courier/orders/${orderB}/accept`);
   // scope=courier lists order B (and only courier orders) — checked
   // BEFORE the delete, since the delete removes B from every scope.
@@ -244,7 +245,7 @@ try {
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234604', customer_commune: 'Bir El Djir' });
   const orderC = r.data.id;
   const deliveryC = r.data.delivery_amount;
-  await req('admin', 'POST', `/api/admin/orders/${orderC}/decide`, { approve: true });
+  // (auto-dispatch: order C is searching at creation — no admin approval)
   await req('courier2', 'POST', `/api/courier/orders/${orderC}/accept`);
   for (const stage of ['arrived_shop', 'picked_up']) {
     await req('courier2', 'POST', `/api/courier/orders/${orderC}/stage`, { stage });
@@ -258,7 +259,7 @@ try {
     && r.data.kept_blancoo === deliveryC && r.data.settlement_status === 'unpaid', JSON.stringify(r.data));
   // 22 Dec 2026 (note #25): order B is DELETED by the #25 edit above, so
   // it cannot serve as the "pending order" here any more — a fresh
-  // pending order (never approved) plays that role instead.
+  // searching order (never assigned) plays that role instead.
   const orderD = (await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234605', customer_commune: 'Bir El Djir' })).data.id;
   check('#10 money on a pending order has no settlement yet',
     (await req('admin', 'GET', `/api/admin/orders/${orderD}/money`)).data.settlement_status === null);

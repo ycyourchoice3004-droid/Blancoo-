@@ -152,7 +152,7 @@ for (const [table, lang, base, hidden, keptCols] of BUDGET) {
 //    supersedes changes.
 check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-list-drawer') &&
-  html.includes('/app.js?v=20261222-list-drawer') &&
+  html.includes('/app.js?v=20261225-auto-dispatch') &&
   !html.includes('20261222-notes30'));
 check('test script still runs table-slice-fix',
   pkg.scripts.test.includes('node test/table-slice-fix.mjs'));

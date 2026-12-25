@@ -209,8 +209,9 @@ try {
   check('orderView carries shop GPS (patch-01 fields)', r.data.items[0].shop_lat != null && r.data.items[0].shop_lng != null, JSON.stringify(r.data.items[0]).slice(0, 200));
 
   // ---- (b) status filter + search ----
-  r = await req('admin', 'GET', '/api/admin/orders?status=pending_admin');
-  check('status filter returns only pending_admin', r.data.total === 21 && r.data.items.length === 20 && r.data.items.every(o => o.status === 'pending_admin'), `total=${r.data.total} n=${r.data.items.length}`);
+  // 25 Dec 2026 (auto-dispatch): new orders are born 'searching'.
+  r = await req('admin', 'GET', '/api/admin/orders?status=searching');
+  check('status filter returns only searching', r.data.total === 21 && r.data.items.length === 20 && r.data.items.every(o => o.status === 'searching'), `total=${r.data.total} n=${r.data.items.length}`);
   r = await req('admin', 'GET', '/api/admin/orders?search=1001');
   check('search finds order by number', r.data.items.length === 1 && r.data.items[0].number === '#1001', JSON.stringify(r.data.items.map(o => o.number)));
   r = await req('admin', 'GET', '/api/admin/orders?search=0661234567');
@@ -230,17 +231,28 @@ try {
   check('order detail delivered_at null before delivery', r.data.order.delivered_at === null);
 
   // ---- (d) reject WITH reason ----
-  r = await req('admin', 'POST', `/api/admin/orders/${o2.id}/decide`, { approve: false, reason: 'Too far' });
+  // 25 Dec 2026 (auto-dispatch): new orders are 'searching' at creation
+  // and skip /decide — the reject path is exercised on a legacy
+  // 'pending_admin' order inserted directly (pre-deploy shape).
+  {
+    const wdb = new DatabaseSync(DB);
+    const shopRow = wdb.prepare('SELECT id FROM shops WHERE user_id=?').get(shopAcc.id);
+    wdb.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, delivery_code_hash, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run('o_legacy_reject', 9001, shopRow.id, 'Amine', '0661234567', 'Rue 12, Bir El Djir', 'Bir El Djir', 35.6892, -0.5843, 5.0, 1500, 275, 1775, 'h', 'pending_admin', Date.now(), Date.now());
+    wdb.close();
+  }
+  r = await req('admin', 'POST', '/api/admin/orders/o_legacy_reject/decide', { approve: false, reason: 'Too far' });
   check('admin rejects with reason', r.status === 200, JSON.stringify(r.data));
-  r = await req('admin', 'GET', `/api/admin/orders/${o2.id}`);
+  r = await req('admin', 'GET', '/api/admin/orders/o_legacy_reject');
   check('reject reason stored and shown in detail', r.data.order.status === 'rejected' && r.data.order.reject_reason === 'Too far', JSON.stringify(r.data.order.reject_reason));
   const shopNotifs = await req('shop', 'GET', '/api/notifications');
   const rejNotif = shopNotifs.data.items.find(n => n.title === 'Order rejected');
   check('shop rejection notification carries the reason', !!rejNotif && rejNotif.body.includes('Too far'), JSON.stringify(rejNotif));
 
   // ---- (e) manual picker + assign validation ----
-  r = await req('admin', 'POST', `/api/admin/orders/${o3.id}/decide`, { approve: true });
-  check('admin approves order3', r.status === 200);
+  // (auto-dispatch: order3 is already 'searching' — assign needs no approval)
+  r = await req('admin', 'GET', `/api/admin/orders/${o3.id}`);
+  check('order3 is searching (auto-dispatch)', r.status === 200 && r.data.order.status === 'searching');
   const c1Row = (await req('admin', 'GET', '/api/admin/map')).data.couriers.find(c => c.name === 'Courier One');
   const c2Row = (await req('admin', 'GET', '/api/admin/map')).data.couriers.find(c => c.name === 'Courier Two');
   r = await req('admin', 'POST', `/api/admin/orders/${o3.id}/assign`, { courierId: c1Row.id });
@@ -248,8 +260,7 @@ try {
   r = await req('admin', 'GET', `/api/admin/orders/${o3.id}`);
   check('detail shows assigned courier name', r.data.order.courier_name === 'Courier One' && r.data.order.status === 'assigned');
   // validation: offline courier cannot be picked (courier3 is rejected/offline)
-  r = await req('admin', 'POST', `/api/admin/orders/${o4.id}/decide`, { approve: true });
-  check('admin approves order4', r.status === 200);
+  // (auto-dispatch: order4 is already 'searching' — assign needs no approval)
   // courier3 is rejected, so the map (approved only) never lists them —
   // read their courier id from the scratch DB to test the guard directly.
   const scratchDb = new DatabaseSync(DB, { readOnly: true });
@@ -286,8 +297,7 @@ try {
   check('reassign after pickup rejected', r.status === 400 && r.data.error === 'WRONG_STATE', JSON.stringify(r.data));
 
   // ---- (f) admin cancel ----
-  r = await req('admin', 'POST', `/api/admin/orders/${o5.id}/decide`, { approve: true });
-  check('admin approves order5', r.status === 200);
+  // (auto-dispatch: order5 is already 'searching' — assign needs no approval)
   r = await req('admin', 'POST', `/api/admin/orders/${o5.id}/assign`, { courierId: c1Row.id });
   check('admin assigns order5 to courier1', r.status === 200);
   r = await req('admin', 'POST', `/api/admin/orders/${o5.id}/cancel`, { reason: 'Shop closed' });
@@ -314,7 +324,7 @@ try {
   check('admin cannot cancel a delivered order', r.status === 400 && r.data.error === 'CANNOT_CANCEL', JSON.stringify(r.data));
   // merchant cancel still works on a pending order (guarded rules kept)
   r = await req('shop', 'POST', `/api/orders/${o6.id}/cancel`, {});
-  check('shop can still cancel its own pending order', r.status === 200, JSON.stringify(r.data));
+  check('shop can still cancel its own searching order', r.status === 200, JSON.stringify(r.data));
   // role guard: shop cannot use the admin cancel endpoint
   r = await req('shop', 'POST', `/api/admin/orders/${o7.id}/cancel`, { reason: 'x' });
   check('shop blocked from admin cancel', r.status === 403, JSON.stringify(r.data));

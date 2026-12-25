@@ -153,7 +153,7 @@ try {
   // a pending order has no profit yet — the fee is kept at delivery only
   r = await req('admin', 'GET', `/api/admin/orders/${orderId}/money`);
   check('money on a pending order: profit 0, no settlement yet', r.status === 200 && r.data.kept_blancoo === 0 && r.data.settlement_status === null, JSON.stringify(r.data));
-  await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true });
+  // (auto-dispatch: the order is searching at creation — no admin approval)
   await req('courier', 'POST', '/api/courier/gps', { lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   await req('courier', 'POST', '/api/courier/online', { online: true });
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);

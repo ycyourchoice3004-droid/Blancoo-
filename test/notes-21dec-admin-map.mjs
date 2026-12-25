@@ -155,15 +155,14 @@ try {
   await req('courier2', 'POST', '/api/courier/gps', { lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   await req('courier2', 'POST', '/api/courier/online', { online: true });
 
-  // 4. shop order -> admin approves -> courier2 accepts -> stages to arrived_customer
+  // 4. shop order (searching at creation, auto-dispatch) -> courier2 accepts -> stages to arrived_customer
   r = await req('shop', 'POST', '/api/orders', {
     customer_name: 'زبون الخريطة', customer_surname: '', customer_phone: '0661234601',
     customer_address: 'Rue 12, Bir El Djir', customer_commune: 'Bir El Djir',
     customer_lat: CUSTOMER.lat, customer_lng: CUSTOMER.lng, food_amount: 1200, prep_minutes: 20,
   });
-  check('shop creates order (no pickup coords -> shop GPS fallback)', r.status === 200 && r.data.status === 'pending_admin' && r.data.pickup_lat === SHOP_GPS.lat && r.data.pickup_lng === SHOP_GPS.lng, JSON.stringify(r.data));
+  check('shop creates order (no pickup coords -> shop GPS fallback)', r.status === 200 && r.data.status === 'searching' && r.data.pickup_lat === SHOP_GPS.lat && r.data.pickup_lng === SHOP_GPS.lng, JSON.stringify(r.data));
   const orderId = r.data.id;
-  await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true });
   r = await req('courier2', 'POST', `/api/courier/orders/${orderId}/accept`);
   check('courier2 accepts order', r.status === 200, JSON.stringify(r.data));
   for (const stage of ['arrived_shop', 'picked_up']) {

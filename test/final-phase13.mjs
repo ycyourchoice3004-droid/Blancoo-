@@ -120,7 +120,14 @@ const orderBody = {
 async function makeOrder(role = 'shop', overrides = {}) {
   return req(role, 'POST', '/api/orders', { ...orderBody, ...overrides });
 }
-async function approveOrder(id) { return req('admin', 'POST', `/api/admin/orders/${id}/decide`, { approve: true }); }
+// 25 Dec 2026 (auto-dispatch): new orders are 'searching' at creation —
+// no admin approval step. approveOrder now just verifies the broadcast
+// state (kept as a helper so the call sites read unchanged).
+async function approveOrder(id) {
+  const d = await req('admin', 'GET', `/api/admin/orders/${id}`);
+  if (d.data?.order?.status !== 'searching') throw new Error('order not searching after create: ' + JSON.stringify(d.data));
+  return d;
+}
 async function deliverFlow(orderId, courierRole = 'courier') {
   await req(courierRole, 'POST', `/api/courier/orders/${orderId}/accept`);
   for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
@@ -277,7 +284,7 @@ try {
     const o1 = await makeOrder('shop', { customer_phone: '0661000011' });
     r = await req('shop', 'POST', `/api/orders/${o1.data.id}/cancel`, { reason: 'customer changed mind' });
     const v1 = await req('shop', 'GET', `/api/orders/${o1.data.id}`);
-    check('F6 merchant cancels pending order', r.status === 200 && v1.data.order.status === 'cancelled', JSON.stringify(v1.data.order?.status));
+    check('F6 merchant cancels searching order', r.status === 200 && v1.data.order.status === 'cancelled', JSON.stringify(v1.data.order?.status));
     const o2 = await makeOrder('shop', { customer_phone: '0661000012' });
     await approveOrder(o2.data.id);
     r = await req('shop', 'POST', `/api/orders/${o2.data.id}/cancel`, { reason: 'too slow' });

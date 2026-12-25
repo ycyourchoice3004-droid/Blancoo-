@@ -122,17 +122,16 @@ check('support composer + contact-row styles present',
   css.includes('.support-thread-head') && css.includes('.contact-row') && css.includes('.contact-row.on'));
 check('invite panel style present', css.includes('.invite-panel'));
 
-// 9. Cache buster + test script wiring — UPDATED 22 Dec 2026 (privacy
-//    page): the buster is still ?v=20261222-list-drawer and the test
-//    script now ends with privacy-page.mjs, after admin-redesign-22dec.mjs
-//    (PR #29). (PR #19 precedent: a stale assertion is updated only for
-//    the value this change supersedes).
+// 9. Cache buster + test script wiring — UPDATED 25 Dec 2026 (auto-dispatch,
+//    PR #34): app.js is now ?v=20261225-auto-dispatch, style.css is still
+//    ?v=20261222-list-drawer, and the test script now ends with
+//    auto-dispatch.mjs, after assetlinks.mjs.
 check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-list-drawer') &&
-  html.includes('/app.js?v=20261222-list-drawer') &&
+  html.includes('/app.js?v=20261225-auto-dispatch') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
-  pkg.scripts.test.endsWith(' && node test/assetlinks.mjs')); // UPDATED 22 Dec 2026 (nav drawer): the test script now ends with nav-drawer.mjs, after privacy-page.mjs.
+  pkg.scripts.test.endsWith(' && node test/auto-dispatch.mjs')); // UPDATED 25 Dec 2026 (auto-dispatch, PR #34): the test script now ends with auto-dispatch.mjs, after assetlinks.mjs.
 
 console.log(failures === 0 ? '\nALL NOTES-24-29-ADMIN CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);
