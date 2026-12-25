@@ -164,7 +164,7 @@ try {
   {
     const wdb = new DatabaseSync(DB);
     const shopRow = wdb.prepare('SELECT id FROM shops WHERE user_id=?').get(shopUser.id);
-    wdb.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, delivery_code_hash, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    wdb.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, delivery_code_hash, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run('o_legacy_reject', 9001, shopRow.id, 'Amine', '0661234602', 'Rue 12, Bir El Djir', 'Bir El Djir', 35.6892, -0.5843, 5.0, 1200, 275, 1475, 'h', 'pending_admin', Date.now(), Date.now());
     wdb.close();
     orderR = 'o_legacy_reject';

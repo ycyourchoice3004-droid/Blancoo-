@@ -105,10 +105,10 @@ check('old "NO admin mark-delivered" wording gone',
 // 7. Cache buster + test script wiring
 check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-list-drawer') &&
-  html.includes('/app.js?v=20261222-list-drawer') &&
+  html.includes('/app.js?v=20261225-auto-dispatch') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
-  pkg.scripts.test.endsWith(' && node test/assetlinks.mjs')); // UPDATED 22 Dec 2026 (nav drawer): the test script now ends with nav-drawer.mjs, after privacy-page.mjs.
+  pkg.scripts.test.endsWith(' && node test/auto-dispatch.mjs')); // UPDATED 25 Dec 2026 (auto-dispatch, PR #34): the test script now ends with auto-dispatch.mjs, after assetlinks.mjs.
 
 // ---- live end-to-end check (throwaway DB, port 3469) ----
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-30-admin-'));
@@ -225,7 +225,7 @@ try {
 
   // 9. The SERVED bundle carries the handler: the exact endpoint string,
   //    the handler name and the i18n key must be in the live /app.js.
-  const bundle = await (await fetch(BASE + '/app.js?v=20261222-list-drawer')).text();
+  const bundle = await (await fetch(BASE + '/app.js?v=20261225-auto-dispatch')).text();
   check('served /app.js contains the confirm-delivery endpoint',
     bundle.includes('/api/admin/orders/${id}/confirm-delivery'));
   check('served /app.js contains the adminConfirmDelivery handler',
