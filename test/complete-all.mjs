@@ -152,9 +152,19 @@ try {
   check('P3-15 notification kind=order_new + order_code', !!nn && nn.kind === 'order_new' && nn.order_code === orderNum, JSON.stringify(nn));
   r = await req('admin', 'POST', '/api/notifications/read-all', {});
   check('P3-16 POST /api/notifications/read-all 200', r.status === 200, JSON.stringify(r.data));
-  r = await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: false, reason: 'Too far' });
-  check('P3-17 admin rejects with reason', r.status === 200, JSON.stringify(r.data));
-  r = await req('shop', 'GET', `/api/orders/${orderId}`);
+  // 25 Dec 2026 (auto-dispatch): new orders are 'searching' at creation
+  // and skip /decide — the reject-with-reason path is exercised on a
+  // legacy 'pending_admin' order inserted directly (pre-deploy shape).
+  {
+    const db = openTestDb();
+    const shopRow = db.prepare('SELECT id FROM shops WHERE user_id=?').get(shopUser.id);
+    db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, distance_km, food_amount, delivery_amount, total_amount, delivery_code_hash, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .run('o_legacy_reject', 9001, shopRow.id, 'Amine', '0661234567', 'Rue 12, Bir El Djir', 'Bir El Djir', 35.6892, -0.5843, 5.0, 1500, 275, 1775, 'h', 'pending_admin', Date.now(), Date.now());
+    db.close();
+  }
+  r = await req('admin', 'POST', '/api/admin/orders/o_legacy_reject/decide', { approve: false, reason: 'Too far' });
+  check('P3-17 admin rejects a legacy pending order with reason', r.status === 200, JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/admin/orders/o_legacy_reject'.replace('/api/admin/orders', '/api/orders'));
   check('P3-18 orderView reject_reason is "Too far"', r.data.order.reject_reason === 'Too far' && r.data.order.status === 'rejected', JSON.stringify(r.data.order));
   r = await req('anon', 'POST', '/api/login/2fa/resend', { twofaId: 'bad-id' });
   check('P3-19 2fa/resend bad id -> CODE_EXPIRED', r.status === 401 && r.data.error === 'CODE_EXPIRED', JSON.stringify(r.data));
@@ -269,13 +279,13 @@ try {
   await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
   r = await req('courier', 'POST', '/api/courier/online', { online: true });
   check('C-03 courier goes online', r.status === 200 && r.data.online === true);
-  // new order, approved while the courier is online -> offered_count +1
+  // new order, created while the courier is online -> offered_count +1
+  // (auto-dispatch broadcasts at creation, no admin approval)
   r = await req('shop', 'POST', '/api/orders', orderBody);
   const order2 = r.data.id;
   // CLOSURE 1 — F7, superseded 21 Dec 2026 (notes #17/#18): there is NO
   // delivery code any more — the create response carries null.
   check('C-04 second order created, no delivery code', r.status === 200 && r.data.delivery_code === null, JSON.stringify(r.data));
-  await req('admin', 'POST', `/api/admin/orders/${order2}/decide`, { approve: true });
   let stats = await req('courier', 'GET', '/api/courier/stats');
   check('C-05 stats expose offered/accepted/cancels', stats.data.offered_count === 1 && stats.data.accepted_count === 0 && stats.data.cancels_this_week === 0, JSON.stringify(stats.data));
   r = await req('courier', 'GET', '/api/courier/available-orders');

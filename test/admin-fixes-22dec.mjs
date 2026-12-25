@@ -150,9 +150,9 @@ try {
     customer_lat: CUSTOMER.lat, customer_lng: CUSTOMER.lng, food_amount: 1200, prep_minutes: 20,
   };
   r = await req('shop', 'POST', '/api/orders', orderBody);
-  check('create order', r.status === 200 && r.data.status === 'pending_admin', JSON.stringify(r.data));
+  // 25 Dec 2026 (auto-dispatch): the order is 'searching' at creation.
+  check('create order', r.status === 200 && r.data.status === 'searching', JSON.stringify(r.data));
   const orderId = r.data.id;
-  await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true });
   await req('courier', 'POST', '/api/courier/gps', { lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   await req('courier', 'POST', '/api/courier/online', { online: true });
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);

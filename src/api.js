@@ -61,8 +61,8 @@ function supportChatReply(role, problem, message) {
       ? 'إذا كان المحل مغلقاً أو الطلب غير جاهز، انتظر وقت التجهيز الموجود في الطلب (جاهز الآن، 20، 30 أو 40 دقيقة). إذا كان المحل لا يستطيع تجهيز الطلب، اكتب للدعم — يمكن للإدارة إلغاء الطلب.'
       : 'Si la boutique est fermée ou la commande pas prête, attendez le temps de préparation indiqué sur la commande (prêt maintenant, 20, 30 ou 40 minutes). Si la boutique ne peut pas préparer la commande, écrivez au support — l’admin peut annuler la commande.',
     shop_courier: ar
-      ? 'بعد قبول الطلب، يبحث الطلب عن مندوب متصل في وهران؛ ويمكن للإدارة أيضاً تعيين أقرب مندوب متصل. إذا لم يكن أي مندوب متصلاً، ينتظر الطلب — اكتب للدعم وستخبرك الإدارة أين وصل البحث.'
-      : 'Une fois la commande approuvée, elle cherche un livreur en ligne dans Oran ; l’admin peut aussi assigner le livreur en ligne le plus proche. Si aucun livreur n’est en ligne, la commande attend — écrivez au support et l’admin vous dira où en est la recherche.',
+      ? 'طلبك يبحث فوراً عن مندوب متصل في وهران؛ وأول مندوب يقبل الطلب يأخذه. إذا لم يكن أي مندوب متصلاً، ينتظر الطلب — اكتب للدعم وستخبرك الإدارة أين وصل البحث.'
+      : 'Votre commande cherche immédiatement un livreur en ligne dans Oran ; le premier livreur qui accepte la prend. Si aucun livreur n’est en ligne, la commande attend — écrivez au support et l’admin vous dira où en est la recherche.',
     shop_not_ready: ar
       ? 'وقت التجهيز يُحدَّد عند إنشاء الطلب (جاهز الآن، 20، 30 أو 40 دقيقة) ويراه المندوب. إذا تأخر الطلب أكثر، اكتب للدعم حتى تُعلم الإدارة المندوب.'
       : 'Le temps de préparation est fixé à la création de la commande (prêt maintenant, 20, 30 ou 40 minutes) et le livreur le voit. Si la commande prend plus de temps, écrivez au support pour que l’admin prévienne le livreur.',
@@ -1275,7 +1275,7 @@ export async function handleApi(db, req, res, url) {
           food_amount: o.food_amount, delivery_amount: o.delivery_amount,
           total_amount: o.total_amount, delivery_code: null,
           pickup_lat: o.pickup_lat ?? null, pickup_lng: o.pickup_lng ?? null,
-          status: o.status, message: 'Order sent. Waiting for Blancoo admin review.',
+          status: o.status, message: 'Order sent. Searching for an online courier.',
         });
         // Order numbers were MAX(number)+1 read outside any transaction:
         // two orders created at the same instant got the same number and
@@ -1295,13 +1295,16 @@ export async function handleApi(db, req, res, url) {
               if (existing) { replayOrder = existing; db.exec('COMMIT'); break; }
             }
             number = nextOrderNumber(db);
-            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, delivery_code_hash, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+            db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, status, delivery_code_hash, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
               // 21 Dec 2026 (notes #17/#18): delivery_code_hash is kept
               // (NOT NULL) but holds the hash of an unguessable random
               // value nobody knows — the column is never verified, never
               // displayed, and no code exists to match it.
-              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, pickupLat, pickupLng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, hashCode(randomId('unused_')), idemKey, Date.now(), Date.now());
-            addEvent(db, id, 'pending_admin', 'Order created, waiting for admin review');
+              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, pickupLat, pickupLng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, 'searching', hashCode(randomId('unused_')), idemKey, Date.now(), Date.now());
+            // 25 Dec 2026 (auto-dispatch, point 4): a new order is born
+            // 'searching' — straight into the broadcast pool, no admin
+            // review gate. The broadcast fan-out happens after COMMIT below.
+            addEvent(db, id, 'searching', 'Order created — searching for an online courier');
             db.exec('COMMIT');
             orderInserted = true;
           } catch (e) {
@@ -1319,9 +1322,22 @@ export async function handleApi(db, req, res, url) {
         if (replayOrder) return json(res, 200, { ...orderReply(replayOrder), replayed: true });
         if (!orderInserted) throw lastNumberErr || new Error('ORDER_NUMBER_FAILED');
         audit(db, me.id, 'create_order', '#' + number, `food ${food} + delivery ${delivery}`);
+        // 25 Dec 2026 (auto-dispatch, point 4): broadcast the new order
+        // to every ONLINE courier (approved + online=1 — the flag set by
+        // POST /api/courier/online, which needs fresh GPS < 5 min in
+        // Oran). Notification + offered_count for each of them; with no
+        // courier online the order simply waits in 'searching', visible
+        // in the admin monitoring view (/api/admin/orders?status=searching,
+        // stats.searchingOrders). The admin is only notified (monitoring),
+        // never asked to assign.
+        const online = db.prepare("SELECT user_id FROM couriers WHERE status='approved' AND online=1").all();
+        for (const c of online) notify(db, c.user_id, 'New order available', `Order #${number} — ${food + delivery} DZD, ${Math.round(distance * 10) / 10} km`, id, 'courier_offer');
+        if (online.length) db.prepare("UPDATE couriers SET offered_count=offered_count+1 WHERE status='approved' AND online=1").run();
+        const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(shopRow.id);
+        if (shopUser) notify(db, shopUser.user_id, 'Order searching for a courier', `Order #${number} — searching for an online courier`, id, 'order_searching');
         const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
-        for (const a of admins) notify(db, a.id, 'New order to review', `Order #${number} from ${shopRow.trade_name} — ${food + delivery} DZD`, id, 'order_new');
-        return json(res, 200, { ok: true, id, number: '#' + number, distance_km: Math.round(distance * 10) / 10, food_amount: food, delivery_amount: delivery, total_amount: food + delivery, delivery_code: null, pickup_lat: pickupLat, pickup_lng: pickupLng, status: 'pending_admin', message: 'Order sent. Waiting for Blancoo admin review.' });
+        for (const a of admins) notify(db, a.id, 'New order — searching for a courier', `Order #${number} from ${shopRow.trade_name} — ${food + delivery} DZD`, id, 'order_new');
+        return json(res, 200, { ok: true, id, number: '#' + number, distance_km: Math.round(distance * 10) / 10, food_amount: food, delivery_amount: delivery, total_amount: food + delivery, delivery_code: null, pickup_lat: pickupLat, pickup_lng: pickupLng, status: 'searching', message: 'Order sent. Searching for an online courier.' });
       }
       if (p.match(/^\/api\/orders\/[^/]+$/) && req.method === 'GET') {
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND shop_id=?').get(p.split('/')[3], shopRow.id);
@@ -1512,7 +1528,11 @@ export async function handleApi(db, req, res, url) {
         const weekStart = Date.now() - 7 * 86400 * 1000;
         const cancels = db.prepare("SELECT COUNT(*) AS c FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE courier_id=?) AND status='cancelled' AND at>=?").get(courierId, weekStart).c;
         if (cancels >= 5) return err(res, 429, 'CANCEL_LIMIT', 'You already cancelled 5 times this week');
-        db.prepare("UPDATE orders SET courier_id=NULL, status='searching', updated_at=? WHERE id=?").run(Date.now(), id);
+        // 25 Dec 2026 (auto-dispatch): guarded conditional update — the
+        // cancel only lands while the order is still accepted and not yet
+        // picked up; a concurrent stage change cannot both succeed.
+        const cr = db.prepare("UPDATE orders SET courier_id=NULL, status='searching', updated_at=? WHERE id=? AND courier_id=? AND status IN ('assigned','arrived_shop')").run(Date.now(), id, courierId);
+        if (cr.changes === 0) return err(res, 400, 'CANNOT_CANCEL', 'This order can no longer be cancelled');
         addEvent(db, id, 'cancelled', `Cancelled by courier ${courierRow.name} — back to searching`);
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Courier cancelled', `Order #${o.number} is searching for a courier again`, id, 'courier_cancelled');
@@ -1530,11 +1550,15 @@ export async function handleApi(db, req, res, url) {
         // whose delivered_at is NULL. ordersToday still counts creations.
         const deliveredToday = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='delivered' AND (delivered_at>=? OR (delivered_at IS NULL AND created_at>=?))").get(day, day).c;
         const pendingOrders = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='pending_admin'").get().c;
+        // 25 Dec 2026 (auto-dispatch): broadcast orders waiting for a
+        // courier to accept — the admin monitoring count for the new flow
+        // (pendingOrders above is legacy 'pending_admin' only).
+        const searchingOrders = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='searching'").get().c;
         const shopsPending = db.prepare("SELECT COUNT(*) AS c FROM shops WHERE status='pending'").get().c;
         const couriersPending = db.prepare("SELECT COUNT(*) AS c FROM couriers WHERE status='pending'").get().c;
         const couriersOnline = db.prepare("SELECT COUNT(*) AS c FROM couriers WHERE status='approved' AND online=1").get().c;
         const fees = db.prepare("SELECT COALESCE(SUM(delivery_amount),0) AS f FROM orders WHERE status='delivered'").get().f;
-        return json(res, 200, { ok: true, ordersToday, deliveredToday, pendingOrders, shopsPending, couriersPending, couriersOnline, blancooFees: fees });
+        return json(res, 200, { ok: true, ordersToday, deliveredToday, pendingOrders, searchingOrders, shopsPending, couriersPending, couriersOnline, blancooFees: fees });
       }
       if (p === '/api/admin/orders' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
@@ -1554,6 +1578,13 @@ export async function handleApi(db, req, res, url) {
         const total = db.prepare(`SELECT COUNT(*) AS c FROM orders WHERE ${where}`).get(...args).c;
         return json(res, 200, { ok: true, page, total, items: rows.map(o => orderView(db, o, viewer)) });
       }
+      // 25 Dec 2026 (auto-dispatch, point 4): new orders are created
+      // 'searching' and skip this gate entirely — the admin is NOT the
+      // normal assignment path any more. /decide stays ONLY for legacy
+      // orders created 'pending_admin' before this deploy (approve to
+      // broadcast them, reject with a reason). Problem-only admin tools
+      // (/assign, /reassign, /cancel, note #30/#31 stage controls) are
+      // unchanged.
       if (p.match(/^\/api\/admin\/orders\/[^/]+\/decide$/) && req.method === 'POST') {
         const id = p.split('/')[4];
         const b = await readBody(req);

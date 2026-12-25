@@ -267,7 +267,7 @@ try {
     return c.data.id;
   }
   async function driveToCustomer(id) {
-    await req('admin', 'POST', `/api/admin/orders/${id}/decide`, { approve: true });
+    // (auto-dispatch: the order is searching at creation — no admin approval)
     const a = await req('admin', 'POST', `/api/admin/orders/${id}/assign`, { courierId });
     if (a.status !== 200) throw new Error('admin assign failed: ' + JSON.stringify(a.data));
     for (const stage of ['arrived-shop', 'picked-up', 'arrived-customer']) {

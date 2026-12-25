@@ -172,7 +172,7 @@ try {
     return c.data.id;
   }
   async function driveToCustomer(id) {
-    await req('admin', 'POST', `/api/admin/orders/${id}/decide`, { approve: true });
+    // (auto-dispatch: the order is searching at creation — no admin approval)
     const a = await req('admin', 'POST', `/api/admin/orders/${id}/assign`, { courierId });
     if (a.status !== 200) throw new Error('admin assign failed: ' + JSON.stringify(a.data));
     for (const stage of ['arrived-shop', 'picked-up', 'arrived-customer']) {
@@ -225,7 +225,7 @@ try {
   r = await req('admin', 'POST', `/api/admin/orders/${orderA}/confirm-delivery`, {});
   check('#30 already-delivered order → 400 WRONG_STAGE', r.status === 400 && r.data.error === 'WRONG_STAGE', JSON.stringify(r.data));
   const orderB = await makeOrder('0661234802');
-  await req('admin', 'POST', `/api/admin/orders/${orderB}/decide`, { approve: true });
+  // (auto-dispatch: order B is searching at creation — no admin approval)
   await req('admin', 'POST', `/api/admin/orders/${orderB}/assign`, { courierId });
   r = await req('admin', 'POST', `/api/admin/orders/${orderB}/confirm-delivery`, {});
   check('#30 assigned order → 400 WRONG_STAGE', r.status === 400 && r.data.error === 'WRONG_STAGE', JSON.stringify(r.data));

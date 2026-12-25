@@ -207,13 +207,13 @@ try {
   check('#27 register with an unknown code succeeds (no reward)', r.status === 200, JSON.stringify(r.data));
   check('#27 unknown code → no reward', rewardsFor().length === 1);
 
-  // 4. Order A: shop creates, admin approves, admin accepts for courier1
-  //    (from 'searching' — the same state the courier's own accept makes).
+  // 4. Order A: shop creates (searching at creation, auto-dispatch),
+  //    admin accepts for courier1 (from 'searching' — the same state the
+  //    courier's own accept makes).
   r = await req('shop', 'POST', '/api/orders', orderBody('0661234701'));
   check('create order A', r.status === 200, JSON.stringify(r.data));
   const orderA = r.data.id;
   check('order A is #1001', r.data.number === '#1001', r.data.number);
-  await req('admin', 'POST', `/api/admin/orders/${orderA}/decide`, { approve: true });
   r = await req('admin', 'POST', `/api/admin/orders/${orderA}/accept-for-courier`, { courierId: courier1Id });
   check('#25 accept-for-courier from searching → assigned', r.status === 200 && r.data.status === 'assigned' && r.data.courier === 'Notes Courier', JSON.stringify(r.data));
   const acceptedCount = dbRead('SELECT accepted_count AS c FROM couriers WHERE id=?', courier1Id)[0].c;
@@ -302,7 +302,12 @@ try {
     if (c.status !== 200) throw new Error('create order failed: ' + JSON.stringify(c.data));
     return c.data.id;
   }
-  async function approve(id) { await req('admin', 'POST', `/api/admin/orders/${id}/decide`, { approve: true }); }
+  // 25 Dec 2026 (auto-dispatch): orders are 'searching' at creation —
+  // approve() now just verifies the broadcast state.
+  async function approve(id) {
+    const d = await req('admin', 'GET', `/api/admin/orders/${id}`);
+    if (d.data?.order?.status !== 'searching') throw new Error('order not searching after create: ' + JSON.stringify(d.data));
+  }
   async function adminAssign(id) {
     const a = await req('admin', 'POST', `/api/admin/orders/${id}/assign`, { courierId: courier1Id });
     if (a.status !== 200) throw new Error('admin assign failed: ' + JSON.stringify(a.data));
@@ -315,8 +320,10 @@ try {
     const so = await req('shop', 'GET', '/api/orders');
     check(`${label}: gone from the shop app`, so.status === 200 && !so.data.items.some(o => o.id === id));
   }
-  // pending_admin
+  // pending_admin (legacy — inserted directly, pre-deploy shape:
+  // new orders are born 'searching' now)
   let oid = await makeOrder('0661234702');
+  dbWrite("UPDATE orders SET status='pending_admin' WHERE id=?", oid);
   r = await req('admin', 'POST', `/api/admin/orders/${oid}/delete`, {});
   check('#25 delete pending_admin order', r.status === 200, JSON.stringify(r.data));
   await deletedEverywhere(oid, '#25 delete pending_admin');

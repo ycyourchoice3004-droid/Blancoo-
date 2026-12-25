@@ -66,8 +66,8 @@ check('notifications: timeline + today summary',
   appJs.includes('class="notif-timeline"') && appJs.includes("t('todaySummary')") &&
   appJs.includes("t('newestFirst')") && appJs.includes("act('markAllRead')") &&
   appJs.includes("t('inboxTitle')") && appJs.includes("act('markRead', n.id)"));
-check('notifications: timeline built from real tickets + pending orders/couriers',
-  appJs.includes("api('/api/admin/orders?status=pending_admin')") &&
+check('notifications: timeline built from real tickets + waiting (searching) orders/couriers',
+  appJs.includes("api('/api/admin/orders?status=searching')") &&
   appJs.includes("api('/api/admin/accounts?role=courier')") &&
   appJs.includes("api('/api/admin/support')"));
 
@@ -343,8 +343,7 @@ try {
   check('shop creates order', r.status === 200 && r.data.number === '#1001', JSON.stringify(r.data));
   const orderId = r.data.id;
   const deliveryFee = r.data.delivery_amount; // distance-dependent; read it, never assume 385
-  r = await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true, reason: '' });
-  check('admin approves order', r.status === 200, JSON.stringify(r.data));
+  // (auto-dispatch: the order is searching at creation — no admin approval)
   r = await req('admin', 'POST', `/api/admin/orders/${orderId}/accept-for-courier`, { courierId });
   check('admin accepts for courier', r.status === 200, JSON.stringify(r.data));
   await req('admin', 'POST', `/api/admin/orders/${orderId}/arrived-shop`, {});

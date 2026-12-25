@@ -216,10 +216,11 @@ try {
   check('#5 fourth order created', r.status === 200, JSON.stringify(r.data));
   const order4 = r.data.id;
 
-  // approve all four orders
+  // 25 Dec 2026 (auto-dispatch): all four orders are 'searching' at
+  // creation — no admin approval step any more.
   for (const id of [order1, order2, order3, order4]) {
-    r = await req('admin', 'POST', `/api/admin/orders/${id}/decide`, { approve: true });
-    check(`admin approves ${id.slice(0, 8)}`, r.status === 200, JSON.stringify(r.data));
+    const v = await req('shop', 'GET', `/api/orders/${id}`);
+    check(`order ${id.slice(0, 8)} is searching at creation (auto-dispatch)`, v.status === 200 && v.data.order.status === 'searching', JSON.stringify(v.data.order?.status));
   }
 
   // 5. #16 + #17/#18 — courier1: far GPS rejected, at-customer accepted,

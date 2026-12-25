@@ -171,7 +171,7 @@ try {
   check('double-submit created exactly 1 order', (shopOrders.data.items || []).filter(o => o.id === orderId).length === 1 && (shopOrders.data.items || []).length === 1, JSON.stringify(shopOrders.data.items?.map(o => o.id)));
 
   // ---- 3. FULL CYCLE -> DELIVERED -> SETTLEMENT LEDGER ----
-  await req('admin', 'POST', `/api/admin/orders/${orderId}/decide`, { approve: true });
+  // (auto-dispatch: the order is searching at creation — no admin approval)
   await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
   await req('courier', 'POST', '/api/courier/online', { online: true });
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
@@ -214,11 +214,10 @@ try {
   check('ledger totals: shop fully paid, fee kept', st2.data.totals.paid_to_shops === 1200 && st2.data.totals.remaining_to_shops === 0 && st2.data.totals.fees_kept === entry.delivery_amount, JSON.stringify(st2.data.totals));
 
   // ---- 3b. ONE-CALL BOARDS (polling reduction) ----
-  // Second order, approved -> searching, so the courier board has an offer.
+  // Second order is searching at creation (auto-dispatch), so the courier board has an offer.
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568', idempotency_key: 'final-test-key-002' });
   check('second order created', r.status === 200, JSON.stringify(r.data));
   const order2Id = r.data.id;
-  await req('admin', 'POST', `/api/admin/orders/${order2Id}/decide`, { approve: true });
   const cBoard = await req('courier', 'GET', '/api/courier/board');
   check('courier board: one call returns offers + own + online + cancels + notifications',
     cBoard.status === 200 && (cBoard.data.offers || []).length === 1 && (cBoard.data.own || []).some(o => o.id === orderId)
