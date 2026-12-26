@@ -47,7 +47,12 @@ try {
 
   // 100 concurrent merchant sign-ups, distinct emails, one source.
   const t0 = Date.now();
-  const results = { ok: 0, tooMany: 0, other: {} };
+  // PR #35 added an auth rate limit (20/min) that also gates /api/register,
+  // so excess sign-ups are refused with 429 RATE_LIMITED once that window
+  // is full, before they reach the register cap. Both codes are 429
+  // refusals; the register cap is proven by the DB checks below (exactly
+  // 10 users — the auth limit alone would allow 20 through).
+  const results = { ok: 0, tooMany: 0, rateLimited: 0, other: {} };
   await Promise.all(Array.from({ length: 100 }, (_, i) =>
     fetch(BASE + '/api/register', {
       method: 'POST',
@@ -67,12 +72,14 @@ try {
       const j = await res.json().catch(() => ({}));
       if (res.status === 200) results.ok++;
       else if (res.status === 429 && j.error === 'TOO_MANY_ATTEMPTS') results.tooMany++;
+      else if (res.status === 429 && j.error === 'RATE_LIMITED') results.rateLimited++;
       else results.other[`${res.status}:${j.error || '?'}`] = (results.other[`${res.status}:${j.error || '?'}`] || 0) + 1;
     }).catch((e) => { results.other['fetch:' + e.message] = (results.other['fetch:' + e.message] || 0) + 1; })
   ));
   const wallMs = Date.now() - t0;
   check('100 concurrent sign-ups: 10 succeed', results.ok === 10, JSON.stringify(results));
-  check('100 concurrent sign-ups: 90 refused 429 TOO_MANY_ATTEMPTS', results.tooMany === 90, JSON.stringify(results));
+  check('100 concurrent sign-ups: 90 refused 429 (register cap and/or auth limiter)', results.tooMany + results.rateLimited === 90, JSON.stringify(results));
+  check('100 concurrent sign-ups: register cap engaged', results.tooMany > 0, JSON.stringify(results));
   check('100 concurrent sign-ups: no other outcome', Object.keys(results.other).length === 0, JSON.stringify(results.other));
   console.log(`NOTE  wall time ${wallMs}ms (was 6,475ms before the fix)`);
 
@@ -87,7 +94,7 @@ try {
     }),
   });
   const oneMoreJson = await oneMore.json().catch(() => ({}));
-  check('101st registration still refused 429', oneMore.status === 429 && oneMoreJson.error === 'TOO_MANY_ATTEMPTS', `status=${oneMore.status} ${JSON.stringify(oneMoreJson)}`);
+  check('101st registration still refused 429', oneMore.status === 429 && (oneMoreJson.error === 'TOO_MANY_ATTEMPTS' || oneMoreJson.error === 'RATE_LIMITED'), `status=${oneMore.status} ${JSON.stringify(oneMoreJson)}`);
 
   // Only the 10 allowed registrations landed in the DB.
   check('DB has exactly 10 users', dbGet('SELECT COUNT(*) c FROM users').c === 10, JSON.stringify(dbGet('SELECT COUNT(*) c FROM users')));

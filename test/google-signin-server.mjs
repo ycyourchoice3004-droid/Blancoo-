@@ -167,14 +167,23 @@ ga.__setGoogleFetch(async (url, opts) => {
   return fetch(url, opts);
 });
 // start a fresh Google flow for the given app; returns the state value
+// PR #35 (26 Dec 2026): the auth bucket is 20/min per source, and this
+// file runs ~11 starts + ~12 callbacks from one source inside a minute,
+// so the 8th start 429s. Each flow therefore gets its own source
+// (10.2.0.x) — start and callback of one flow share it, like a real
+// user keeping one IP through the flow. The anon calls (login,
+// register, bad starts, bare callbacks, complete) stay on localhost
+// and total ~13, under the bucket.
+let flowN = 0;
 async function startFlow(app) {
-  const r = await raw('GET', `/api/auth/google/start?app=${app}`);
+  const src = '10.2.0.' + (++flowN);
+  const r = await raw('GET', `/api/auth/google/start?app=${app}`, { forwardedFor: src });
   check(`start ${app} → 302 to Google`, r.status === 302 && !!r.location && r.location.startsWith('https://accounts.google.com/o/oauth2/v2/auth'), `status=${r.status} loc=${r.location}`);
   const u = new URL(r.location);
-  return { state: u.searchParams.get('state'), url: u };
+  return { state: u.searchParams.get('state'), url: u, src };
 }
-async function callback(state, { app = null } = {}) {
-  return raw('GET', `/api/auth/google/callback?code=test-auth-code&state=${encodeURIComponent(state)}`);
+async function callback(state, { app = null, src = null } = {}) {
+  return raw('GET', `/api/auth/google/callback?code=test-auth-code&state=${encodeURIComponent(state)}`, { forwardedFor: src });
 }
 
 try {
@@ -257,14 +266,14 @@ try {
   const usersBefore = dbRead('SELECT COUNT(*) AS c FROM users')[0].c;
   const sNo = await startFlow('merchant');
   nextIdToken = makeIdToken('nobody@blancoo.dz');
-  cb = await callback(sNo.state);
+  cb = await callback(sNo.state, { src: sNo.src });
   check('callback unknown email → no_account', cb.status === 302 && new URL(cb.location).searchParams.get('google_error') === 'no_account', `loc=${cb.location}`);
   check('no_account created no user', dbRead('SELECT COUNT(*) AS c FROM users')[0].c === usersBefore);
 
   // 7. callback: pending user → not_active
   const sPend = await startFlow('courier');
   nextIdToken = makeIdToken('google-pending@blancoo.dz');
-  cb = await callback(sPend.state);
+  cb = await callback(sPend.state, { src: sPend.src });
   check('callback pending user → not_active', cb.status === 302 && new URL(cb.location).searchParams.get('google_error') === 'not_active', `loc=${cb.location}`);
 
   // 8. callback: bad tokens → google_failed (unverified email, wrong
@@ -277,20 +286,20 @@ try {
   ]) {
     const s = await startFlow('merchant');
     nextIdToken = token;
-    cb = await callback(s.state);
+    cb = await callback(s.state, { src: s.src });
     check(`callback ${label} → google_failed`, cb.status === 302 && new URL(cb.location).searchParams.get('google_error') === 'google_failed', `loc=${cb.location}`);
   }
 
   // 9. happy path: shop user → google_code, NO session yet; complete → 200
   const sShop = await startFlow('merchant');
   nextIdToken = makeIdToken('google-shop@blancoo.dz');
-  cb = await callback(sShop.state);
+  cb = await callback(sShop.state, { src: sShop.src });
   const code = cb.location ? new URL(cb.location).searchParams.get('google_code') : null;
   check('callback shop → merchant URL + google_code', cb.status === 302 && !!cb.location && cb.location.startsWith('https://blancoo-merchant.pages.dev/') && !!code, `loc=${cb.location}`);
   check('callback sets NO session cookie', !cb.setCookie, `set-cookie=${cb.setCookie}`);
   // reusing the same state must now fail
   nextIdToken = makeIdToken('google-shop@blancoo.dz');
-  cb = await callback(sShop.state);
+  cb = await callback(sShop.state, { src: sShop.src });
   check('callback reused state → invalid_state', cb.status === 302 && new URL(cb.location).searchParams.get('google_error') === 'invalid_state', `loc=${cb.location}`);
   r = await req('shop', 'POST', '/api/auth/google/complete', { code });
   check('complete happy path → 200 merchant', r.status === 200 && r.data.user?.role === 'merchant', JSON.stringify(r.data));
@@ -304,7 +313,7 @@ try {
   // expired login code must fail
   const sExp = await startFlow('courier');
   nextIdToken = makeIdToken('google-courier@blancoo.dz');
-  cb = await callback(sExp.state);
+  cb = await callback(sExp.state, { src: sExp.src });
   const codeExp = new URL(cb.location).searchParams.get('google_code');
   dbWrite('UPDATE google_login_codes SET expires_at=? WHERE code_hash=?', Date.now() - 1000, createHash('sha256').update(codeExp).digest('hex'));
   r = await req('anon', 'POST', '/api/auth/google/complete', { code: codeExp });
@@ -317,7 +326,7 @@ try {
   //     with the emailed code completes the login.
   const sAdmin = await startFlow('admin');
   nextIdToken = makeIdToken('google-admin@blancoo.dz');
-  cb = await callback(sAdmin.state);
+  cb = await callback(sAdmin.state, { src: sAdmin.src });
   const twofaId = cb.location ? new URL(cb.location).searchParams.get('twofaId') : null;
   check('callback admin+2FA → admin URL + twofaId', cb.status === 302 && !!cb.location && cb.location.startsWith('https://blancoo.xyz/') && !!twofaId, `loc=${cb.location}`);
   check('admin 2FA callback sets NO session cookie', !cb.setCookie, `set-cookie=${cb.setCookie}`);

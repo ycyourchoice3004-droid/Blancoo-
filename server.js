@@ -8,6 +8,7 @@ import { loadEnv, config } from './src/util.js';
 import { openDb } from './src/db.js';
 import { handleApi, err } from './src/api.js';
 import { scheduleDailyBackup } from './src/backup.js';
+import { recordRequest, normalizeRoute } from './src/metrics.js';
 
 loadEnv();
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -58,6 +59,12 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
     if (url.pathname.startsWith('/api/')) {
+      // Observability (26 Dec 2026): every API request is timed and
+      // counted by route (see src/metrics.js, GET /api/admin/metrics).
+      // 'finish' fires for every outcome — handler return, thrown
+      // error, 429 — so the counts stay complete.
+      const started = Date.now();
+      res.on('finish', () => recordRequest(normalizeRoute(url.pathname), res.statusCode || 500, Date.now() - started));
       await handleApi(db, req, res, url);
     } else {
       serveStatic(req, res, url.pathname);
