@@ -147,6 +147,7 @@ CREATE TABLE IF NOT EXISTS declines (
   at INTEGER NOT NULL,
   UNIQUE(order_id, courier_id)
 );
+CREATE INDEX IF NOT EXISTS idx_declines_courier ON declines(courier_id, order_id);
 
 CREATE TABLE IF NOT EXISTS tickets (
   id TEXT PRIMARY KEY,
@@ -169,6 +170,7 @@ CREATE TABLE IF NOT EXISTS ticket_messages (
   body TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_ticket_messages_ticket ON ticket_messages(ticket_id, at);
 
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
@@ -192,6 +194,7 @@ CREATE TABLE IF NOT EXISTS email_verifications (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_email_verif_user ON email_verifications(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_email_verif_token ON email_verifications(token_hash);
 
 CREATE TABLE IF NOT EXISTS password_resets (
   id TEXT PRIMARY KEY,
@@ -214,6 +217,7 @@ CREATE TABLE IF NOT EXISTS twofa_codes (
   purpose TEXT NOT NULL DEFAULT 'login',
   created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_twofa_user ON twofa_codes(user_id, created_at DESC);
 
 -- Google sign-in (idea #32, 22 Dec 2026): OAuth2 code flow state +
 -- one-time login codes. Both single-use, short-lived, stored only as
@@ -314,6 +318,7 @@ CREATE TABLE IF NOT EXISTS admin_invites (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_invites_email ON admin_invites(email, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_invites_token ON admin_invites(token_hash);
 
 CREATE TABLE IF NOT EXISTS settlement_ops (
   id TEXT PRIMARY KEY,

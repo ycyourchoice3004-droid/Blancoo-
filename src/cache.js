@@ -46,3 +46,18 @@ export class TtlCache {
 }
 
 export const cache = new TtlCache();
+
+// Perf (26 Dec 2026, fix #8): plain-function API over the singleton,
+// for the perf-15 test and any caller that prefers functions over the
+// class. Same store, same TTL semantics as TtlCache.
+export function cacheGet(key) { return cache.get(key); }
+export function cacheSet(key, value, ttlMs) { cache.set(key, value, ttlMs); return value; }
+export function cacheDel(key) { cache.invalidate(key); }
+export function cacheOrCompute(key, ttlMs, fn) {
+  const hit = cache.get(key);
+  if (hit !== undefined) return hit;
+  const v = fn();
+  cache.set(key, v, ttlMs);
+  return v;
+}
+export function cacheClear() { cache.reset(); }
