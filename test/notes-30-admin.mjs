@@ -108,7 +108,7 @@ check('cache buster bumped on both refs, old value gone',
   html.includes('/app.js?v=20261225-auto-dispatch') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
-  pkg.scripts.test.endsWith(' && node test/systems-concepts.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/auto-dispatch.mjs')); // UPDATED 26 Dec 2026 (PR #35 + reel 3): the test script now ends with systems-concepts.mjs, after register-rate-limit.mjs.
+  pkg.scripts.test.endsWith(' && node test/perf-15-fixes.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/auto-dispatch.mjs')); // UPDATED 26 Dec 2026 (perf reel, 26 Dec 2026): the test script now ends with perf-15-fixes.mjs, after systems-concepts.mjs.
 
 // ---- live end-to-end check (throwaway DB, port 3469) ----
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-30-admin-'));

@@ -226,6 +226,28 @@ function pageOf(q) {
 // human order number ("#1042") the apps show and tap through to.
 // When orderId is given and orderCode is not, it is looked up from the
 // orders table. Titles are unchanged (admin UI + adapter fallback parse).
+// Perf (26 Dec 2026, fix #6): heavy work off the request path. Mail
+// (Resend round-trip) and Telegram must never delay the response.
+// background() runs the promise without awaiting it; the .catch()
+// keeps a rejection from becoming an unhandled rejection (which would
+// crash the Node process). Only for fail-open sends whose result the
+// response never uses — never for /api/resend-verification (its
+// response returns sent: true/false) or inside sendVerificationEmail
+// (its { sent } return must stay truthful).
+function background(promise, label) {
+  Promise.resolve(promise).catch((e) => console.error(`[background:${label}]`, e?.message || e));
+}
+
+// Perf (26 Dec 2026, fix #7): placeholders for an IN (...) list.
+function inList(ids) { return ids.map(() => '?').join(','); }
+
+// Perf (26 Dec 2026, fix #14): the columns list endpoints actually
+// need. Orders exclude delivery_code_hash, code_attempts,
+// code_locked_until and idempotency_key (never shown in a list);
+// notifications exclude user_id (the caller already knows who they are).
+const ORDER_LIST_COLS = 'id, number, shop_id, courier_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, status, created_at, updated_at, delivery_photo';
+const NOTIF_COLS = 'id, title, body, order_id, kind, order_code, is_read, created_at';
+
 function notify(db, userId, title, body, orderId = null, kind = '', orderCode = '') {
   if (orderId && !orderCode) {
     const o = db.prepare('SELECT number FROM orders WHERE id=?').get(orderId);
@@ -334,10 +356,14 @@ function uniqueReferralCode(db, phone) {
 
 // Role-scoped order view: couriers never see customer data or the delivery code
 // before they are the assigned courier, and never see the code at all.
-function orderView(db, o, viewer) {
+// Perf (26 Dec 2026, fix #7): the view builder, split from the
+// fetching so a whole page can be enriched with 4 batched queries
+// (orderViews) instead of up to 4 queries per order (orderView).
+// The built object is identical to what orderView returned: same
+// fields, same order, same visibility rules.
+function buildOrderView(o, viewer, shop, courierRow, deliveredAt, rejectReason) {
   const isCourier = viewer.role === 'courier';
   const assigned = isCourier && o.courier_id === viewer.courierId;
-  const shop = db.prepare('SELECT trade_name, shop_name, street, commune, lat, lng, phone FROM shops WHERE id=?').get(o.shop_id);
   const view = {
     id: o.id, number: '#' + o.number, shop_id: o.shop_id,
     shop_name: shop?.shop_name || '', trade_name: shop?.trade_name || '',
@@ -355,27 +381,22 @@ function orderView(db, o, viewer) {
   // Assigned-courier identity + live GPS (only for the admin, the owning
   // shop, or the assigned courier himself — offers have no courier yet).
   // Field names match what blancoo-adapter.js mapOrderView() reads.
-
   const showCourier = viewer.role !== 'courier' || assigned;
-  if (o.courier_id && showCourier) {
-    const c = db.prepare('SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.id=?').get(o.courier_id);
-    if (c) {
-      view.courier_name = c.name || '';
-      view.courier_phone = c.phone || '';
-      view.courier_vehicle = c.vehicle || '';
-      view.courier_lat = c.last_lat ?? null;
-      view.courier_lng = c.last_lng ?? null;
-      view.courier_location_at = c.last_gps_at ?? null;
-    }
+  if (o.courier_id && showCourier && courierRow) {
+    const c = courierRow;
+    view.courier_name = c.name || '';
+    view.courier_phone = c.phone || '';
+    view.courier_vehicle = c.vehicle || '';
+    view.courier_lat = c.last_lat ?? null;
+    view.courier_lng = c.last_lng ?? null;
+    view.courier_location_at = c.last_gps_at ?? null;
   }
   // deliveredAt: timestamp of the 'delivered' order event (orders table has
   // no delivered_at column; the event log is the source of truth).
-  const deliveredAt = db.prepare("SELECT MAX(at) AS t FROM order_events WHERE order_id=? AND status='delivered'").get(o.id)?.t || null;
   view.delivered_at = deliveredAt;
   // rejectReason: the note stored on the 'rejected' event by the decide
   // handler (setOrderStatus puts the admin's reason in the event note).
-  const rejectRow = db.prepare("SELECT note FROM order_events WHERE order_id=? AND status='rejected' ORDER BY at DESC LIMIT 1").get(o.id);
-  view.reject_reason = rejectRow ? rejectRow.note : null;
+  view.reject_reason = rejectReason;
   if (!isCourier || assigned) {
     view.customer_name = o.customer_name; view.customer_surname = o.customer_surname;
     view.customer_phone = o.customer_phone; view.customer_address = o.customer_address;
@@ -393,6 +414,38 @@ function orderView(db, o, viewer) {
   // orders.delivery_photo (exposed above as delivery_photo_url). No order
   // view carries a code any more — not for the shop, not for the admin.
   return view;
+}
+
+// Single order: unchanged behaviour (up to 4 queries for 1 order is fine).
+function orderView(db, o, viewer) {
+  const shop = db.prepare('SELECT trade_name, shop_name, street, commune, lat, lng, phone FROM shops WHERE id=?').get(o.shop_id);
+  const isCourier = viewer.role === 'courier';
+  const assigned = isCourier && o.courier_id === viewer.courierId;
+  const showCourier = viewer.role !== 'courier' || assigned;
+  const courierRow = (o.courier_id && showCourier)
+    ? db.prepare('SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.id=?').get(o.courier_id)
+    : null;
+  const deliveredAt = db.prepare("SELECT MAX(at) AS t FROM order_events WHERE order_id=? AND status='delivered'").get(o.id)?.t || null;
+  const rejectRow = db.prepare("SELECT note FROM order_events WHERE order_id=? AND status='rejected' ORDER BY at DESC LIMIT 1").get(o.id);
+  return buildOrderView(o, viewer, shop, courierRow, deliveredAt, rejectRow ? rejectRow.note : null);
+}
+
+// A whole page of orders, enriched with 4 queries total (not 4 per
+// order): shops, couriers, delivered times, reject reasons — one
+// IN (...) each. Pages are at most 20 rows, far below SQLite's
+// variable limit.
+function orderViews(db, rows, viewer) {
+  if (!rows.length) return [];
+  const shopIds = [...new Set(rows.map(o => o.shop_id))];
+  const shops = new Map(db.prepare(`SELECT id, trade_name, shop_name, street, commune, lat, lng, phone FROM shops WHERE id IN (${inList(shopIds)})`).all(...shopIds).map(s => [s.id, s]));
+  const courierIds = [...new Set(rows.map(o => o.courier_id).filter(Boolean))];
+  const couriers = new Map(courierIds.length
+    ? db.prepare(`SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.id IN (${inList(courierIds)})`).all(...courierIds).map(c => [c.id, c])
+    : []);
+  const orderIds = rows.map(o => o.id);
+  const delivered = new Map(db.prepare(`SELECT order_id, MAX(at) AS t FROM order_events WHERE order_id IN (${inList(orderIds)}) AND status='delivered' GROUP BY order_id`).all(...orderIds).map(r => [r.order_id, r.t]));
+  const rejects = new Map(db.prepare(`SELECT e.order_id, e.note FROM order_events e WHERE e.order_id IN (${inList(orderIds)}) AND e.status='rejected' AND e.at = (SELECT MAX(at) FROM order_events WHERE order_id = e.order_id AND status='rejected')`).all(...orderIds).map(r => [r.order_id, r.note]));
+  return rows.map(o => buildOrderView(o, viewer, shops.get(o.shop_id), couriers.get(o.courier_id), delivered.get(o.id) ?? null, rejects.get(o.id) ?? null));
 }
 
 function saveUpload(kind, b64) {
@@ -467,22 +520,73 @@ function currentOrderForUser(db, userId, role) {
 }
 
 // 22 Dec 2026 (note #24): enrich a support ticket for the admin view —
+// Perf (26 Dec 2026, fix #7): batched currentOrderForUser — one query
+// per role for a whole list of users, instead of 2 queries per user.
+// Returns Map user_id -> { number, status } | null. The latest active
+// order per user wins (ORDER BY updated_at DESC, first row kept).
+function currentOrdersForUsers(db, pairs) {
+  const out = new Map(pairs.map(p => [p.user_id, null]));
+  const courierUsers = pairs.filter(p => p.role === 'courier').map(p => p.user_id);
+  const merchantUsers = pairs.filter(p => p.role === 'merchant').map(p => p.user_id);
+  if (courierUsers.length) {
+    const cmap = new Map(db.prepare(`SELECT user_id, id FROM couriers WHERE user_id IN (${inList(courierUsers)})`).all(...courierUsers).map(c => [c.user_id, c.id]));
+    const byCourierId = new Map([...cmap].map(([uid, cid]) => [cid, uid]));
+    const ids = [...cmap.values()];
+    if (ids.length) {
+      const rows = db.prepare(`SELECT courier_id, number, status FROM orders WHERE courier_id IN (${inList(ids)}) AND status IN (${ACTIVE_ORDER_STATUSES.map(s => `'${s}'`).join(',')}) ORDER BY updated_at DESC`).all(...ids);
+      const seen = new Set();
+      for (const r of rows) {
+        if (seen.has(r.courier_id)) continue;
+        seen.add(r.courier_id);
+        out.set(byCourierId.get(r.courier_id), { number: '#' + r.number, status: r.status });
+      }
+    }
+  }
+  if (merchantUsers.length) {
+    const smap = new Map(db.prepare(`SELECT user_id, id FROM shops WHERE user_id IN (${inList(merchantUsers)})`).all(...merchantUsers).map(s => [s.user_id, s.id]));
+    const byShopId = new Map([...smap].map(([uid, sid]) => [sid, uid]));
+    const ids = [...smap.values()];
+    if (ids.length) {
+      const rows = db.prepare(`SELECT shop_id, number, status FROM orders WHERE shop_id IN (${inList(ids)}) AND status IN (${ACTIVE_ORDER_STATUSES.map(s => `'${s}'`).join(',')}) ORDER BY updated_at DESC`).all(...ids);
+      const seen = new Set();
+      for (const r of rows) {
+        if (seen.has(r.shop_id)) continue;
+        seen.add(r.shop_id);
+        out.set(byShopId.get(r.shop_id), { number: '#' + r.number, status: r.status });
+      }
+    }
+  }
+  return out;
+}
+
 // requester name + phone, their current order (number + stage, if any),
 // the request/order type (kind) and what they need (first message
 // excerpt). Additive only: the raw ticket row is kept whole.
-function enrichTicket(db, t) {
-  const u = db.prepare('SELECT name, phone FROM users WHERE id=?').get(t.user_id);
-  const first = db.prepare('SELECT body FROM ticket_messages WHERE ticket_id=? ORDER BY at ASC LIMIT 1').get(t.id);
-  const current = currentOrderForUser(db, t.user_id, t.role);
-  return {
-    ...t,
-    requester_name: u ? u.name : null,
-    requester_phone: u ? u.phone : null,
-    requester_role: t.role,
-    current_order_number: current ? current.number : null,
-    current_order_status: current ? current.status : null,
-    first_message: first ? first.body.slice(0, 200) : null,
-  };
+// Perf (26 Dec 2026, fix #7): batched enrichTicket — one query each
+// for users, first messages and current orders, for the whole page
+// (was up to 4 queries per ticket). Single-ticket callers can use
+// enrichTickets(db, [t])[0].
+function enrichTickets(db, rows) {
+  if (!rows.length) return [];
+  const userIds = [...new Set(rows.map(t => t.user_id))];
+  const users = new Map(db.prepare(`SELECT id, name, phone FROM users WHERE id IN (${inList(userIds)})`).all(...userIds).map(u => [u.id, u]));
+  const ticketIds = rows.map(t => t.id);
+  const firsts = new Map(db.prepare(`SELECT m.ticket_id, m.body FROM ticket_messages m WHERE m.ticket_id IN (${inList(ticketIds)}) AND m.at = (SELECT MIN(at) FROM ticket_messages WHERE ticket_id = m.ticket_id)`).all(...ticketIds).map(m => [m.ticket_id, m.body]));
+  const currents = currentOrdersForUsers(db, rows.map(t => ({ user_id: t.user_id, role: t.role })));
+  return rows.map(t => {
+    const u = users.get(t.user_id);
+    const current = currents.get(t.user_id);
+    const first = firsts.get(t.id);
+    return {
+      ...t,
+      requester_name: u ? u.name : null,
+      requester_phone: u ? u.phone : null,
+      requester_role: t.role,
+      current_order_number: current ? current.number : null,
+      current_order_status: current ? current.status : null,
+      first_message: first ? first.slice(0, 200) : null,
+    };
+  });
 }
 
 function htmlPage(res, status, title, body) {
@@ -745,17 +849,17 @@ export async function handleApi(db, req, res, url) {
       recordSecurityEvent(db, source, 'register', email);
       // 21 Dec 2026 (note #21): a new shop/courier waiting for approval
       // alerts the admin on every channel (in-app + email + Telegram).
-      await alertAdmins(db, {
+      background(alertAdmins(db, {
         title: 'New registration',
         body: `${b.role === 'merchant' ? 'Shop' : 'Courier'} ${b.name} is waiting for approval`,
         kind: 'support_new',
         emailSubject: `Blancoo — ${b.role === 'merchant' ? 'nouvelle boutique' : 'nouveau livreur'} en attente`,
         emailBody: `${b.role === 'merchant' ? 'Une nouvelle boutique' : 'Un nouveau livreur'} attend votre approbation :\n${b.name} (${email})\nOuvrez l’administration Blancoo pour accepter ou refuser.`,
         telegramText: `Blancoo — ${b.role === 'merchant' ? 'nouvelle boutique' : 'nouveau livreur'} en attente : ${b.name} (${email})`,
-      });
+      }), 'admin-alert');
       // CLOSURE 1 — A7: verification mail. Fail-open (see helper): a
       // mail failure never fails registration.
-      await sendVerificationEmail(db, { id: userId, email });
+      background(sendVerificationEmail(db, { id: userId, email }), 'verify-mail');
       return json(res, 200, { ok: true, message: 'Registration received. An admin must approve your account before you can log in.' });
     }
 
@@ -813,7 +917,7 @@ export async function handleApi(db, req, res, url) {
         db.prepare('INSERT INTO twofa_codes (id, user_id, code_hash, expires_at, created_at) VALUES (?,?,?,?,?)')
           .run(rowId, user.id, hashCode(code), Date.now() + 30 * 60 * 1000, Date.now());
         const { title, body } = codeMail('2fa', code, 30);
-        await sendMail(user.email, title, body);
+        background(sendMail(user.email, title, body), 'login-2fa-mail');
         return json(res, 200, { ok: true, need2fa: true, twofaId: rowId });
       }
       return finishLogin(db, res, user);
@@ -855,7 +959,7 @@ export async function handleApi(db, req, res, url) {
         .run(newId, row.user_id, hashCode(code), Date.now() + 30 * 60 * 1000, 'login', Date.now());
       const user = db.prepare('SELECT * FROM users WHERE id=?').get(row.user_id);
       const { title, body } = codeMail('2fa', code, 30);
-      await sendMail(user.email, title, body);
+      background(sendMail(user.email, title, body), '2fa-resend-mail');
       return json(res, 200, { ok: true, twofaId: newId });
     }
 
@@ -921,7 +1025,7 @@ export async function handleApi(db, req, res, url) {
         db.prepare('INSERT INTO twofa_codes (id, user_id, code_hash, expires_at, purpose, created_at) VALUES (?,?,?,?,?,?)')
           .run(rowId, user.id, hashCode(code), Date.now() + 30 * 60 * 1000, 'login', Date.now());
         const { title, body } = codeMail('2fa', code, 30);
-        await sendMail(user.email, title, body);
+        background(sendMail(user.email, title, body), 'google-2fa-mail');
         audit(db, user.id, 'google_login_2fa', user.email);
         return googleRedirect(res, row.app, { twofaId: rowId });
       }
@@ -970,7 +1074,7 @@ export async function handleApi(db, req, res, url) {
           db.prepare('INSERT INTO password_resets (id, user_id, code_hash, expires_at, created_at) VALUES (?,?,?,?,?)')
             .run(randomId('pr_'), user.id, hashCode(code), Date.now() + 15 * 60 * 1000, Date.now());
           const { title, body } = codeMail('reset', code, 15);
-          await sendMail(user.email, title, body);
+          background(sendMail(user.email, title, body), 'reset-mail');
         }
       }
       return json(res, 200, { ok: true, message: 'If this email is registered, a code was sent.' });
@@ -1043,7 +1147,7 @@ export async function handleApi(db, req, res, url) {
     }
     if (p === '/api/notifications' && req.method === 'GET') {
       const { page, limit, offset } = pageOf(q);
-      const rows = db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?').all(me.id, limit, offset);
+      const rows = db.prepare(`SELECT ${NOTIF_COLS} FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(me.id, limit, offset);
       const unread = db.prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND is_read=0').get(me.id).c;
       return json(res, 200, { ok: true, page, unread, items: rows });
     }
@@ -1067,7 +1171,7 @@ export async function handleApi(db, req, res, url) {
         : db.prepare('SELECT * FROM tickets WHERE user_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?').all(me.id, limit, offset);
       // 22 Dec 2026 (note #24): enriched with requester info, current
       // order and first message (see enrichTicket above).
-      return json(res, 200, { ok: true, page, items: rows.map((t) => enrichTicket(db, t)) });
+      return json(res, 200, { ok: true, page, items: enrichTickets(db, rows) });
     }
     if (p === '/api/support/tickets' && req.method === 'POST') {
       const b = await readBody(req);
@@ -1109,7 +1213,7 @@ export async function handleApi(db, req, res, url) {
         .run(randomId('tm_'), id, me.id, me.role, cleanStr(b.message, 2000), Date.now());
       // 21 Dec 2026 (note #21): a support request alerts the admin on
       // every channel (in-app + email + Telegram) so the reply is fast.
-      await alertAdmins(db, {
+      background(alertAdmins(db, {
         title: 'New support ticket',
         body: `${me.name}: ${cleanStr(b.subject || b.kind || '', 100)}`,
         orderId: b.orderId || null,
@@ -1117,7 +1221,7 @@ export async function handleApi(db, req, res, url) {
         emailSubject: `Blancoo — demande de support (${me.role === 'merchant' ? 'boutique' : me.role === 'courier' ? 'livreur' : me.role})`,
         emailBody: `${me.name} (${me.email}) demande de l’aide :\n${cleanStr(b.subject || b.kind || '', 200)}\n${cleanStr(b.message || '', 500)}\nOuvrez l’administration Blancoo pour répondre.`,
         telegramText: `Blancoo — support : ${me.name} (${me.role}) — ${cleanStr(b.subject || b.kind || '', 100)}`,
-      });
+      }), 'admin-alert');
       return json(res, 200, { ok: true, id });
     }
     if (p.match(/^\/api\/support\/tickets\/[^/]+\/messages$/) && req.method === 'GET') {
@@ -1174,7 +1278,7 @@ export async function handleApi(db, req, res, url) {
       db.prepare('INSERT INTO ticket_messages (id, ticket_id, sender_id, sender_role, body, at) VALUES (?,?,?,?,?,?)')
         .run(randomId('tm_'), ticketId, me.id, 'assistant', reply, Date.now());
       if (escalate) {
-        await alertAdmins(db, {
+        background(alertAdmins(db, {
           title: 'Support escalation',
           body: `${me.name} needs a real agent: ${problem || message}`,
           orderId: b.orderId || null,
@@ -1182,7 +1286,7 @@ export async function handleApi(db, req, res, url) {
           emailSubject: 'Blancoo — un client demande un agent réel',
           emailBody: `${me.name} (${me.email}, ${role === 'courier' ? 'livreur' : 'boutique'}) demande un agent réel :\n${problem}\n${message}\nOuvrez l’administration Blancoo pour répondre.`,
           telegramText: `Blancoo — support : ${me.name} demande un agent réel — ${problem || message}`,
-        });
+        }), 'admin-alert');
       }
       return json(res, 200, { ok: true, reply, escalate, ticket_id: ticketId });
     }
@@ -1247,15 +1351,16 @@ export async function handleApi(db, req, res, url) {
         return json(res, 200, { ok: true, shop: shopRow, orders: orders.c, revenue, deliveredToday: today.c, activeOrders: active });
       }
       if (p === '/api/shop/wallet' && req.method === 'GET') {
-        const rows = db.prepare("SELECT * FROM orders WHERE shop_id=? AND status='delivered' ORDER BY created_at DESC LIMIT 20").all(shopRow.id);
+        const rows = db.prepare("SELECT number, food_amount, delivery_amount, total_amount, created_at FROM orders WHERE shop_id=? AND status='delivered' ORDER BY created_at DESC LIMIT 20").all(shopRow.id);
         const food = db.prepare("SELECT COALESCE(SUM(food_amount),0) AS f, COALESCE(SUM(delivery_amount),0) AS d FROM orders WHERE shop_id=? AND status='delivered'").get(shopRow.id);
         return json(res, 200, { ok: true, foodOwedToShop: food.f, blancooFees: food.d, items: rows.map(o => ({ number: '#' + o.number, food_amount: o.food_amount, delivery_amount: o.delivery_amount, total: o.total_amount, at: o.created_at })) });
       }
       if (p === '/api/orders' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
-        let rows = db.prepare('SELECT * FROM orders WHERE shop_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?').all(shopRow.id, limit, offset);
-        if (q.status) rows = rows.filter(r => r.status === q.status);
-        return json(res, 200, { ok: true, page, items: rows.map(o => orderView(db, o, viewer)) });
+        let rows;
+        if (q.status) rows = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE shop_id=? AND status=? ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(shopRow.id, q.status, limit, offset);
+        else rows = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE shop_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(shopRow.id, limit, offset);
+        return json(res, 200, { ok: true, page, items: orderViews(db, rows, viewer) });
       }
       // FINAL EXECUTION (20 Dec 2026): one-call merchant board, the twin
       // of /api/courier/board. The Pages merchant app polls every cycle:
@@ -1265,10 +1370,10 @@ export async function handleApi(db, req, res, url) {
       // in ONE call. Pagination still uses /api/orders; the board is the
       // polling cycle only.
       if (p === '/api/shop/board' && req.method === 'GET') {
-        const rows = db.prepare('SELECT * FROM orders WHERE shop_id=? ORDER BY created_at DESC LIMIT 20').all(shopRow.id);
-        const notifRows = db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 20').all(me.id);
+        const rows = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE shop_id=? ORDER BY created_at DESC LIMIT 20`).all(shopRow.id);
+        const notifRows = db.prepare(`SELECT ${NOTIF_COLS} FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 20`).all(me.id);
         const unread = db.prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND is_read=0').get(me.id).c;
-        return json(res, 200, { ok: true, page: 1, orders: rows.map(o => orderView(db, o, viewer)), hasMore: rows.length === 20, unread, notifications: notifRows });
+        return json(res, 200, { ok: true, page: 1, orders: orderViews(db, rows, viewer), hasMore: rows.length === 20, unread, notifications: notifRows });
       }
       if (p === '/api/orders' && req.method === 'POST') {
         const b = await readBody(req);
@@ -1459,13 +1564,13 @@ export async function handleApi(db, req, res, url) {
         return json(res, 200, { ok: true, online: !!b.online });
       }
       if (p === '/api/courier/available-orders' && req.method === 'GET') {
-        const rows = db.prepare(`SELECT * FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId);
-        return json(res, 200, { ok: true, items: rows.map(o => orderView(db, o, viewer)), cancels_this_week: cancelsThisWeek(db, courierId) });
+        const rows = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId);
+        return json(res, 200, { ok: true, items: orderViews(db, rows, viewer), cancels_this_week: cancelsThisWeek(db, courierId) });
       }
       if (p === '/api/courier/orders' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
-        const rows = db.prepare('SELECT * FROM orders WHERE courier_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?').all(courierId, limit, offset);
-        return json(res, 200, { ok: true, page, items: rows.map(o => orderView(db, o, viewer)) });
+        const rows = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE courier_id=? ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(courierId, limit, offset);
+        return json(res, 200, { ok: true, page, items: orderViews(db, rows, viewer) });
       }
       // FINAL EXECUTION (20 Dec 2026): one-call courier board. The Pages
       // courier app polls every cycle: the adapter's courierboard fanned
@@ -1476,13 +1581,13 @@ export async function handleApi(db, req, res, url) {
       // returns the same pieces in ONE call (same queries, same shapes),
       // so the cycle costs 1 request; the interval moves to 30 s as well.
       if (p === '/api/courier/board' && req.method === 'GET') {
-        const offers = db.prepare(`SELECT * FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId);
-        const own = db.prepare('SELECT * FROM orders WHERE courier_id=? ORDER BY created_at DESC LIMIT 20').all(courierId);
-        const notifRows = db.prepare('SELECT * FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 20').all(me.id);
+        const offers = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId);
+        const own = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE courier_id=? ORDER BY created_at DESC LIMIT 20`).all(courierId);
+        const notifRows = db.prepare(`SELECT ${NOTIF_COLS} FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 20`).all(me.id);
         const unread = db.prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND is_read=0').get(me.id).c;
         return json(res, 200, { ok: true,
-          offers: offers.map(o => orderView(db, o, viewer)),
-          own: own.map(o => orderView(db, o, viewer)),
+          offers: orderViews(db, offers, viewer),
+          own: orderViews(db, own, viewer),
           online: !!courierRow.online,
           cancels_this_week: cancelsThisWeek(db, courierId),
           unread, notifications: notifRows });
@@ -1634,10 +1739,10 @@ export async function handleApi(db, req, res, url) {
         // PHASE 13 A4: escape LIKE wildcards in the search term (see
         // escapeLike above) so q=% cannot match every row.
         if (q.search) { where += " AND (customer_phone LIKE ? ESCAPE '\\' OR CAST(number AS TEXT) LIKE ? ESCAPE '\\')"; args.push('%' + escapeLike(q.search) + '%', '%' + escapeLike(q.search) + '%'); }
-        rows = db.prepare(`SELECT * FROM orders WHERE ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...args, limit, offset);
+        rows = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...args, limit, offset);
         // ADMIN-PORT (c): total matching rows so the UI can page for real.
         const total = db.prepare(`SELECT COUNT(*) AS c FROM orders WHERE ${where}`).get(...args).c;
-        return json(res, 200, { ok: true, page, total, items: rows.map(o => orderView(db, o, viewer)) });
+        return json(res, 200, { ok: true, page, total, items: orderViews(db, rows, viewer) });
       }
       // 25 Dec 2026 (auto-dispatch, point 4): new orders are created
       // 'searching' and skip this gate entirely — the admin is NOT the
@@ -2023,9 +2128,9 @@ export async function handleApi(db, req, res, url) {
       if (p === '/api/admin/accounts' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
         let rows;
-        if (q.role === 'merchant') rows = db.prepare('SELECT u.*, s.trade_name, s.shop_name, s.commune, s.status AS shop_status FROM users u JOIN shops s ON s.user_id=u.id ORDER BY u.created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
-        else if (q.role === 'courier') rows = db.prepare('SELECT u.*, c.vehicle, c.online, c.acceptance_rate, c.status AS courier_status FROM users u JOIN couriers c ON c.user_id=u.id ORDER BY u.created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
-        else rows = db.prepare('SELECT * FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
+        if (q.role === 'merchant') rows = db.prepare('SELECT u.id, u.role, u.email, u.name, u.phone, u.status, u.must_reset_password, u.twofa_enabled, u.email_verified_at, u.created_at, s.trade_name, s.shop_name, s.commune, s.status AS shop_status FROM users u JOIN shops s ON s.user_id=u.id ORDER BY u.created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
+        else if (q.role === 'courier') rows = db.prepare('SELECT u.id, u.role, u.email, u.name, u.phone, u.status, u.must_reset_password, u.twofa_enabled, u.email_verified_at, u.created_at, c.vehicle, c.online, c.acceptance_rate, c.status AS courier_status FROM users u JOIN couriers c ON c.user_id=u.id ORDER BY u.created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
+        else rows = db.prepare('SELECT id, role, email, name, phone, status, must_reset_password, twofa_enabled, email_verified_at, created_at FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?').all(limit, offset);
         return json(res, 200, { ok: true, page, items: rows.map(({ password_hash, ...r }) => r) });
       }
       if (p.match(/^\/api\/admin\/accounts\/[^/]+\/decide$/) && req.method === 'POST') {
@@ -2112,23 +2217,32 @@ export async function handleApi(db, req, res, url) {
         const { page, limit, offset } = pageOf(q);
         const search = (q.search || '').trim();
         const like = search ? '%' + escapeLike(search) + '%' : null;
-        const items = [];
-        const courierRows = like
-          ? db.prepare(`SELECT c.user_id, c.name, c.phone, c.status FROM couriers c WHERE c.name LIKE ? ESCAPE '\\' OR c.phone LIKE ? ESCAPE '\\' ORDER BY c.name`).all(like, like)
-          : db.prepare('SELECT user_id, name, phone, status FROM couriers ORDER BY name').all();
-        for (const c of courierRows) {
-          const current = currentOrderForUser(db, c.user_id, 'courier');
-          items.push({ user_id: c.user_id, role: 'courier', name: c.name, phone: c.phone, status: c.status, current_order_number: current ? current.number : null, current_order_status: current ? current.status : null });
-        }
-        const shopRows = like
-          ? db.prepare(`SELECT s.user_id, s.shop_name, s.trade_name, s.phone, s.status FROM shops s WHERE s.shop_name LIKE ? ESCAPE '\\' OR s.trade_name LIKE ? ESCAPE '\\' OR s.phone LIKE ? ESCAPE '\\' ORDER BY s.shop_name`).all(like, like, like)
-          : db.prepare('SELECT user_id, shop_name, trade_name, phone, status FROM shops ORDER BY shop_name').all();
-        for (const s of shopRows) {
-          const current = currentOrderForUser(db, s.user_id, 'merchant');
-          items.push({ user_id: s.user_id, role: 'shop', name: s.shop_name, phone: s.phone, trade_name: s.trade_name, status: s.status, current_order_number: current ? current.number : null, current_order_status: current ? current.status : null });
-        }
-        items.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-        return json(res, 200, { ok: true, page, total: items.length, items: items.slice(offset, offset + limit) });
+        // Perf (26 Dec 2026, fix #7 + #5): one UNION query for the
+        // page (couriers + shops, sorted by name) instead of fetching
+        // every contact and querying the current order per row, then
+        // slicing the page in JS. Totals come from two COUNT queries.
+        // Note: SQL ORDER BY name is byte order, while the old JS sort
+        // was localeCompare — accented names may order slightly
+        // differently; the page contents are the same.
+        const courierWhere = like ? `WHERE c.name LIKE ? ESCAPE '\\' OR c.phone LIKE ? ESCAPE '\\'` : '';
+        const shopWhere = like ? `WHERE s.shop_name LIKE ? ESCAPE '\\' OR s.trade_name LIKE ? ESCAPE '\\' OR s.phone LIKE ? ESCAPE '\\'` : '';
+        const likeArgs = like ? [like, like] : [];
+        const shopLikeArgs = like ? [like, like, like] : [];
+        const total = db.prepare(`SELECT COUNT(*) AS c FROM couriers c ${courierWhere}`).get(...likeArgs).c
+          + db.prepare(`SELECT COUNT(*) AS c FROM shops s ${shopWhere}`).get(...shopLikeArgs).c;
+        const rows = db.prepare(`SELECT user_id, role, name, phone, status, trade_name FROM (
+            SELECT c.user_id AS user_id, 'courier' AS role, c.name AS name, c.phone AS phone, c.status AS status, NULL AS trade_name FROM couriers c ${courierWhere}
+            UNION ALL
+            SELECT s.user_id AS user_id, 'shop' AS role, s.shop_name AS name, s.phone AS phone, s.status AS status, s.trade_name AS trade_name FROM shops s ${shopWhere}
+          ) ORDER BY name LIMIT ? OFFSET ?`).all(...likeArgs, ...shopLikeArgs, limit, offset);
+        const currents = currentOrdersForUsers(db, rows.map(r => ({ user_id: r.user_id, role: r.role === 'shop' ? 'merchant' : 'courier' })));
+        const items = rows.map(r => {
+          const current = currents.get(r.user_id);
+          return r.role === 'courier'
+            ? { user_id: r.user_id, role: 'courier', name: r.name, phone: r.phone, status: r.status, current_order_number: current ? current.number : null, current_order_status: current ? current.status : null }
+            : { user_id: r.user_id, role: 'shop', name: r.name, phone: r.phone, trade_name: r.trade_name, status: r.status, current_order_number: current ? current.number : null, current_order_status: current ? current.status : null };
+        });
+        return json(res, 200, { ok: true, page, total, items });
       }
       if (p === '/api/admin/support' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);
@@ -2140,7 +2254,7 @@ export async function handleApi(db, req, res, url) {
         const total = db.prepare('SELECT COUNT(*) AS c FROM tickets').get().c;
         // 22 Dec 2026 (note #24): enriched like /api/support/tickets —
         // requester phone, current order and first message.
-        return json(res, 200, { ok: true, page, total, items: rows.map((r) => ({ ...enrichTicket(db, r), requester_phone: r.user_phone || null })) });
+        return json(res, 200, { ok: true, page, total, items: enrichTickets(db, rows).map((r) => ({ ...r, requester_phone: r.user_phone || null })) });
       }
       if (p.match(/^\/api\/admin\/support\/[^/]+\/reply$/) && req.method === 'POST') {
         const id = p.split('/')[4];
@@ -2173,10 +2287,8 @@ export async function handleApi(db, req, res, url) {
         db.prepare('INSERT INTO admin_invites (id, email, token_hash, expires_at, invited_by, created_at) VALUES (?,?,?,?,?,?)')
           .run(id, email, tokenHash(token), Date.now() + 72 * 3600 * 1000, me.id, Date.now());
         const link = `${config.baseUrl.replace(/\/$/, '')}/api/admin-invite/accept?token=${token}`;
-        try {
-          await sendMail(email, 'Blancoo — invitation administrateur',
-            `Bonjour,\n${me.name} vous invite à devenir administrateur Blancoo.\nOuvrez ce lien pour créer votre compte (vous choisirez votre propre mot de passe) :\n${link}\nLe lien expire dans 72 heures. Si vous n’attendiez pas cette invitation, ignorez ce message.`);
-        } catch (e) { console.error('[admin-invite] mail failed:', e.message); }
+        background(sendMail(email, 'Blancoo — invitation administrateur',
+          `Bonjour,\n${me.name} vous invite à devenir administrateur Blancoo.\nOuvrez ce lien pour créer votre compte (vous choisirez votre propre mot de passe) :\n${link}\nLe lien expire dans 72 heures. Si vous n’attendiez pas cette invitation, ignorez ce message.`), 'invite-mail');
         audit(db, me.id, 'invite_admin', email);
         return json(res, 200, { ok: true, id, email, link, expires_at: Date.now() + 72 * 3600 * 1000 });
       }
@@ -2193,13 +2305,39 @@ export async function handleApi(db, req, res, url) {
         return json(res, 200, { ok: true });
       }
       if (p === '/api/admin/map' && req.method === 'GET') {
-        const couriers = db.prepare("SELECT c.*, u.name, u.email FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.status='approved'").all();
-        const shops = db.prepare('SELECT * FROM shops WHERE status=\'approved\'').all();
+        const couriers = db.prepare('SELECT c.id, c.name, c.phone, c.vehicle, c.online, c.last_lat, c.last_lng, c.last_gps_at, u.email FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.status=\'approved\'').all();
+        const shops = db.prepare('SELECT id, shop_name, trade_name, phone, lat, lng, commune FROM shops WHERE status=\'approved\'').all();
         const now = Date.now();
+        // Perf (26 Dec 2026, fix #7): the current order, its shop, its
+        // stage times and its decline flag used to cost up to 4 queries
+        // per courier — now 4 queries total, one IN (...) each.
+        // (The users JOIN is kept for u.email only: the response reads
+        // c.email, the courier's account email — couriers has no email
+        // column of its own. u.name is dropped: the response reads
+        // c.name. Output unchanged.)
+        const onlineIds = couriers.filter(c => c.online).map(c => c.id);
+        const currentByCourier = new Map();
+        if (onlineIds.length) {
+          const actives = db.prepare(`SELECT id, number, status, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng, courier_id FROM orders WHERE courier_id IN (${inList(onlineIds)}) AND status IN ('assigned','arrived_shop','picked_up','arrived_customer') ORDER BY updated_at DESC`).all(...onlineIds);
+          for (const o of actives) if (!currentByCourier.has(o.courier_id)) currentByCourier.set(o.courier_id, o);
+        }
+        const currentIds = [...currentByCourier.values()].map(o => o.id);
+        const shopById = new Map(shops.map(s => [s.id, s]));
+        const stagesByOrder = new Map();
+        for (const o of currentByCourier.values()) stagesByOrder.set(o.id, { assigned: null, arrived_shop: null, picked_up: null, arrived_customer: null, delivered: null });
+        if (currentIds.length) {
+          for (const e of db.prepare(`SELECT order_id, status, at FROM order_events WHERE order_id IN (${inList(currentIds)}) AND status IN ('assigned','arrived_shop','picked_up','arrived_customer','delivered') ORDER BY at`).all(...currentIds)) {
+            stagesByOrder.get(e.order_id)[e.status] = e.at;
+          }
+        }
+        const declinedSet = new Set();
+        if (currentIds.length && onlineIds.length) {
+          for (const d of db.prepare(`SELECT order_id, courier_id FROM declines WHERE order_id IN (${inList(currentIds)}) AND courier_id IN (${inList(onlineIds)})`).all(...currentIds, ...onlineIds)) declinedSet.add(d.order_id + '|' + d.courier_id);
+        }
         const mapCouriers = couriers.map(c => {
           let color = 'grey';
           const stale = !c.last_gps_at || now - c.last_gps_at > 10 * 60 * 1000;
-          const current = c.online ? db.prepare("SELECT id, number, status, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng FROM orders WHERE courier_id=? AND status IN ('assigned','arrived_shop','picked_up','arrived_customer') ORDER BY updated_at DESC LIMIT 1").get(c.id) : null;
+          const current = c.online ? (currentByCourier.get(c.id) || null) : null;
           if (c.online) color = stale ? 'amber' : (current ? 'blue' : 'green');
           // NOTES 21 DEC 2026 (#9): the map popup needs the FULL picture —
           // contact, what the courier is doing now (order stage timeline),
@@ -2211,10 +2349,9 @@ export async function handleApi(db, req, res, url) {
           // declined THIS order (normally false for an assigned order).
           let currentOrder = null;
           if (current) {
-            const shop = db.prepare('SELECT trade_name, shop_name, commune, phone, lat, lng FROM shops WHERE id=?').get(current.shop_id);
-            const stage_at = { assigned: null, arrived_shop: null, picked_up: null, arrived_customer: null, delivered: null };
-            for (const e of db.prepare("SELECT status, at FROM order_events WHERE order_id=? AND status IN ('assigned','arrived_shop','picked_up','arrived_customer','delivered') ORDER BY at").all(current.id)) stage_at[e.status] = e.at;
-            const declined = !!db.prepare('SELECT 1 FROM declines WHERE order_id=? AND courier_id=?').get(current.id, c.id);
+            const shop = shopById.get(current.shop_id);
+            const stage_at = stagesByOrder.get(current.id) || { assigned: null, arrived_shop: null, picked_up: null, arrived_customer: null, delivered: null };
+            const declined = declinedSet.has(current.id + '|' + c.id);
             currentOrder = {
               id: current.id, number: '#' + current.number, status: current.status, commune: current.customer_commune,
               stage_at, declined,
@@ -2486,7 +2623,7 @@ export async function handleApi(db, req, res, url) {
         db.prepare("INSERT INTO twofa_codes (id, user_id, code_hash, expires_at, purpose, created_at) VALUES (?,?,?,?,?,?)")
           .run(rowId, me.id, hashCode(code), Date.now() + 30 * 60 * 1000, 'restore', Date.now());
         const { title, body } = codeMail('2fa', code, 30);
-        await sendMail(me.email, title, body);
+        background(sendMail(me.email, title, body), 'restore-mail');
         return json(res, 200, { ok: true, restoreTwofaId: rowId });
       }
       // D9 — restore step-up (2FA), part 2: the restore itself.
@@ -2569,9 +2706,9 @@ export async function handleApi(db, req, res, url) {
         // PHASE 13 A4: escape LIKE wildcards in the search term (see
         // escapeLike above) so q=% cannot match every order and user.
         const term = '%' + escapeLike(q.q || '') + '%';
-        const orders = db.prepare("SELECT * FROM orders WHERE CAST(number AS TEXT) LIKE ? ESCAPE '\\' OR customer_phone LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 20").all(term, term);
+        const orders = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE CAST(number AS TEXT) LIKE ? ESCAPE '\\' OR customer_phone LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 20`).all(term, term);
         const users = db.prepare("SELECT id, role, email, name, phone, status FROM users WHERE email LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR phone LIKE ? ESCAPE '\\' LIMIT 20").all(term, term, term);
-        return json(res, 200, { ok: true, orders: orders.map(o => orderView(db, o, viewer)), users });
+        return json(res, 200, { ok: true, orders: orderViews(db, orders, viewer), users });
       }
     }
 
