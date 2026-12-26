@@ -195,9 +195,17 @@ try {
   check('picker lists online couriers', r.status === 200 && r.data.items.length === 2, JSON.stringify(r.data));
 
   // ---- (c) pagination: create 21 orders, page 1 = 20, page 2 = 1 ----
+  // PR #35 (26 Dec 2026): the no-key double-submit fallback replays an
+  // order identical to one created within 60 s (same shop + phone +
+  // food + total + items). These 21 orders are created in a tight loop,
+  // so they MUST differ — food_amount varies per order — or orders 2-21
+  // would replay as the first one and pagination would see total=1.
+  // The phone stays '0661234567' for all of them: the search-by-phone
+  // check below expects 20 matches and the order-detail check expects
+  // that phone. The protection itself stays untouched.
   const orderIds = [];
   for (let i = 0; i < 21; i++) {
-    const o = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234567' });
+    const o = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234567', food_amount: 1500 + i });
     if (o.status !== 200) throw new Error('order create failed: ' + JSON.stringify(o.data));
     orderIds.push({ id: o.data.id, number: o.data.number });
   }

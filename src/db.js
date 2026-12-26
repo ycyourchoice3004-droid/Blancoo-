@@ -422,7 +422,11 @@ export function openDb(dbPath) {
   const dir = path.dirname(dbPath);
   fs.mkdirSync(dir, { recursive: true });
   const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  // 26 Dec 2026 (reel 3 — load test): without a busy timeout, a real
+  // concurrent write from a second process turns BEGIN IMMEDIATE into
+  // SQLITE_BUSY -> 500. 5s of waiting is cheap insurance; the single
+  // process case is unaffected.
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
   // F4 (Worker B, 20 Dec 2026): additive checksum column for backup files.
   // CREATE TABLE IF NOT EXISTS never adds a column to an existing DB, so add

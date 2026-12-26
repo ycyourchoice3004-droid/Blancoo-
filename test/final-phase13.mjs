@@ -241,11 +241,16 @@ try {
     ]);
     const after = dbGet('SELECT COUNT(*) AS c FROM orders WHERE shop_id=(SELECT id FROM shops WHERE user_id=(SELECT id FROM users WHERE email=?))', 'shop-a@blancoo.dz').c;
     check('F3 duplicate submit with same idempotency key creates one order only', after === before + 1 && a.status === 200 && b.status === 200 && a.data.id === b.data.id && a.data.number === b.data.number, `statuses=${a.status},${b.status} numbers=${a.data.number},${b.data.number} count ${before}->${after}`);
-    // Backward compatibility: no key -> behaviour unchanged (two orders).
+    // PR #35 (26 Dec 2026): the no-key double-submit fallback CHANGED
+    // this behaviour on purpose — two identical submits without a key,
+    // within 60 s, now replay the ORIGINAL order (one order, not two),
+    // so 5 fast taps cannot create 5 orders. The old "backward
+    // compatible" expectation (two orders) is superseded; the check now
+    // asserts the new intended behaviour. The protection stays untouched.
     const before2 = dbGet('SELECT COUNT(*) AS c FROM orders WHERE shop_id=(SELECT id FROM shops WHERE user_id=(SELECT id FROM users WHERE email=?))', 'shop-a@blancoo.dz').c;
     const [c1, c2] = await Promise.all([makeOrder('shop', { customer_phone: '0661000005' }), makeOrder('shop', { customer_phone: '0661000005' })]);
     const after2 = dbGet('SELECT COUNT(*) AS c FROM orders WHERE shop_id=(SELECT id FROM shops WHERE user_id=(SELECT id FROM users WHERE email=?))', 'shop-a@blancoo.dz').c;
-    check('F3 no idempotency key: two identical submits still create two orders (backward compatible)', after2 === before2 + 2 && c1.data.id !== c2.data.id, `count ${before2}->${after2} numbers=${c1.data.number},${c2.data.number}`);
+    check('F3 no idempotency key: two identical submits within 60 s create one order (replayed, PR #35)', after2 === before2 + 1 && c1.data.id === c2.data.id, `count ${before2}->${after2} numbers=${c1.data.number},${c2.data.number}`);
   }
 
   // ---------- F4 session expiry: expired + forged tokens -> 401 ----------
@@ -399,13 +404,22 @@ try {
 
   // ---------- A7 no email verification ----------
   {
-    const before = fs.existsSync('./data/outbox') ? fs.readdirSync('./data/outbox').length : 0;
+    const mails0 = fs.existsSync('./data/outbox') ? fs.readdirSync('./data/outbox').length : 0;
     r = await req('anon', 'POST', '/api/register', {
       role: 'merchant', name: 'No Verify', email: 'noverify@blancoo.dz', phone: '0550111444', password: 'NoVer@2026',
       trade_name: 'No Verify', shop_name: 'NV', street: 'Rue Y, Oran', commune: 'Oran',
     }, { captcha: true });
-    const mails = fs.existsSync('./data/outbox') ? fs.readdirSync('./data/outbox').slice(before) : [];
-    const verifyMail = mails.some(f => { try { return JSON.parse(fs.readFileSync(path.join('./data/outbox', f), 'utf8')).to === 'noverify@blancoo.dz'; } catch { return false; } });
+    // PR #35 (26 Dec 2026): the verification mail is queued (message
+    // queue, async) — it lands in the outbox a few ms AFTER the register
+    // response, so a synchronous read races and usually misses it. Poll
+    // briefly (up to 5 s) for the mail instead; the assertion is unchanged
+    // (the mail IS sent), only the timing accounts for async delivery.
+    let verifyMail = false;
+    for (let i = 0; i < 50 && !verifyMail; i++) {
+      const mails = fs.existsSync('./data/outbox') ? fs.readdirSync('./data/outbox').slice(mails0) : [];
+      verifyMail = mails.some(f => { try { return JSON.parse(fs.readFileSync(path.join('./data/outbox', f), 'utf8')).to === 'noverify@blancoo.dz'; } catch { return false; } });
+      if (!verifyMail) await new Promise(res => setTimeout(res, 100));
+    }
     // CLOSURE 1 — A7 (20 Dec 2026): the gap is CLOSED — a verification
     // mail IS sent at registration (single-use link, 24 h). Registration
     // still succeeds and admin approval remains the only gate: the
@@ -513,10 +527,17 @@ try {
     // ledger now exists (settlements + settlement_ops). The old check
     // asserted the gap; it now asserts the fix.
     verify('A13 settlement ledger tables exist (settlements + settlement_ops)', tables.includes('settlements') && tables.includes('settlement_ops'), `tables=${tables.join(',')}`);
+    // PR #35 (26 Dec 2026): the auth bucket is 20/min per source, and
+    // every anonymous auth call in this file shares the localhost source
+    // (no cookie yet) — by this point the budget is spent, so this
+    // register would be 429 RATE_LIMITED instead of 400 MISSING_DOCUMENT.
+    // This is a distinct user (onedoc), so give it a distinct source via
+    // X-Forwarded-For — the same pattern A15 below uses (10.8.8.8). The
+    // limit itself stays untouched.
     const oneDoc = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'One Doc', email: 'onedoc@blancoo.dz', phone: '0550777888', password: 'OneDoc@2026',
       vehicle: 'motorbike', documents: [{ kind: 'id', data: jpegB64 }],
-    }, { captcha: true });
+    }, { captcha: true, forwardedFor: '10.9.9.9' });
     check('A14 courier register with 1 of 9 documents -> 400 MISSING_DOCUMENT', oneDoc.status === 400 && oneDoc.data.error === 'MISSING_DOCUMENT', JSON.stringify(oneDoc.data));
     // password-reset: no per-source limit (10 different unknown emails, one source)
     let allOk = true; let statuses = [];

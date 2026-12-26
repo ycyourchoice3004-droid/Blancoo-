@@ -34,7 +34,7 @@ check('cache buster bumped on both refs, old value gone',
   html.includes('/app.js?v=20261225-auto-dispatch') &&
   !html.includes('20261222-google-signin'));
 check('test script appends admin-redesign-22dec',
-  pkg.scripts.test.endsWith(' && node test/auto-dispatch.mjs')); // UPDATED 25 Dec 2026 (auto-dispatch, PR #34): the test script now ends with auto-dispatch.mjs, after assetlinks.mjs.
+  pkg.scripts.test.endsWith(' && node test/systems-concepts.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/admin-redesign-22dec.mjs')); // UPDATED 26 Dec 2026 (PR #35 + reel 3): the test script now ends with systems-concepts.mjs, after register-rate-limit.mjs; this file stays wired in.
 
 // ---- 2. shared frame: one nav, list right / details left ----
 check('shared nav still 15 items, no second nav',

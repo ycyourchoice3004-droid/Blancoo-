@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES, ORAN_COMMUNE_DAIRA, esc } from './util.js';
 import { audit, nextOrderNumber, applyAutoKeepFee, getDeliveryPrices, setDeliveryPrices } from './db.js';
-import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
+import { recordSecurityEvent, sourceBlocked, captchaRequired, registerAllowed, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
 import { googleEnabled, googleAuthUrl, exchangeGoogleCode, verifyGoogleIdToken } from './google-auth.js';
 import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, verifySnapshotChecksum, sha256File } from './backup.js';
@@ -640,6 +640,12 @@ export async function handleApi(db, req, res, url) {
       };
       const communeName = (k) => COMMUNE_KEY_TO_NAME[k] || k;
       if (sourceBlocked(db, source)) return err(res, 429, 'SOURCE_BLOCKED', 'Too many attempts from this network. Try again in 15 minutes.');
+      // 26 Dec 2026 (reel 3 — load test): registration flood cap. A bot
+      // could create 100+ accounts from one source because /api/register
+      // never recorded a security event. At >= 10 successful registrations
+      // in the last hour from this source, refuse with 429. Checked early,
+      // before the expensive scryptSync, so a flood is stopped fast.
+      if (!registerAllowed(db, source)) return err(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many registrations from this network. Try again later.');
       if (captchaRequired(db, source) && !verifyCaptcha(db, b.captchaId, b.captchaAnswer, source)) {
         return json(res, 429, { ok: false, error: 'CAPTCHA_REQUIRED', message: 'Solve the CAPTCHA to continue' });
       }
@@ -732,6 +738,11 @@ export async function handleApi(db, req, res, url) {
         db.exec('COMMIT');
       } catch (e) { db.exec('ROLLBACK'); throw e; }
       audit(db, userId, 'register', email, b.role);
+      // 26 Dec 2026 (reel 3 — load test): record the successful
+      // registration so the per-source hourly cap above can count it.
+      // Placed here, still in the synchronous section (before the first
+      // await), so concurrent requests see each other's events.
+      recordSecurityEvent(db, source, 'register', email);
       // 21 Dec 2026 (note #21): a new shop/courier waiting for approval
       // alerts the admin on every channel (in-app + email + Telegram).
       await alertAdmins(db, {

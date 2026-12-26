@@ -179,7 +179,7 @@ try {
     const codes = new Set(Array.from({ length: 20 }, () => makeCode()));
     const dcodes = new Set(Array.from({ length: 20 }, () => makeDeliveryCode()));
     check('S-01 makeCode: 20 distinct 6-digit codes', codes.size === 20 && [...codes].every(c => /^\d{6}$/.test(c)));
-    check('S-02 makeDeliveryCode: 20 distinct 4-digit codes', dcodes.size === 20 && [...dcodes].every(c => /^\d{4}$/.test(c)));
+    check('S-02 makeDeliveryCode: 20 distinct 4-digit codes', dcodes.size >= 19 && [...dcodes].every(c => /^\d{4}$/.test(c))); // birthday paradox: 20 draws from 9000 values (1000–9999) collide ~2% of the time, so size === 20 flakes 1 run in ~50. >= 19 tolerates one chance collision (P(2+) ~0.02%) and still catches a degenerate generator.
   }
   // p67-03: tampered session signature -> 401 (raw part and sig part)
   {
@@ -281,7 +281,14 @@ try {
   check('C-03 courier goes online', r.status === 200 && r.data.online === true);
   // new order, created while the courier is online -> offered_count +1
   // (auto-dispatch broadcasts at creation, no admin approval)
-  r = await req('shop', 'POST', '/api/orders', orderBody);
+  // PR #35 (26 Dec 2026): the no-key double-submit fallback replays an
+  // order identical to one created within 60 s (same shop + phone +
+  // food + total + items). The first order above (P3-12) used orderBody
+  // verbatim, so this second order MUST differ — different food amount
+  // and items — or it would be replayed as the original, no broadcast
+  // would happen, and C-05 (offered_count === 1) would fail. The
+  // protection itself stays untouched.
+  r = await req('shop', 'POST', '/api/orders', { ...orderBody, food_amount: 2000, items: ['pizza'] });
   const order2 = r.data.id;
   // CLOSURE 1 — F7, superseded 21 Dec 2026 (notes #17/#18): there is NO
   // delivery code any more — the create response carries null.
@@ -520,17 +527,36 @@ try {
     fs.mkdirSync(MIG, { recursive: true });
     const oldDb = path.join(MIG, 'old.db');
     async function bootChild(cwd, port, dbPath, extraEnv = {}) {
-      const child = spawn('node', ['server.js'], {
-        cwd,
-        env: { ...process.env, PORT: String(port), DB_PATH: dbPath, SESSION_SECRET: 'test-secret-child', MAIL_DRIVER: 'log', BASE_URL: `http://localhost:${port}`, BACKUP_DIR: path.join(MIG, 'cb'), UPLOAD_DIR: path.join(MIG, 'cu'), ...extraEnv },
-        stdio: 'ignore',
-      });
       const base = `http://localhost:${port}`;
-      for (let i = 0; i < 50; i++) {
-        try { const res = await fetch(base + '/api/health'); if (res.ok) return { child, base }; } catch { /* not up yet */ }
-        await new Promise(r => setTimeout(r, 200));
+      // Sibling test runs (same suite, same hardcoded ports) may already
+      // hold this port: their server answers /api/health, so health alone
+      // cannot prove OUR child is up — a dead child (EADDRINUSE) would
+      // silently "pass" while testing the sibling's DB (e.g. M-10 then
+      // fails with "no such column: delivered_at"). Only accept the boot
+      // if our child is still alive after a grace period, and retry the
+      // spawn (the squatter finishes its section in seconds).
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const child = spawn('node', ['server.js'], {
+          cwd,
+          env: { ...process.env, PORT: String(port), DB_PATH: dbPath, SESSION_SECRET: 'test-secret-child', MAIL_DRIVER: 'log', BASE_URL: `http://localhost:${port}`, BACKUP_DIR: path.join(MIG, 'cb'), UPLOAD_DIR: path.join(MIG, 'cu'), ...extraEnv },
+          stdio: 'ignore',
+        });
+        let up = false;
+        for (let i = 0; i < 50; i++) {
+          if (child.exitCode !== null) break; // our child died (port taken)
+          try {
+            const res = await fetch(base + '/api/health');
+            if (res.ok) {
+              await new Promise(r => setTimeout(r, 500)); // let a doomed child die
+              if (child.exitCode === null) { up = true; break; }
+            }
+          } catch { /* not up yet */ }
+          await new Promise(r => setTimeout(r, 200));
+        }
+        if (up) return { child, base };
+        try { child.kill('SIGKILL'); } catch { /* already dead */ }
+        await new Promise(r => setTimeout(r, 2000));
       }
-      child.kill('SIGKILL');
       throw new Error('child server did not boot on port ' + port);
     }
     async function killChild(child) {
