@@ -8,8 +8,14 @@ import { audit, nextOrderNumber, applyAutoKeepFee, getDeliveryPrices, setDeliver
 import { recordSecurityEvent, sourceBlocked, captchaRequired, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
 import { googleEnabled, googleAuthUrl, exchangeGoogleCode, verifyGoogleIdToken } from './google-auth.js';
-import { notifyTelegram } from './telegram.js';
 import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, verifySnapshotChecksum, sha256File } from './backup.js';
+// Systems concepts (26 Dec 2026): rate limiting (P4), caching, background
+// queue, circuit breakers, observability. See src/ratelimit.js,
+// src/cache.js, src/queue.js, src/breaker.js, src/metrics.js.
+import { generalLimiter, authLimiter, orderLimiter, rateLimitKey } from './ratelimit.js';
+import { enqueueMail, enqueueTelegram } from './queue.js';
+import { breakers } from './breaker.js';
+import { snapshot as metricsSnapshot, recordRateLimited } from './metrics.js';
 
 const SESSION_DAYS = 7;
 const GOOGLE_STATE_MS = 10 * 60 * 1000; // OAuth state: single-use, 10 min
@@ -236,16 +242,19 @@ function notify(db, userId, title, body, orderId = null, kind = '', orderCode = 
 // NEVER fail the request that triggered the alert (fail-open, like the
 // verification mail). Events: new shop/courier needing approval, new
 // support ticket, AI-support escalation.
+// 26 Dec 2026 (systems concepts — message queue): the in-app notification
+// is still written synchronously (it is the reliable channel), but the
+// mail + Telegram fan-out is now ENQUEUED (see src/queue.js) instead of
+// awaited — a slow or dead Resend no longer holds the registration /
+// ticket response hostage. The queue retries failed jobs, then
+// dead-letters them; the notification row is stored either way.
 async function alertAdmins(db, { title, body, orderId = null, kind = '', emailSubject, emailBody, telegramText }) {
   const admins = db.prepare("SELECT id, email FROM users WHERE role='admin' AND status='active'").all();
   for (const a of admins) {
     notify(db, a.id, title, body, orderId, kind);
-    if (emailSubject) {
-      try { await sendMail(a.email, emailSubject, emailBody || body); }
-      catch (e) { console.error('[admin-alert] mail failed:', e.message); }
-    }
+    if (emailSubject) enqueueMail({ to: a.email, subject: emailSubject, text: emailBody || body });
   }
-  if (telegramText) await notifyTelegram(telegramText);
+  if (telegramText) enqueueTelegram(telegramText);
 }
 
 function addEvent(db, orderId, status, note = '', now = Date.now()) {
@@ -411,6 +420,10 @@ function saveUpload(kind, b64) {
 // gate. Verification is informational: the admin panel shows the status
 // (/api/admin/accounts returns email_verified_at) and the user sees it
 // in /api/me.
+// 26 Dec 2026 (systems concepts — message queue): the mail is ENQUEUED
+// (see src/queue.js) instead of awaited — registration returns at once
+// and the worker sends the link. The token row is already stored, so a
+// delayed mail loses nothing.
 async function sendVerificationEmail(db, user) {
   try {
     const token = randomBytes(24).toString('hex');
@@ -419,7 +432,7 @@ async function sendVerificationEmail(db, user) {
       .run(randomId('ev_'), user.id, tokenHash(token), Date.now() + 24 * 3600 * 1000, Date.now());
     const link = `${config.baseUrl.replace(/\/$/, '')}/api/verify-email?token=${token}`;
     const { title, body } = verifyMail(link);
-    await sendMail(user.email, title, body);
+    enqueueMail({ to: user.email, subject: title, text: body });
     return { sent: true };
   } catch (e) {
     console.error('[verify] verification mail failed (registration unaffected):', e.message);
@@ -490,6 +503,27 @@ export async function handleApi(db, req, res, url) {
   // per-source rate limit / CAPTCHA / block for someone else's address.
   const source = (config.trustProxy ? (req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '') || req.socket.remoteAddress || 'unknown';
   try {
+    // ---- systems concepts: rate limiting (P4, 26 Dec 2026) ----
+    // One bot must not flood the server. Three fixed-window buckets
+    // (see src/ratelimit.js): general 120/min, auth 20/min, order
+    // create 30/min — per session when the request carries a valid
+    // session cookie, per source IP otherwise. /api/health is exempt
+    // (uptime monitors must never be throttled). Over the limit the
+    // answer is 429 RATE_LIMITED + a Retry-After header; the existing
+    // 5-fail source block + CAPTCHA still guard logins separately.
+    if (p !== '/api/health') {
+      const key = rateLimitKey(req, source);
+      const isAuthRoute = (req.method === 'POST' && ['/api/login', '/api/login/2fa', '/api/login/2fa/resend', '/api/register', '/api/request-reset', '/api/reset-password', '/api/auth/google/complete'].includes(p))
+        || (req.method === 'GET' && ['/api/auth/google/start', '/api/auth/google/callback'].includes(p));
+      const isOrderCreate = p === '/api/orders' && req.method === 'POST';
+      const limiter = isOrderCreate ? orderLimiter : isAuthRoute ? authLimiter : generalLimiter;
+      const rl = limiter.check(key);
+      if (!rl.allowed) {
+        recordRateLimited();
+        res.setHeader('Retry-After', String(rl.retryAfterSec));
+        return err(res, 429, 'RATE_LIMITED', `Too many requests. Try again in ${rl.retryAfterSec}s.`);
+      }
+    }
     // ---- public ----
     if (p === '/api/health' && req.method === 'GET') return json(res, 200, { ok: true, app: 'blancoo-server', time: new Date().toISOString() });
     if (p === '/api/setup-needed' && req.method === 'GET') {
@@ -1262,9 +1296,11 @@ export async function handleApi(db, req, res, url) {
         // `Idempotency-Key` header); the key is stored on the order and
         // unique per shop. A repeat with the same key returns the ORIGINAL
         // order (same id and number — no second order, no second
-        // notification). The key is OPTIONAL: without it behaviour is
-        // unchanged and two identical submits still create two orders.
+        // notification). The key is OPTIONAL: without it the 60 s
+        // duplicate fallback below still protects against fast
+        // double-submits.
         const idemKey = cleanStr(b.idempotency_key || req.headers['idempotency-key'] || '', 128) || null;
+        const itemsJson = JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []);
         // CLOSURE 1 — F7: a replayed order cannot return its code — the
         // code was given once, in the original create response, and is
         // never stored in plain text. The client already holds it from
@@ -1294,13 +1330,27 @@ export async function handleApi(db, req, res, url) {
               const existing = db.prepare('SELECT * FROM orders WHERE shop_id=? AND idempotency_key=?').get(shopRow.id, idemKey);
               if (existing) { replayOrder = existing; db.exec('COMMIT'); break; }
             }
+            if (!idemKey) {
+              // No-key double-submit fallback (26 Dec 2026): the key is
+              // OPTIONAL, so a client that never sends one could still
+              // create 5 orders with 5 fast taps. Same shop + same
+              // customer phone + same food + same total + same items,
+              // created inside DUPLICATE_ORDER_WINDOW_MS (60 s), replays
+              // the ORIGINAL order instead of a second one. Clients
+              // SHOULD send an idempotency key (exact replay, no time
+              // window); this is the safety net for clients that don't.
+              // A genuinely identical order sent after the window still
+              // creates a new order — the window is deliberately short.
+              const dup = db.prepare(`SELECT * FROM orders WHERE shop_id=? AND customer_phone=? AND food_amount=? AND total_amount=? AND created_at>=? ORDER BY created_at DESC LIMIT 1`).get(shopRow.id, cleanStr(b.customer_phone, 30), food, food + delivery, Date.now() - config.duplicateOrderWindowMs);
+              if (dup && dup.items === itemsJson) { replayOrder = dup; db.exec('COMMIT'); break; }
+            }
             number = nextOrderNumber(db);
             db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, status, delivery_code_hash, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
               // 21 Dec 2026 (notes #17/#18): delivery_code_hash is kept
               // (NOT NULL) but holds the hash of an unguessable random
               // value nobody knows — the column is never verified, never
               // displayed, and no code exists to match it.
-              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, pickupLat, pickupLng, Math.round(distance * 10) / 10, food, delivery, food + delivery, JSON.stringify(Array.isArray(b.items) ? b.items.slice(0, 20) : []), cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, 'searching', hashCode(randomId('unused_')), idemKey, Date.now(), Date.now());
+              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, pickupLat, pickupLng, Math.round(distance * 10) / 10, food, delivery, food + delivery, itemsJson, cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, 'searching', hashCode(randomId('unused_')), idemKey, Date.now(), Date.now());
             // 25 Dec 2026 (auto-dispatch, point 4): a new order is born
             // 'searching' — straight into the broadcast pool, no admin
             // review gate. The broadcast fan-out happens after COMMIT below.
@@ -2172,6 +2222,10 @@ export async function handleApi(db, req, res, url) {
       // returns the polyline. If OSRM is unreachable or returns no route,
       // the honest fallback is straight segments through the same real
       // points (kind 'direct') — never an invented road. Admin-only.
+      // 26 Dec 2026 (systems concepts — circuit breaker): the OSRM fetch
+      // goes through the `osrm` breaker — after 5 consecutive failures
+      // it fails fast for 60 s and the 'direct' fallback answers at once
+      // instead of each request waiting out a dead OSRM.
       if (p === '/api/admin/route' && req.method === 'GET') {
         const raw = String(q.points || '').split(';').filter(Boolean);
         if (raw.length < 2 || raw.length > 5) return err(res, 400, 'INVALID_INPUT', 'points=lat,lng;lat,lng (2-5 points) is required');
@@ -2183,7 +2237,7 @@ export async function handleApi(db, req, res, url) {
         }
         try {
           const osrm = 'https://router.project-osrm.org/route/v1/driving/' + pts.map(([la, ln]) => `${ln},${la}`).join(';') + '?overview=full&geometries=geojson';
-          const r = await fetch(osrm, { signal: AbortSignal.timeout(5000) });
+          const r = await breakers.osrm.call(() => fetch(osrm, { signal: AbortSignal.timeout(5000) }));
           const j = await r.json();
           const geom = j && j.routes && j.routes[0] && j.routes[0].geometry && j.routes[0].geometry.coordinates;
           if (Array.isArray(geom) && geom.length >= 2) {
@@ -2342,6 +2396,14 @@ export async function handleApi(db, req, res, url) {
         const pendingOrders = db.prepare("SELECT COUNT(*) AS c FROM orders WHERE status='pending_admin'").get().c;
         const lowRate = db.prepare("SELECT u.name, c.acceptance_rate FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.status='approved' AND c.acceptance_rate < 70").all();
         return json(res, 200, { ok: true, tickets, pendingShops, pendingCouriers, pendingOrders, lowAcceptanceCouriers: lowRate });
+      }
+      // 26 Dec 2026 (systems concepts — observability): request metrics
+      // (counts, latency p50/p95, cache + queue + breaker states) — see
+      // src/metrics.js and server.js. Admin only (the /api/admin/* gate
+      // above). The error_logs half already existed at /api/admin/errors.
+      if (p === '/api/admin/metrics' && req.method === 'GET') {
+        const errorsLastHour = db.prepare('SELECT COUNT(*) AS c FROM error_logs WHERE at>=?').get(Date.now() - 3600 * 1000).c;
+        return json(res, 200, { ok: true, metrics: { ...metricsSnapshot(), error_logs_last_hour: errorsLastHour } });
       }
       if (p === '/api/admin/errors' && req.method === 'GET') {
         const { page, limit, offset } = pageOf(q);

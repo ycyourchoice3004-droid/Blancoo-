@@ -119,6 +119,17 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE INDEX IF NOT EXISTS idx_orders_shop ON orders(shop_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_courier ON orders(courier_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status, created_at DESC);
+-- 26 Dec 2026 (systems concepts — indexing): the two hot queries that
+-- had no covering index. (a) /api/customers groups one shop's orders
+-- by customer phone (GROUP BY customer_phone WHERE shop_id=?); (b)
+-- /api/admin/stats counts orders by created_at (ordersToday) and the
+-- admin list sorts by created_at alone. The live DB gains them at boot
+-- (CREATE INDEX IF NOT EXISTS runs on every openDb); a fresh DB gets
+-- them from this schema. The admin search (LIKE '%term%' on phone /
+-- name / email) cannot use a B-tree index — leading wildcards never
+-- do; that would need FTS5, out of scope while the tables are small.
+CREATE INDEX IF NOT EXISTS idx_orders_shop_customer ON orders(shop_id, customer_phone, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at);
 
 CREATE TABLE IF NOT EXISTS order_events (
   id TEXT PRIMARY KEY,
@@ -618,19 +629,28 @@ export function audit(db, userId, action, target = '', details = '') {
 }
 
 import { randomId, hashCode, PRICE_PER_KM, MIN_DELIVERY } from './util.js';
+import { cache } from './cache.js';
 
 // 22 Dec 2026 (admin prices): read the saved delivery price, or the
 // defaults when nothing was ever saved. Returns { per_km, min_fee }.
+// Cached 60 s (see src/cache.js): the price is read on EVERY order
+// creation and changes only when the admin edits it, so a short cache
+// removes a DB round-trip from the hottest write path.
 export function getDeliveryPrices(db) {
+  const cached = cache.get('delivery-prices');
+  if (cached) return cached;
   const row = db.prepare('SELECT per_km, min_fee FROM delivery_prices WHERE id=1').get();
-  if (!row) return { per_km: PRICE_PER_KM, min_fee: MIN_DELIVERY };
-  return { per_km: row.per_km, min_fee: row.min_fee };
+  const prices = row ? { per_km: row.per_km, min_fee: row.min_fee } : { per_km: PRICE_PER_KM, min_fee: MIN_DELIVERY };
+  cache.set('delivery-prices', prices, 60000);
+  return prices;
 }
 
 // 22 Dec 2026 (admin prices): save the delivery price (single row, id=1).
 // Callers validate first (per_km > 0, min_fee >= 0, sane caps).
+// Invalidates the cache, so the next order creation reads the new price.
 export function setDeliveryPrices(db, perKm, minFee) {
   db.prepare(`INSERT INTO delivery_prices (id, per_km, min_fee, updated_at) VALUES (1,?,?,?)
     ON CONFLICT(id) DO UPDATE SET per_km=excluded.per_km, min_fee=excluded.min_fee, updated_at=excluded.updated_at`)
     .run(perKm, minFee, Date.now());
+  cache.invalidate('delivery-prices');
 }
