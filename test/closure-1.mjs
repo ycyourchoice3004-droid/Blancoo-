@@ -298,7 +298,17 @@ try {
       trade_name: 'Verify SARL', shop_name: 'Verify', street: 'Rue Z, Oran', commune: 'Oran',
     }, { captcha: true });
     check('A7 register merchant still succeeds', r.status === 200, JSON.stringify(r.data));
-    const mail = readMailTo('verify-shop@blancoo.dz', 'vérifiez');
+    // PR #35 (26 Dec 2026): the verification mail is queued (message
+    // queue, async) — it lands in the outbox a few ms AFTER the register
+    // response, so a synchronous read races and usually misses it (and
+    // the next line dereferences null). Poll briefly (up to 5 s) for the
+    // mail instead; the assertion is unchanged (the mail IS sent), only
+    // the timing accounts for async delivery.
+    let mail = null;
+    for (let i = 0; i < 50 && !mail; i++) {
+      mail = readMailTo('verify-shop@blancoo.dz', 'vérifiez');
+      if (!mail) await new Promise(res => setTimeout(res, 100));
+    }
     check('A7 verification mail sent at registration', !!mail && /\/api\/verify-email\?token=[0-9a-f]{48}/.test(mail.text || ''), mail ? mail.subject : 'no mail');
     const token = mail.text.match(/token=([0-9a-f]{48})/)[1];
     check('A7 verification mail is NOT a gate: account pending, unverified', dbGet('SELECT email_verified_at FROM users WHERE email=?', 'verify-shop@blancoo.dz').email_verified_at === null);

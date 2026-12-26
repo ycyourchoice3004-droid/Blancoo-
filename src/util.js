@@ -46,6 +46,24 @@ export const config = {
   // server and is never printed anywhere.
   googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+  // ---- systems concepts (26 Dec 2026): rate limiting, caching, queue ----
+  // Rate limiting (see src/ratelimit.js). Railway runs behind a proxy,
+  // so TRUST_PROXY=1 must be set there or every request shares one
+  // source IP and one budget. Auth is 20/min (not 10): the test suite
+  // makes up to ~14 auth calls from one source inside a minute
+  // (test/closure-1.mjs), so 10 would break legitimate traffic; the
+  // brute-force control stays the 5-fail source block + CAPTCHA.
+  rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60000),
+  rateLimitGeneral: Number(process.env.RATE_LIMIT_GENERAL_PER_MIN || 120),
+  rateLimitAuth: Number(process.env.RATE_LIMIT_AUTH_PER_MIN || 20),
+  rateLimitOrderCreate: Number(process.env.RATE_LIMIT_ORDER_PER_MIN || 30),
+  // No-key double-submit fallback (see src/api.js order create): the same
+  // shop re-sending the same order inside this window replays the original.
+  duplicateOrderWindowMs: Number(process.env.DUPLICATE_ORDER_WINDOW_MS || 60000),
+  // Background queue (see src/queue.js): jobs in flight at once, and
+  // retries per job before it is dead-lettered.
+  queueConcurrency: Number(process.env.QUEUE_CONCURRENCY || 2),
+  queueMaxRetries: Number(process.env.QUEUE_MAX_RETRIES || 3),
 };
 
 // ---- password hashing: scrypt (Node built-in, stronger than SHA-256 x N) ----

@@ -4,8 +4,16 @@
 // URL and the one-time login code. The id_token is NEVER trusted
 // unverified: its RS256 signature is checked against Google's JWKS, plus
 // issuer, audience and expiry — a forged or tampered token fails here.
+//
+// Circuit breaker (26 Dec 2026): the two Google fetches (token exchange
+// + JWKS) go through the `google` breaker — after 5 consecutive
+// TRANSPORT failures it fails fast for 60 s and the OAuth callback
+// redirects with google_failed. A token that fails SIGNATURE
+// verification is a bad token, not a dead Google, so it never trips
+// the breaker (only the fetch itself is wrapped).
 import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import { config } from './util.js';
+import { breakers } from './breaker.js';
 
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -54,11 +62,11 @@ export async function exchangeGoogleCode(code) {
     redirect_uri: googleRedirectUri(),
     grant_type: 'authorization_code',
   });
-  const res = await fetchImpl(GOOGLE_TOKEN_URL, {
+  const res = await breakers.google.call(() => fetchImpl(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: body.toString(),
-  });
+  }));
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.id_token) throw new Error('GOOGLE_TOKEN_EXCHANGE_FAILED');
   return data.id_token;
@@ -83,7 +91,7 @@ export async function verifyGoogleIdToken(idToken) {
   } catch { throw new Error('GOOGLE_BAD_ID_TOKEN'); }
   if (header.alg !== 'RS256' || !header.kid) throw new Error('GOOGLE_BAD_ID_TOKEN');
   if (!jwksCache || Date.now() - jwksCacheAt > 3600 * 1000) {
-    const res = await fetchImpl(GOOGLE_JWKS_URL);
+    const res = await breakers.google.call(() => fetchImpl(GOOGLE_JWKS_URL));
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !Array.isArray(data.keys)) throw new Error('GOOGLE_JWKS_FAILED');
     jwksCache = data.keys;
