@@ -110,7 +110,7 @@ check('cache buster bumped on both refs, old value gone',
   html.includes('/app.js?v=20261225-auto-dispatch') &&
   !html.includes('20261222-admin-redesign'));
 check('test script appends nav-drawer',
-  pkg.scripts.test.endsWith(' && node test/auto-dispatch.mjs'));
+  pkg.scripts.test.endsWith(' && node test/register-rate-limit.mjs')); // UPDATED 26 Dec 2026 (registration rate limit, reel 3): the test script now ends with register-rate-limit.mjs, after auto-dispatch.mjs.
 
 console.log(failures === 0 ? '\nALL NAV-DRAWER CHECKS PASSED' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

@@ -41,6 +41,29 @@ export function accountSpacingOk(db, account) {
   return !row?.last;
 }
 
+// ---- registration rate limit (26 Dec 2026, reel 3 — load test) ----
+// /api/register never recorded a security event, so a flood of VALID
+// registrations from one source passed with no CAPTCHA and no block:
+// 100 concurrent sign-ups all succeeded in the load test. Count
+// SUCCESSFUL registrations per source per hour; at >= 10 the source is
+// refused with 429 TOO_MANY_ATTEMPTS. The 'register' event is recorded
+// after each successful registration (see the register handler in
+// src/api.js). This kind is separate from 'auth_fail', so it never
+// interferes with the login CAPTCHA / block counters.
+// The cap is env-overridable for the test suite (npm test exports a high
+// cap: the suite registers >10 accounts from localhost in a single run);
+// production default is 10.
+const REGISTER_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+const REGISTER_CAP_PER_HOUR = Math.max(1, Number(process.env.REGISTER_CAP_PER_HOUR || 10) || 10);
+
+export function registerAllowed(db, source) {
+  const since = Date.now() - REGISTER_WINDOW_MS;
+  const c = db.prepare(
+    "SELECT COUNT(*) AS c FROM security_events WHERE source=? AND kind='register' AND at>=?"
+  ).get(source, since).c;
+  return c < REGISTER_CAP_PER_HOUR;
+}
+
 // ---- digits-only CAPTCHA (server-generated, no external service) ----
 // DB-backed (captchas table): challenges survive a server restart, unlike
 // the previous in-memory Map. Only a salted hash of the answer is stored;
