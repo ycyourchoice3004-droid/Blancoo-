@@ -170,6 +170,7 @@ const T = {
     newCourierPending: 'مندوب جديد بانتظار المراجعة', assignedToOrder: 'تم تعيين المندوب للطلب',
     liveMapReal: 'خريطة حية — مواقع حقيقية فقط', location: 'الموقع',
     poiLayer: 'الأماكن القريبة (OSM)',
+    zoneLayer: 'مناطق التوصيل',
     shopsInOran: 'محلات في وهران', shopList: 'قائمة المحلات',
     orderList: 'قائمة الطلبات', orderDetails: 'تفاصيل الطلب',
     selectOrder: 'اختر طلبًا من القائمة لعرض تفاصيله',
@@ -398,6 +399,7 @@ const T = {
     newCourierPending: 'Nouveau livreur en attente de révision', assignedToOrder: 'Livreur assigné à la commande',
     liveMapReal: 'Carte en direct — positions réelles uniquement', location: 'Position',
     poiLayer: 'Lieux proches (OSM)',
+    zoneLayer: 'Zones de livraison',
     shopsInOran: 'boutiques à Oran', shopList: 'Liste des boutiques',
     orderList: 'Liste des commandes', orderDetails: 'Détails de la commande',
     selectOrder: 'Sélectionnez une commande dans la liste pour voir ses détails',
@@ -1903,6 +1905,46 @@ window.mapPoiToggle = () => {
   if (MAP_POI_ON) refreshPoiLayer(CURRENT_MAP).catch(() => {});
   else if (MAP_POI_LAYER && CURRENT_MAP) { try { CURRENT_MAP.removeLayer(MAP_POI_LAYER); } catch {} MAP_POI_LAYER = null; }
 };
+// PHASE 2, STEP 5 (28 Dec 2026): optional delivery-zone layer on the
+// admin maps. Fetches the zone list once from GET /api/geo/zones
+// (geometries simplified to ~100 m server-side) and draws the zone
+// outlines: red for active zones, grey for deactivated ones. Strictly
+// additive, like the POI layer: on any failure (geo unconfigured =
+// 503, network error, empty result) the layer stays empty and the map
+// keeps working — nothing is invented, and no outline is drawn without
+// a real zone row from the server. This is how the admin SEES the zones
+// to verify them before the GEO_ZONE_ENFORCEMENT flag goes on. The
+// toggle state survives switching between the two map pages; zones
+// are area-wide (not centre-based), so no refresh on map move.
+let MAP_ZONE_ON = false;
+let MAP_ZONE_LAYER = null;
+let MAP_ZONE_LOADED = false;
+async function refreshZoneLayer(m) {
+  if (!MAP_ZONE_ON || !m) return;
+  if (MAP_ZONE_LAYER) { try { m.removeLayer(MAP_ZONE_LAYER); } catch {} MAP_ZONE_LAYER = null; }
+  try {
+    const d = await api('/api/geo/zones');
+    if (!d || !Array.isArray(d.zones) || !d.zones.length) return;
+    const features = d.zones.filter(z => z.geom).map(z => ({ type: 'Feature', properties: { name: (LANG === 'ar' ? (z.name_ar || z.name_fr) : (z.name_fr || z.name_ar)) || '', active: z.active }, geometry: z.geom }));
+    if (!features.length) return;
+    const group = L.geoJSON({ type: 'FeatureCollection', features }, {
+      style: (f) => f.properties.active
+        ? { color: '#e11d48', weight: 2, fillColor: '#e11d48', fillOpacity: 0.06 }
+        : { color: '#9ca3af', weight: 2, dashArray: '6 4', fillColor: '#9ca3af', fillOpacity: 0.04 },
+      onEachFeature: (f, layer) => layer.bindPopup(`<b>${esc(f.properties.name)}</b><br>${f.properties.active ? '●' : '○'}`),
+    });
+    group.addTo(m);
+    MAP_ZONE_LAYER = group;
+    MAP_ZONE_LOADED = true;
+  } catch { /* geo unavailable — the map keeps working without the zone layer */ }
+}
+window.mapZoneToggle = () => {
+  MAP_ZONE_ON = !MAP_ZONE_ON;
+  const btn = document.querySelector('[data-action="mapZoneToggle"]');
+  if (btn) btn.classList.toggle('ghost', !MAP_ZONE_ON);
+  if (MAP_ZONE_ON) refreshZoneLayer(CURRENT_MAP).catch(() => {});
+  else if (MAP_ZONE_LAYER && CURRENT_MAP) { try { CURRENT_MAP.removeLayer(MAP_ZONE_LAYER); } catch {} MAP_ZONE_LAYER = null; }
+};
 const mapLegend = (kind) => kind === 'couriers'
   ? `<p class="muted map-legend"><span><span class="dot" style="background:#0e9f6e"></span>${t('st_green')}</span><span><span class="dot" style="background:#2563eb"></span>${t('st_blue')}</span><span><span class="dot" style="background:#d97706"></span>${t('st_amber')}</span><span><span class="dot" style="background:#9ca3af"></span>${t('st_grey')}</span></p>`
   : `<p class="muted map-legend"><span>🏪 ${t('st_approved')}</span></p>`;
@@ -1925,7 +1967,7 @@ async function adminMapCouriers() {
   app.innerHTML = `${adminNav()}<h1>${t('mapCouriers')} — Oran</h1>
   <p class="muted">${t('liveMapReal')}</p>
   ${mapLegend('couriers')}
-  <div class="row" style="margin:10px 0">${chip('all', t('all'))}${chip('green', t('st_green'))}${chip('blue', t('st_blue'))}${chip('amber', t('st_amber'))}${chip('grey', t('st_grey'))}<button class="btn ${MAP_POI_ON ? '' : 'ghost'} small" ${act('mapPoiToggle')}>${t('poiLayer')}</button></div>
+  <div class="row" style="margin:10px 0">${chip('all', t('all'))}${chip('green', t('st_green'))}${chip('blue', t('st_blue'))}${chip('amber', t('st_amber'))}${chip('grey', t('st_grey'))}<button class="btn ${MAP_POI_ON ? '' : 'ghost'} small" ${act('mapPoiToggle')}>${t('poiLayer')}</button><button class="btn ${MAP_ZONE_ON ? '' : 'ghost'} small" ${act('mapZoneToggle')}>${t('zoneLayer')}</button></div>
   <div class="map-cols"><div class="map-side" id="map-courier-side"></div>
   <div class="map-main" style="position:relative"><div id="admin-map" class="map map-full"></div>
   <button type="button" class="btn small map-show-list" ${act('mapShowList')}>${t('clearRoute')}</button></div></div>`;
@@ -1933,9 +1975,11 @@ async function adminMapCouriers() {
   const m = initMap('admin-map');
   CURRENT_MAP = m;
   MAP_POI_LAYER = null;
+  MAP_ZONE_LAYER = null;
   if (m) {
     m.on('moveend', () => { clearTimeout(MAP_POI_TIMER); MAP_POI_TIMER = setTimeout(() => refreshPoiLayer(CURRENT_MAP).catch(() => {}), 400); });
     if (MAP_POI_ON) refreshPoiLayer(m).catch(() => {});
+    if (MAP_ZONE_ON) refreshZoneLayer(m).catch(() => {});
     for (const c of list) {
       const color = COURIER_COLOR_HEX[c.color] || '#9ca3af';
       const mk = L.marker([c.lat, c.lng], { icon: L.divIcon({ html: `<span class="map-pin courier" style="--pin:${color}">🛵</span>`, className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(m);
@@ -2027,7 +2071,7 @@ async function adminMapShops() {
   app.innerHTML = `${adminNav()}<h1>${t('mapShops')} — Oran</h1>
   <p class="muted">${t('liveMapReal')}</p>
   ${mapLegend('shops')}
-  <div class="row" style="margin:10px 0">${chip('all', t('all'))}${communes.map(c => chip(c, c)).join('')}<button class="btn ${MAP_POI_ON ? '' : 'ghost'} small" ${act('mapPoiToggle')}>${t('poiLayer')}</button></div>
+  <div class="row" style="margin:10px 0">${chip('all', t('all'))}${communes.map(c => chip(c, c)).join('')}<button class="btn ${MAP_POI_ON ? '' : 'ghost'} small" ${act('mapPoiToggle')}>${t('poiLayer')}</button><button class="btn ${MAP_ZONE_ON ? '' : 'ghost'} small" ${act('mapZoneToggle')}>${t('zoneLayer')}</button></div>
   <div class="map-cols"><div class="map-main" style="position:relative"><div id="admin-map-shops" class="map map-full"></div></div>
   <div class="map-side">
     <div class="card" style="background:#e11d48;color:#fff;border-color:#e11d48"><div class="label" style="color:#ffe4e6">${t('shopsInOran')}</div><div class="value num" style="font-size:32px;font-weight:700">${list.length}</div></div>
@@ -2037,9 +2081,11 @@ async function adminMapShops() {
   const m = initMap('admin-map-shops');
   CURRENT_MAP = m;
   MAP_POI_LAYER = null;
+  MAP_ZONE_LAYER = null;
   if (m) {
     m.on('moveend', () => { clearTimeout(MAP_POI_TIMER); MAP_POI_TIMER = setTimeout(() => refreshPoiLayer(CURRENT_MAP).catch(() => {}), 400); });
     if (MAP_POI_ON) refreshPoiLayer(m).catch(() => {});
+    if (MAP_ZONE_ON) refreshZoneLayer(m).catch(() => {});
     for (const s of list) {
       const mk = L.marker([s.lat, s.lng], { icon: L.divIcon({ html: '<span class="map-pin shop">🏪</span>', className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(m).bindPopup(`<b>${esc(s.trade_name)}</b><br>${esc(s.commune)}`);
       MAP_MARKERS['shop:' + s.id] = mk;

@@ -219,8 +219,15 @@ export const ORAN_COMMUNE_DAIRA = {
   'Ain El Kerma': 'Boutlélis', 'Boutlelis': 'Boutlélis', 'Misserghin': 'Boutlélis',
   'Boufatis': 'Oued Tlélat', 'El Braya': 'Oued Tlélat', 'Oued Tlelat': 'Oued Tlélat', 'Tafraoui': 'Oued Tlélat',
 };
-// Rough bounding box of Oran wilaya — GPS outside it is rejected (Oran only)
-export const ORAN_BBOX = { latMin: 35.55, latMax: 35.85, lngMin: -0.85, lngMax: -0.35 };
+// Rough bounding box of Oran wilaya — GPS outside it is rejected (Oran only).
+// Phase 2, Step 5 (28 Dec 2026): the old box (35.55–35.85, -0.85–-0.35)
+// did NOT cover the wilaya — the true extent is 35.3335–35.9094 /
+// -1.1396–-0.1137, so 11 communes fell outside it by centroid and
+// their customers were wrongly rejected with GPS_OUT_OF_ORAN. The box
+// is widened to the true extent (small margin) and stays only as a
+// cheap far-away pre-filter; the real boundary is the commune
+// polygons (see the zone eligibility check in src/api.js).
+export const ORAN_BBOX = { latMin: 35.33, latMax: 35.91, lngMin: -1.14, lngMax: -0.11 };
 export function inOran(lat, lng) {
   return isNum(lat) && isNum(lng) && lat >= ORAN_BBOX.latMin && lat <= ORAN_BBOX.latMax
     && lng >= ORAN_BBOX.lngMin && lng <= ORAN_BBOX.lngMax;

@@ -58,6 +58,14 @@ export function recordRequest(route, status, ms) {
 
 export function recordRateLimited() { rateLimited++; }
 
+// Phase 2, Step 5 (28 Dec 2026): how many times the order-create
+// zone check failed open (geo error while GEO_ZONE_ENFORCEMENT is
+// on — the order proceeds, so it never shows up as a 5xx). Surfaced
+// in GET /api/admin/metrics as geo_zone_fail_open; an admin watching
+// that number grow knows the geo sidecar is down.
+let geoZoneFailOpen = 0;
+export function recordGeoZoneFailOpen() { geoZoneFailOpen++; }
+
 function histogramPercentile(buckets, count, pct) {
   if (!count) return 0;
   const target = Math.ceil(count * pct);
@@ -81,6 +89,7 @@ export function snapshot() {
   return {
     uptime_sec: Math.round((Date.now() - startedAt) / 1000),
     requests: { total, by_status: byStatus, rate_limited: rateLimited },
+    geo_zone_fail_open: geoZoneFailOpen,
     routes: routeList,
     cache: cache.stats(),
     queue: queueStatsProvider ? queueStatsProvider() : { depth: 0, active: 0, processed: 0, dead: 0 },
@@ -92,5 +101,6 @@ export function resetMetrics() {
   total = 0;
   byStatus = { '2xx': 0, '4xx': 0, '5xx': 0, other: 0 };
   rateLimited = 0;
+  geoZoneFailOpen = 0;
   routes.clear();
 }

@@ -105,7 +105,7 @@ check('old "NO admin mark-delivered" wording gone',
 // 7. Cache buster + test script wiring
 check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-list-drawer') &&
-  html.includes('/app.js?v=20261228-step4-geo') &&
+  html.includes('/app.js?v=20261228-step5-zones') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
   pkg.scripts.test.endsWith(' && node test/geo-foundation.mjs') && pkg.scripts.test.includes(' && node test/perf-15-fixes.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/auto-dispatch.mjs')); // UPDATED 28 Dec 2026 (Phase 2 Step 3): the test script now ends with geo-foundation.mjs, after perf-15-fixes.mjs.
@@ -225,7 +225,7 @@ try {
 
   // 9. The SERVED bundle carries the handler: the exact endpoint string,
   //    the handler name and the i18n key must be in the live /app.js.
-  const bundle = await (await fetch(BASE + '/app.js?v=20261228-step4-geo')).text();
+  const bundle = await (await fetch(BASE + '/app.js?v=20261228-step5-zones')).text();
   check('served /app.js contains the confirm-delivery endpoint',
     bundle.includes('/api/admin/orders/${id}/confirm-delivery'));
   check('served /app.js contains the adminConfirmDelivery handler',

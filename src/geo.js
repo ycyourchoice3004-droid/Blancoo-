@@ -137,7 +137,235 @@ export async function containment(lat, lng) {
   };
 }
 
-// Deterministic content hash for baked features that carry no OSM id
+// Phase 2, Step 5 — list delivery zones (28 Dec 2026).
+//
+// Admin-only list for the zone map preview (5.5) and zone management.
+// Geometries are simplified to ~100 m (ST_SimplifyPreserveTopology
+// 0.001°) — the full boundaries are ~820 KB and must not be shipped
+// to the browser; the preview only needs the shape. ST_AsGeoJSON
+// returns the geometry as a JSON object (pg parses json columns).
+export async function listZones() {
+  const r = await geoQuery(
+    `SELECT id, name_ar, name_fr, active, rules,
+            ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom, 0.001))::json AS geom
+       FROM delivery_zones
+      ORDER BY name_fr NULLS LAST, name_ar NULLS LAST`,
+  );
+  return (r.rows || []).map((row) => ({
+    id: Number(row.id),
+    name_ar: row.name_ar,
+    name_fr: row.name_fr,
+    active: row.active,
+    rules: row.rules || {},
+    geom: row.geom || null,
+  }));
+}
+
+// Phase 2, Step 5 — delivery-zone eligibility (28 Dec 2026).
+//
+// ST_Covers (boundary-inclusive): a customer exactly on a shared
+// commune border is covered by every zone meeting there (the
+// quadripoint at (-0.7296348, 35.7080691) is covered by four
+// communes), so a border customer is never denied by a metre.
+// Containment keeps ST_Within for display; eligibility uses Covers.
+// Returns { inside, zones } where zones are the covering ACTIVE
+// zones (id + names). When no active zone exists at all the caller
+// must NOT deny every order — see the flag-enable rule in
+// zoneEnforcementOn() and the fail-open hook in src/api.js.
+export async function zoneEligible(lat, lng) {
+  const point = 'ST_SetSRID(ST_MakePoint($2, $1), 4326)';
+  const r = await geoQuery(
+    `SELECT
+       (SELECT count(*)::int FROM delivery_zones WHERE active) AS active_count,
+       (SELECT COALESCE(json_agg(json_build_object('id', id, 'name_ar', name_ar, 'name_fr', name_fr) ORDER BY id), '[]'::json)
+          FROM delivery_zones
+         WHERE active AND geom IS NOT NULL AND ST_Covers(geom, ${point})) AS zones`,
+    [lat, lng],
+  );
+  const row = r.rows[0] || {};
+  const zones = row.zones || [];
+  return { inside: zones.length > 0, zones, activeCount: Number(row.active_count || 0) };
+}
+
+// Phase 2, Step 5 — zone-enforcement flag (28 Dec 2026).
+//
+// Env var GEO_ZONE_ENFORCEMENT, default OFF. Read lazily on every
+// call (like DATABASE_URL), so tests can flip it without a restart.
+// Only the exact value '1' enables enforcement — any other value
+// (including 'true') leaves it off, so a stray variable cannot turn
+// on order blocking by accident. The flag is NEVER set by the code;
+// it is a Railway variable the admin sets after the "verified before
+// flag-on" checklist passes (see the Step 5 PR description).
+export function isZoneEnforcementOn() {
+  return process.env.GEO_ZONE_ENFORCEMENT === '1';
+}
+
+// Phase 2, Step 5 — zone CRUD helpers (28 Dec 2026).
+//
+// All geometry arrives as a GeoJSON Polygon/MultiPolygon object
+// already structurally validated by the API layer (type, rings,
+// finite coordinates, point-count cap). The SQL layer re-validates
+// what only PostGIS can know: ST_IsValid, area > 0, and intersection
+// with the wilaya — a zone entirely outside Oran is rejected.
+// ST_Multi normalises Polygon -> MultiPolygon (the column typmod);
+// it does NOT repair: an invalid ring is a 400, not a silent fix
+// (contrast the OSM import, which repairs known source quirks).
+// Every mutation also writes a zone_audit row (see writeZoneAudit);
+// the audit trail is never deleted.
+function zoneRow(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    name_ar: row.name_ar,
+    name_fr: row.name_fr,
+    active: row.active,
+    rules: row.rules || {},
+    created_by: row.created_by,
+    geom: row.geom || null,
+  };
+}
+
+async function validateZoneGeometry(geojsonText) {
+  const r = await geoQuery(
+    `WITH g AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($1), 4326) AS geom)
+     SELECT ST_IsValid(g.geom) AS valid,
+            ST_Area(g.geom::geography) AS area_m2,
+            EXISTS (SELECT 1 FROM geo_communes c WHERE c.geom IS NOT NULL AND ST_Intersects(c.geom, g.geom)) AS intersects_wilaya
+       FROM g`,
+    [geojsonText],
+  );
+  return r.rows[0] || {};
+}
+
+export async function writeZoneAudit(zoneId, adminId, action, detail) {
+  await geoQuery(
+    'INSERT INTO zone_audit (zone_id, admin_id, action, detail) VALUES ($1, $2, $3, $4)',
+    [zoneId, adminId, action, JSON.stringify(detail)],
+  );
+}
+
+export async function getZone(id) {
+  const r = await geoQuery(
+    `SELECT id, name_ar, name_fr, active, rules, created_by,
+            ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom, 0.001))::json AS geom
+       FROM delivery_zones WHERE id = $1`,
+    [id],
+  );
+  return zoneRow(r.rows[0]);
+}
+
+export async function createZone({ nameAr, nameFr, geomGeoJSON, rules, createdBy, adminId }) {
+  const geojsonText = JSON.stringify(geomGeoJSON);
+  const v = await validateZoneGeometry(geojsonText);
+  if (!v.valid) throw new Error('ZONE_GEOM_INVALID');
+  if (!(Number(v.area_m2) > 0)) throw new Error('ZONE_GEOM_EMPTY');
+  if (!v.intersects_wilaya) throw new Error('ZONE_OUTSIDE_ORAN');
+  const r = await geoQuery(
+    `INSERT INTO delivery_zones (name_ar, name_fr, geom, active, rules, created_by)
+     VALUES ($1, $2, ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($3), 4326)), TRUE, $4::jsonb, $5)
+     RETURNING id, name_ar, name_fr, active, rules, created_by,
+               ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom, 0.001))::json AS geom`,
+    [nameAr, nameFr, geojsonText, JSON.stringify(rules || {}), createdBy],
+  );
+  const zone = zoneRow(r.rows[0]);
+  await writeZoneAudit(zone.id, adminId, 'create', { name_fr: nameFr, name_ar: nameAr });
+  return zone;
+}
+
+export async function updateZone(id, { nameAr, nameFr, active, rules, geomGeoJSON, adminId }) {
+  const sets = [];
+  const values = [];
+  let n = 0;
+  const push = (sql, value) => { values.push(value); sets.push(sql.replace('$?', `$${++n}`)); };
+  if (nameAr !== undefined) push('name_ar = $?', nameAr);
+  if (nameFr !== undefined) push('name_fr = $?', nameFr);
+  if (active !== undefined) push('active = $?', active);
+  if (rules !== undefined) push('rules = $?::jsonb', JSON.stringify(rules));
+  if (geomGeoJSON !== undefined) {
+    const geojsonText = JSON.stringify(geomGeoJSON);
+    const v = await validateZoneGeometry(geojsonText);
+    if (!v.valid) throw new Error('ZONE_GEOM_INVALID');
+    if (!(Number(v.area_m2) > 0)) throw new Error('ZONE_GEOM_EMPTY');
+    if (!v.intersects_wilaya) throw new Error('ZONE_OUTSIDE_ORAN');
+    values.push(geojsonText);
+    sets.push(`geom = ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($${++n}), 4326))`);
+  }
+  if (!sets.length) throw new Error('ZONE_NO_CHANGES');
+  values.push(id);
+  const r = await geoQuery(
+    `UPDATE delivery_zones SET ${sets.join(', ')}, updated_at = now() WHERE id = $${++n}
+     RETURNING id, name_ar, name_fr, active, rules, created_by,
+               ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom, 0.001))::json AS geom`,
+    values,
+  );
+  const zone = zoneRow(r.rows[0]);
+  if (!zone) throw new Error('ZONE_NOT_FOUND');
+  await writeZoneAudit(zone.id, adminId, 'update', {
+    ...(nameAr !== undefined ? { name_ar: nameAr } : {}),
+    ...(nameFr !== undefined ? { name_fr: nameFr } : {}),
+    ...(active !== undefined ? { active } : {}),
+    ...(rules !== undefined ? { rules } : {}),
+    ...(geomGeoJSON !== undefined ? { geom: 'updated' } : {}),
+  });
+  return zone;
+}
+
+// DELETE is a soft delete: the zone is deactivated, never
+// hard-deleted. Two reasons: zone_audit.zone_id references the zone
+// (a hard delete would break the audit trail), and deactivation is
+// exactly the operation the admin needs to pause a commune. A
+// deactivated zone can be re-activated with PATCH.
+export async function deleteZone(id, adminId) {
+  const r = await geoQuery(
+    `UPDATE delivery_zones SET active = FALSE, updated_at = now() WHERE id = $1
+     RETURNING id, name_ar, name_fr, active, rules, created_by,
+               ST_AsGeoJSON(ST_SimplifyPreserveTopology(geom, 0.001))::json AS geom`,
+    [id],
+  );
+  const zone = zoneRow(r.rows[0]);
+  if (!zone) throw new Error('ZONE_NOT_FOUND');
+  await writeZoneAudit(zone.id, adminId, 'delete', { deactivated: true });
+  return zone;
+}
+
+// Phase 2, Step 5 — dry-run for one point (28 Dec 2026).
+//
+// Simulates the order-create eligibility check WITHOUT creating an
+// order: what the admin sees before turning the flag on. The
+// decision follows the hook exactly: inside an active zone -> allow;
+// no active zones at all -> allow (fail-open: the check cannot deny
+// when there is nothing to check against); otherwise deny.
+// inside_wilaya / commune are informational (a custom zone may stick
+// out past the coastline, so they do not decide anything).
+export async function zoneTest(lat, lng, zoneId = null) {
+  const c = await containment(lat, lng);
+  const e = await zoneEligible(lat, lng);
+  let decision;
+  let reason;
+  if (e.inside) { decision = 'allow'; reason = 'inside-zone'; }
+  else if (e.activeCount === 0) { decision = 'allow'; reason = 'no-active-zones'; }
+  else { decision = 'deny'; reason = 'outside-delivery-area'; }
+  // covers_point is purely geometric (does it cover the point,
+  // regardless of active) — the decision above is the eligibility
+  // answer, which only counts ACTIVE zones.
+  let coversPoint = null;
+  if (zoneId !== null && zoneId !== undefined) {
+    const r = await geoQuery(
+      'SELECT ST_Covers(geom, ST_SetSRID(ST_MakePoint($2, $1), 4326)) AS covers FROM delivery_zones WHERE id = $3',
+      [lat, lng, zoneId],
+    );
+    coversPoint = r.rows[0] ? Boolean(r.rows[0].covers) : null;
+  }
+  return {
+    inside_wilaya: c.commune !== null,
+    commune: c.commune,
+    neighbourhood: c.neighbourhood,
+    zones: e.zones,
+    decision,
+    reason,
+    covers_point: coversPoint,
+  };
+}
 // (buildings, roads): SHA-256 of the canonical JSON of the geometry
 // (+ class for roads). Used as the ON CONFLICT target so re-imports
 // update instead of duplicating. OSM ids are used wherever the bake

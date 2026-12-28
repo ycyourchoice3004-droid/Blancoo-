@@ -107,7 +107,7 @@ check('drawer wired at startup',
 //    (22 Dec 2026): the value this check pins is the CURRENT one.
 check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-list-drawer') &&
-  html.includes('/app.js?v=20261228-step4-geo') &&
+  html.includes('/app.js?v=20261228-step5-zones') &&
   !html.includes('20261222-admin-redesign'));
 check('test script appends nav-drawer',
   pkg.scripts.test.endsWith(' && node test/geo-foundation.mjs') && pkg.scripts.test.includes(' && node test/perf-15-fixes.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/nav-drawer.mjs')); // UPDATED 28 Dec 2026 (Phase 2 Step 3): the test script now ends with geo-foundation.mjs, after perf-15-fixes.mjs; this file stays wired in.

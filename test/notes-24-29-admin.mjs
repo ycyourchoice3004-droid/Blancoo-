@@ -123,13 +123,13 @@ check('support composer + contact-row styles present',
 check('invite panel style present', css.includes('.invite-panel'));
 
 // 9. Cache buster + test script wiring — UPDATED 28 Dec 2026 (Phase 2
-//    Step 4): app.js is now ?v=20261228-step4-geo (was ?v=20261225-
+//    Step 4): app.js is now ?v=20261228-step5-zones (was ?v=20261225-
 //    auto-dispatch since 25 Dec 2026, PR #34), style.css is still
 //    ?v=20261222-list-drawer, and the test script now ends with
 //    geo-foundation.mjs.
 check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-list-drawer') &&
-  html.includes('/app.js?v=20261228-step4-geo') &&
+  html.includes('/app.js?v=20261228-step5-zones') &&
   !html.includes('20261222-notes30'));
 check('test script appends notes-30-admin',
   pkg.scripts.test.endsWith(' && node test/geo-foundation.mjs') && pkg.scripts.test.includes(' && node test/perf-15-fixes.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/auto-dispatch.mjs')); // UPDATED 28 Dec 2026 (Phase 2 Step 3): the test script now ends with geo-foundation.mjs, after perf-15-fixes.mjs.

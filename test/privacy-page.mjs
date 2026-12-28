@@ -74,7 +74,7 @@ try {
   res = await fetch(BASE + '/');
   const index = await res.text();
   check('GET / → 200 admin SPA', res.status === 200 && index.includes('<title>Blancoo — Oran</title>'), `status=${res.status}`);
-  check('admin SPA still loads its bundle', index.includes('/app.js?v=20261228-step4-geo') && index.includes('/style.css?v=20261222-list-drawer'));
+  check('admin SPA still loads its bundle', index.includes('/app.js?v=20261228-step5-zones') && index.includes('/style.css?v=20261222-list-drawer'));
 
   // 5. Out-of-scope / unknown paths still 404.
   res = await fetch(BASE + '/privacy-policy');

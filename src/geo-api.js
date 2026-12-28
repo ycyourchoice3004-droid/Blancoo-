@@ -11,11 +11,11 @@
 // GET /api/geo/nearby-pois, /api/geo/search and /api/geo/h3 — all
 // three admin-only, while containment stays any-role.
 
-import { config, isNum } from './util.js';
-import { getSession, json, err } from './api.js';
+import { config, isNum, cleanStr } from './util.js';
+import { getSession, json, err, readBody } from './api.js';
 import { generalLimiter, rateLimitKey } from './ratelimit.js';
 import { recordRateLimited } from './metrics.js';
-import { isGeoAvailable, containment, nearbyPois, searchGeo, h3Cell, POI_CATEGORIES } from './geo.js';
+import { isGeoAvailable, containment, nearbyPois, searchGeo, h3Cell, POI_CATEGORIES, listZones, createZone, updateZone, deleteZone, getZone, zoneTest } from './geo.js';
 
 // Mirror of requireAuth in api.js (module-private there): a missing
 // or expired session is 401, an account forced to reset its password
@@ -184,5 +184,177 @@ export async function handleGeoApi(db, req, res, url) {
     }
   }
 
+  // Phase 2, Step 5 — list delivery zones (admin only).
+  // Geometries are simplified to ~100 m server-side (see listZones
+  // in geo.js); the full boundaries (~820 KB) never reach the browser.
+  if (p === '/api/geo/zones' && req.method === 'GET') {
+    const s = requireAuthGeo(db, req, res);
+    if (!s) return undefined; // response already sent (401/403)
+    if (!requireAdminGeo(s, res)) return undefined; // 403
+    if (!isGeoAvailable()) {
+      return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
+    }
+    try {
+      const zones = await listZones();
+      return json(res, 200, { ok: true, zones });
+    } catch (e) {
+      console.error('[geo] zones failed:', e?.message || e);
+      return err(res, 503, 'GEO_ERROR', 'Geospatial lookup failed');
+    }
+  }
+
+  // Phase 2, Step 5 — zone CRUD + dry-run (admin only).
+  // POST creates a zone (active by default); PATCH edits name /
+  // active / rules / geometry; DELETE deactivates (soft delete —
+  // zones are never hard-deleted, see deleteZone in geo.js).
+  // GET /api/geo/zones/:id/test?lat&lng dry-runs the eligibility
+  // check for one point against one zone (and the global decision)
+  // without creating an order. Every mutation writes a zone_audit
+  // row. Bodies are capped at 1 MB; geometries at 20,000 points.
+  const zoneIdMatch = p.match(/^\/api\/geo\/zones\/(\d+)$/);
+  const zoneTestMatch = p.match(/^\/api\/geo\/zones\/(\d+)\/test$/);
+
+  if (zoneTestMatch && req.method === 'GET') {
+    const s = requireAuthGeo(db, req, res);
+    if (!s) return undefined; // response already sent (401/403)
+    if (!requireAdminGeo(s, res)) return undefined; // 403
+    const ll = parseLatLng(q, res);
+    if (!ll) return undefined; // response already sent (400)
+    const { lat, lng } = ll;
+    if (!isGeoAvailable()) {
+      return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
+    }
+    try {
+      const zone = await getZone(Number(zoneTestMatch[1]));
+      if (!zone) return err(res, 404, 'ZONE_NOT_FOUND', 'No delivery zone with that id');
+      const result = await zoneTest(lat, lng, zone.id);
+      return json(res, 200, { ok: true, lat, lng, zone, ...result });
+    } catch (e) {
+      console.error('[geo] zone test failed:', e?.message || e);
+      return err(res, 503, 'GEO_ERROR', 'Geospatial lookup failed');
+    }
+  }
+
+  if (p === '/api/geo/zones' && req.method === 'POST') {
+    const s = requireAuthGeo(db, req, res);
+    if (!s) return undefined; // response already sent (401/403)
+    if (!requireAdminGeo(s, res)) return undefined; // 403
+    let b;
+    try {
+      b = await readBody(req, 1024 * 1024);
+    } catch (e) {
+      if (e.message === 'BODY_TOO_LARGE') return err(res, 413, 'BODY_TOO_LARGE', 'Request is too large');
+      return err(res, 400, 'BAD_JSON', 'Invalid JSON body');
+    }
+    const nameAr = cleanStr(b.name_ar || '', 100) || null;
+    const nameFr = cleanStr(b.name_fr || '', 100) || null;
+    if (!nameAr && !nameFr) return err(res, 400, 'INVALID_INPUT', 'A zone needs a name (name_ar or name_fr)');
+    const geomCheck = validateZoneGeometryInput(b.geom);
+    if (!geomCheck.ok) return err(res, 400, 'INVALID_INPUT', geomCheck.reason);
+    if (b.rules !== undefined && (typeof b.rules !== 'object' || b.rules === null || Array.isArray(b.rules))) {
+      return err(res, 400, 'INVALID_INPUT', 'rules must be an object');
+    }
+    if (!isGeoAvailable()) {
+      return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
+    }
+    try {
+      const zone = await createZone({
+        nameAr, nameFr, geomGeoJSON: b.geom, rules: b.rules || {},
+        createdBy: 'admin:' + s.user.id, adminId: s.user.id,
+      });
+      return json(res, 200, { ok: true, zone });
+    } catch (e) {
+      if (e.message === 'ZONE_GEOM_INVALID') return err(res, 400, 'ZONE_GEOM_INVALID', 'The zone geometry is not a valid polygon');
+      if (e.message === 'ZONE_GEOM_EMPTY') return err(res, 400, 'ZONE_GEOM_EMPTY', 'The zone geometry has zero area');
+      if (e.message === 'ZONE_OUTSIDE_ORAN') return err(res, 400, 'ZONE_OUTSIDE_ORAN', 'The zone does not intersect Oran wilaya');
+      console.error('[geo] zone create failed:', e?.message || e);
+      return err(res, 503, 'GEO_ERROR', 'Geospatial lookup failed');
+    }
+  }
+
+  if (zoneIdMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+    const s = requireAuthGeo(db, req, res);
+    if (!s) return undefined; // response already sent (401/403)
+    if (!requireAdminGeo(s, res)) return undefined; // 403
+    const zoneId = Number(zoneIdMatch[1]);
+    try {
+      if (req.method === 'DELETE') {
+        if (!isGeoAvailable()) {
+          return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
+        }
+        const zone = await deleteZone(zoneId, s.user.id);
+        return json(res, 200, { ok: true, zone });
+      }
+      let b;
+      try {
+        b = await readBody(req, 1024 * 1024);
+      } catch (e) {
+        if (e.message === 'BODY_TOO_LARGE') return err(res, 413, 'BODY_TOO_LARGE', 'Request is too large');
+        return err(res, 400, 'BAD_JSON', 'Invalid JSON body');
+      }
+      const patch = { adminId: s.user.id };
+      if (b.name_ar !== undefined) patch.nameAr = cleanStr(b.name_ar || '', 100) || null;
+      if (b.name_fr !== undefined) patch.nameFr = cleanStr(b.name_fr || '', 100) || null;
+      if (b.active !== undefined) {
+        if (typeof b.active !== 'boolean') return err(res, 400, 'INVALID_INPUT', 'active must be a boolean');
+        patch.active = b.active;
+      }
+      if (b.rules !== undefined) {
+        if (typeof b.rules !== 'object' || b.rules === null || Array.isArray(b.rules)) {
+          return err(res, 400, 'INVALID_INPUT', 'rules must be an object');
+        }
+        patch.rules = b.rules;
+      }
+      if (b.geom !== undefined) {
+        const geomCheck = validateZoneGeometryInput(b.geom);
+        if (!geomCheck.ok) return err(res, 400, 'INVALID_INPUT', geomCheck.reason);
+        patch.geomGeoJSON = b.geom;
+      }
+      // Body validated first (400s above), then the geo check —
+      // so a malformed PATCH is a 400 even when the geo DB is down.
+      if (!isGeoAvailable()) {
+        return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
+      }
+      const zone = await updateZone(zoneId, patch);
+      return json(res, 200, { ok: true, zone });
+    } catch (e) {
+      if (e.message === 'ZONE_NOT_FOUND') return err(res, 404, 'ZONE_NOT_FOUND', 'No delivery zone with that id');
+      if (e.message === 'ZONE_NO_CHANGES') return err(res, 400, 'INVALID_INPUT', 'Nothing to update');
+      if (e.message === 'ZONE_GEOM_INVALID') return err(res, 400, 'ZONE_GEOM_INVALID', 'The zone geometry is not a valid polygon');
+      if (e.message === 'ZONE_GEOM_EMPTY') return err(res, 400, 'ZONE_GEOM_EMPTY', 'The zone geometry has zero area');
+      if (e.message === 'ZONE_OUTSIDE_ORAN') return err(res, 400, 'ZONE_OUTSIDE_ORAN', 'The zone does not intersect Oran wilaya');
+      console.error('[geo] zone update failed:', e?.message || e);
+      return err(res, 503, 'GEO_ERROR', 'Geospatial lookup failed');
+    }
+  }
+
   return err(res, 404, 'NOT_FOUND', 'Unknown geo endpoint');
+}
+
+// Structural validation of an admin-supplied zone geometry
+// (Node-side, no database): Polygon/MultiPolygon type, every ring
+// >= 4 finite [lng, lat] points, total point count capped (a zone
+// with more than 20,000 points is a 400 — the 26 commune boundaries
+// together hold ~15,000). PostGIS re-validates what only it can know
+// (ST_IsValid, area, intersection with the wilaya) in geo.js.
+const MAX_ZONE_POINTS = 20000;
+function validateZoneGeometryInput(geom) {
+  if (!geom || typeof geom !== 'object') return { ok: false, reason: 'geom must be a GeoJSON Polygon or MultiPolygon object' };
+  if (geom.type !== 'Polygon' && geom.type !== 'MultiPolygon') return { ok: false, reason: 'geom.type must be Polygon or MultiPolygon' };
+  const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+  if (!Array.isArray(polys) || !polys.length) return { ok: false, reason: 'geom.coordinates is empty' };
+  let points = 0;
+  for (const poly of polys) {
+    if (!Array.isArray(poly) || !poly.length) return { ok: false, reason: 'polygon with no rings' };
+    for (const ring of poly) {
+      if (!Array.isArray(ring) || ring.length < 4) return { ok: false, reason: 'ring with fewer than 4 points' };
+      for (const pt of ring) {
+        if (!Array.isArray(pt) || pt.length < 2 || !isNum(pt[0]) || !isNum(pt[1])) {
+          return { ok: false, reason: 'ring point is not [lng, lat] numbers' };
+        }
+        if (++points > MAX_ZONE_POINTS) return { ok: false, reason: `geometry has more than ${MAX_ZONE_POINTS} points` };
+      }
+    }
+  }
+  return { ok: true };
 }
