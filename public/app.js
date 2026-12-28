@@ -2739,7 +2739,7 @@ const ACTIONS = {
   adminAccount, adminDocuments, adminShopDocuments, adminAccounts, doBackup, doDownload,
   doRestore, adminSettleRecord, adminSettlementDetail, toggleMore,
   rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull, mapCloseViewRoute,
-  adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke, mapShowList, mapPoiToggle,
+  adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke, mapShowList, mapPoiToggle, mapZoneToggle,
   adminAcceptForCourier, adminArrivedShop, adminPickedUp, adminArrivedCustomer, adminConfirmDelivery, supportSendNew,
   adminOrderSelect, adminShopSelect, adminCourierSelect, adminDocsSelect, adminDocsRequest,
   adminMessageUser, adminViewUserOrders, mapCourierSelect, mapCourierRoute,
