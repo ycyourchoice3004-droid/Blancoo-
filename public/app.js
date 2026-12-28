@@ -169,6 +169,7 @@ const T = {
     supportTicket: 'تذكرة دعم', orderPendingReview: 'طلب يبحث عن مندوب',
     newCourierPending: 'مندوب جديد بانتظار المراجعة', assignedToOrder: 'تم تعيين المندوب للطلب',
     liveMapReal: 'خريطة حية — مواقع حقيقية فقط', location: 'الموقع',
+    poiLayer: 'الأماكن القريبة (OSM)',
     shopsInOran: 'محلات في وهران', shopList: 'قائمة المحلات',
     orderList: 'قائمة الطلبات', orderDetails: 'تفاصيل الطلب',
     selectOrder: 'اختر طلبًا من القائمة لعرض تفاصيله',
@@ -396,6 +397,7 @@ const T = {
     supportTicket: 'Ticket de support', orderPendingReview: 'Commande en recherche de livreur',
     newCourierPending: 'Nouveau livreur en attente de révision', assignedToOrder: 'Livreur assigné à la commande',
     liveMapReal: 'Carte en direct — positions réelles uniquement', location: 'Position',
+    poiLayer: 'Lieux proches (OSM)',
     shopsInOran: 'boutiques à Oran', shopList: 'Liste des boutiques',
     orderList: 'Liste des commandes', orderDetails: 'Détails de la commande',
     selectOrder: 'Sélectionnez une commande dans la liste pour voir ses détails',
@@ -1865,6 +1867,42 @@ async function drawCourierRoute(c) {
 }
 window.mapCloseViewRoute = () => { closeModal(); };
 window.mapShowList = () => { clearRoute(); };
+// PHASE 2, STEP 4 (28 Dec 2026): optional POI layer on the admin maps.
+// Fetches real OSM POIs from GET /api/geo/nearby-pois at the map centre
+// (2 km, max 100) and draws small red dots. Strictly additive: on any
+// failure (geo unconfigured = 503, network error, empty result) the
+// layer stays empty and the map keeps working — nothing is invented,
+// and no marker is drawn without a real POI row from the server.
+// The toggle state survives switching between the two map pages; the
+// layer refreshes (debounced) when the map stops moving.
+let MAP_POI_ON = false;
+let MAP_POI_LAYER = null;
+let MAP_POI_TIMER = null;
+async function refreshPoiLayer(m) {
+  if (!MAP_POI_ON || !m) return;
+  if (MAP_POI_LAYER) { try { m.removeLayer(MAP_POI_LAYER); } catch {} MAP_POI_LAYER = null; }
+  const c = m.getCenter();
+  try {
+    const d = await api(`/api/geo/nearby-pois?lat=${c.lat.toFixed(5)}&lng=${c.lng.toFixed(5)}&radius_m=2000&limit=100`);
+    if (!d || !Array.isArray(d.items) || !d.items.length) return;
+    const group = L.layerGroup();
+    for (const p of d.items) {
+      const name = (LANG === 'ar' ? (p.name_ar || p.name_fr) : (p.name_fr || p.name_ar)) || p.category;
+      L.circleMarker([p.lat, p.lng], { radius: 4, color: '#e11d48', weight: 1, fillColor: '#e11d48', fillOpacity: 0.8 })
+        .bindPopup(`<b>${esc(name)}</b><br>${esc(p.category)} · ${p.distance_m} m`)
+        .addTo(group);
+    }
+    group.addTo(m);
+    MAP_POI_LAYER = group;
+  } catch { /* geo unavailable — the map keeps working without the POI layer */ }
+}
+window.mapPoiToggle = () => {
+  MAP_POI_ON = !MAP_POI_ON;
+  const btn = document.querySelector('[data-action="mapPoiToggle"]');
+  if (btn) btn.classList.toggle('ghost', !MAP_POI_ON);
+  if (MAP_POI_ON) refreshPoiLayer(CURRENT_MAP).catch(() => {});
+  else if (MAP_POI_LAYER && CURRENT_MAP) { try { CURRENT_MAP.removeLayer(MAP_POI_LAYER); } catch {} MAP_POI_LAYER = null; }
+};
 const mapLegend = (kind) => kind === 'couriers'
   ? `<p class="muted map-legend"><span><span class="dot" style="background:#0e9f6e"></span>${t('st_green')}</span><span><span class="dot" style="background:#2563eb"></span>${t('st_blue')}</span><span><span class="dot" style="background:#d97706"></span>${t('st_amber')}</span><span><span class="dot" style="background:#9ca3af"></span>${t('st_grey')}</span></p>`
   : `<p class="muted map-legend"><span>🏪 ${t('st_approved')}</span></p>`;
@@ -1887,14 +1925,17 @@ async function adminMapCouriers() {
   app.innerHTML = `${adminNav()}<h1>${t('mapCouriers')} — Oran</h1>
   <p class="muted">${t('liveMapReal')}</p>
   ${mapLegend('couriers')}
-  <div class="row" style="margin:10px 0">${chip('all', t('all'))}${chip('green', t('st_green'))}${chip('blue', t('st_blue'))}${chip('amber', t('st_amber'))}${chip('grey', t('st_grey'))}</div>
+  <div class="row" style="margin:10px 0">${chip('all', t('all'))}${chip('green', t('st_green'))}${chip('blue', t('st_blue'))}${chip('amber', t('st_amber'))}${chip('grey', t('st_grey'))}<button class="btn ${MAP_POI_ON ? '' : 'ghost'} small" ${act('mapPoiToggle')}>${t('poiLayer')}</button></div>
   <div class="map-cols"><div class="map-side" id="map-courier-side"></div>
   <div class="map-main" style="position:relative"><div id="admin-map" class="map map-full"></div>
   <button type="button" class="btn small map-show-list" ${act('mapShowList')}>${t('clearRoute')}</button></div></div>`;
   renderMapCourierSide(list);
   const m = initMap('admin-map');
   CURRENT_MAP = m;
+  MAP_POI_LAYER = null;
   if (m) {
+    m.on('moveend', () => { clearTimeout(MAP_POI_TIMER); MAP_POI_TIMER = setTimeout(() => refreshPoiLayer(CURRENT_MAP).catch(() => {}), 400); });
+    if (MAP_POI_ON) refreshPoiLayer(m).catch(() => {});
     for (const c of list) {
       const color = COURIER_COLOR_HEX[c.color] || '#9ca3af';
       const mk = L.marker([c.lat, c.lng], { icon: L.divIcon({ html: `<span class="map-pin courier" style="--pin:${color}">🛵</span>`, className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(m);
@@ -1986,7 +2027,7 @@ async function adminMapShops() {
   app.innerHTML = `${adminNav()}<h1>${t('mapShops')} — Oran</h1>
   <p class="muted">${t('liveMapReal')}</p>
   ${mapLegend('shops')}
-  <div class="row" style="margin:10px 0">${chip('all', t('all'))}${communes.map(c => chip(c, c)).join('')}</div>
+  <div class="row" style="margin:10px 0">${chip('all', t('all'))}${communes.map(c => chip(c, c)).join('')}<button class="btn ${MAP_POI_ON ? '' : 'ghost'} small" ${act('mapPoiToggle')}>${t('poiLayer')}</button></div>
   <div class="map-cols"><div class="map-main" style="position:relative"><div id="admin-map-shops" class="map map-full"></div></div>
   <div class="map-side">
     <div class="card" style="background:#e11d48;color:#fff;border-color:#e11d48"><div class="label" style="color:#ffe4e6">${t('shopsInOran')}</div><div class="value num" style="font-size:32px;font-weight:700">${list.length}</div></div>
@@ -1995,7 +2036,10 @@ async function adminMapShops() {
   </div></div>`;
   const m = initMap('admin-map-shops');
   CURRENT_MAP = m;
+  MAP_POI_LAYER = null;
   if (m) {
+    m.on('moveend', () => { clearTimeout(MAP_POI_TIMER); MAP_POI_TIMER = setTimeout(() => refreshPoiLayer(CURRENT_MAP).catch(() => {}), 400); });
+    if (MAP_POI_ON) refreshPoiLayer(m).catch(() => {});
     for (const s of list) {
       const mk = L.marker([s.lat, s.lng], { icon: L.divIcon({ html: '<span class="map-pin shop">🏪</span>', className: '', iconSize: [34, 34], iconAnchor: [17, 17] }) }).addTo(m).bindPopup(`<b>${esc(s.trade_name)}</b><br>${esc(s.commune)}`);
       MAP_MARKERS['shop:' + s.id] = mk;
@@ -2649,7 +2693,7 @@ const ACTIONS = {
   adminAccount, adminDocuments, adminShopDocuments, adminAccounts, doBackup, doDownload,
   doRestore, adminSettleRecord, adminSettlementDetail, toggleMore,
   rabbitHop, closeModal, mapCourierPopup, mapShopFocus, mapFilter, mapCourierFull, mapCloseViewRoute,
-  adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke, mapShowList,
+  adminOrderScope, adminDeleteOrder, adminDocsTab, adminInviteRevoke, mapShowList, mapPoiToggle,
   adminAcceptForCourier, adminArrivedShop, adminPickedUp, adminArrivedCustomer, adminConfirmDelivery, supportSendNew,
   adminOrderSelect, adminShopSelect, adminCourierSelect, adminDocsSelect, adminDocsRequest,
   adminMessageUser, adminViewUserOrders, mapCourierSelect, mapCourierRoute,

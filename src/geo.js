@@ -145,3 +145,126 @@ export async function containment(lat, lng) {
 export function geomHash(value) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
+
+// Phase 2, Step 4 — POI categories (28 Dec 2026).
+//
+// The 17 category names stored in geo_pois.category (verified bake).
+// MUST match POI_CATEGORY_NAMES in scripts/import-geo.mjs (same order,
+// same names — the import script maps the bake's numeric codes through
+// the file header, falling back to that list). The API validates the
+// ?category= filter against this list, so an unknown category is a
+// 400, not a silent empty result.
+export const POI_CATEGORIES = [
+  'restaurant', 'cafe', 'bakery', 'grocery', 'pharmacy', 'clothing',
+  'fuel', 'hotel', 'healthcare', 'education', 'mosque', 'market',
+  'park', 'square', 'shop_other', 'service', 'attraction',
+];
+
+// Phase 2, Step 4 — H3 cells (28 Dec 2026).
+//
+// H3 is computed in Node (h3-js), NOT in Postgres: the audit found
+// pg_h3 v4.2.3 available on Neon, but H3 is only an aggregation key
+// (Step 7 demand_hourly.h3_cell), not a search mechanism — radius /
+// KNN search does not need it, so no DB extension is installed.
+// h3-js is imported LAZILY, like pg: a checkout without `npm install`
+// still boots, and /api/geo/h3 answers 503 GEO_ERROR instead of
+// crashing. Res 8 (~0.7 km²) is the primary resolution; res 7 is the
+// overview, res 9 the hotspots. This helper needs NO database at all.
+let h3 = null; // h3-js module, once loaded
+export async function h3Cell(lat, lng, res) {
+  if (!h3) {
+    try {
+      h3 = await import('h3-js');
+    } catch (e) {
+      throw new Error('GEO_H3_MISSING: h3-js package is not installed (run npm install)');
+    }
+  }
+  return h3.latLngToCell(lat, lng, res);
+}
+
+// Phase 2, Step 4 — nearby POIs (28 Dec 2026).
+//
+// KNN over geo_pois: ST_DWithin (metre radius, ::geography) filters,
+// ORDER BY ST_Distance (metres, ::geography) orders nearest-first.
+// NOTE (28 Dec 2026): ordering by geom <-> point (planar degrees)
+// was tried first and is WRONG here — degrees and metres order
+// differently (a degree of longitude is ~0.81x a degree of latitude
+// at Oran), so the page was not nearest-first in the metres the API
+// returns. The ::geography distance sorts the ≤220 filtered rows
+// (sub-2 ms server-side at 3,632 rows, measured); the GiST index is
+// not used by either the cast filter or this sort, which is fine at
+// this scale. COUNT(*) OVER() returns the total in the same round trip.
+// category is a validated name from POI_CATEGORIES or null (all).
+// limit/offset are capped by the caller (hard cap 100).
+export async function nearbyPois(lat, lng, radiusM, category, limit, offset) {
+  const point = 'ST_SetSRID(ST_MakePoint($2, $1), 4326)';
+  const r = await geoQuery(
+    `SELECT osm_id, category, name_ar, name_fr,
+            ST_X(geom) AS lng, ST_Y(geom) AS lat,
+            ST_Distance(geom::geography, ${point}::geography) AS distance_m,
+            COUNT(*) OVER() AS total
+       FROM geo_pois
+      WHERE ST_DWithin(geom::geography, ${point}::geography, $3)
+        AND ($4::text IS NULL OR category = $4)
+      ORDER BY ST_Distance(geom::geography, ${point}::geography)
+      LIMIT $5 OFFSET $6`,
+    [lat, lng, radiusM, category, limit, offset],
+  );
+  const rows = r.rows || [];
+  return {
+    items: rows.map((row) => ({
+      osm_id: row.osm_id,
+      category: row.category,
+      name_ar: row.name_ar,
+      name_fr: row.name_fr,
+      lat: Number(row.lat),
+      lng: Number(row.lng),
+      distance_m: Math.round(Number(row.distance_m)),
+    })),
+    total: rows.length ? Number(rows[0].total) : 0,
+  };
+}
+
+// Escape LIKE wildcards in user input: % _ and the escape char itself.
+// The query stays parameterized (no injection); escaping only stops a
+// search term from acting as a pattern.
+function escapeLike(s) {
+  return s.replace(/[\\%_]/g, (c) => '\\' + c);
+}
+
+// Phase 2, Step 4 — name search over streets + POIs (28 Dec 2026).
+//
+// ILIKE over name_ar / name_fr (both languages, no language parameter
+// needed). Seq scan, measured 28 Dec 2026 on the test DB: 0.97 ms for
+// POIs, 1.68 ms for streets (EXPLAIN ANALYZE) — no trigram index is
+// added in Step 4 (pg_trgm 1.6 is available if a future measurement
+// ever shows the scan itself is slow; the earlier 923 ms wall time
+// was HTTPS/driver overhead, not the scan). Streets return their
+// centroid as the pin position (a street has no single point); POIs
+// return their exact point. POIs sort before streets.
+export async function searchGeo(q, limit) {
+  const like = `%${escapeLike(q)}%`;
+  const r = await geoQuery(
+    `SELECT 'poi' AS kind, osm_id, category, name_ar, name_fr,
+            ST_X(geom) AS lng, ST_Y(geom) AS lat
+       FROM geo_pois
+      WHERE name_ar ILIKE $1 ESCAPE '\\' OR name_fr ILIKE $1 ESCAPE '\\'
+      UNION ALL
+     SELECT 'street' AS kind, NULL AS osm_id, NULL AS category, name_ar, name_fr,
+            ST_X(ST_Centroid(geom)) AS lng, ST_Y(ST_Centroid(geom)) AS lat
+       FROM geo_streets
+      WHERE name_ar ILIKE $1 ESCAPE '\\' OR name_fr ILIKE $1 ESCAPE '\\'
+      ORDER BY kind, name_fr NULLS LAST, name_ar NULLS LAST
+      LIMIT $2`,
+    [like, limit],
+  );
+  return (r.rows || []).map((row) => ({
+    kind: row.kind,
+    osm_id: row.osm_id,
+    category: row.category,
+    name_ar: row.name_ar,
+    name_fr: row.name_fr,
+    lat: row.lat == null ? null : Number(row.lat),
+    lng: row.lng == null ? null : Number(row.lng),
+  }));
+}

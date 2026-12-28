@@ -212,11 +212,21 @@ function buildUpsert(table, columns, conflict, updateCols, rows) {
 
 const GEOM = (ph) => `ST_SetSRID(ST_GeomFromGeoJSON(${ph}), 4326)`;
 
+// Phase 2, Step 4 (28 Dec 2026), 4.1 option A: buildings are stored as
+// MultiPolygon (migration 003) and the import repairs invalid OSM rings
+// on the way in — ST_MakeValid fixes the 25 self-intersecting footprints
+// (10x Self-intersection, 15x Ring Self-intersection, OSM source quirks),
+// ST_CollectionExtract(..., 3) keeps only the polygonal parts, ST_Multi
+// normalises the result to MultiPolygon. Roads (LineString), POIs and
+// entrances (Point) keep the plain expression: the polygon-only extract
+// would empty them.
+const GEOM_BUILDING = (ph) => `ST_Multi(ST_CollectionExtract(ST_MakeValid(${GEOM(ph)}), 3))`;
+
 const LAYERS = {
   buildings: {
     table: 'geo_buildings',
     columns: [
-      { name: 'geom_hash' }, { name: 'geom', expr: GEOM }, { name: 'building_type' },
+      { name: 'geom_hash' }, { name: 'geom', expr: GEOM_BUILDING }, { name: 'building_type' },
       { name: 'levels' }, { name: 'name_ar' }, { name: 'name_fr' }, { name: 'commune' },
       { name: 'source' },
     ],

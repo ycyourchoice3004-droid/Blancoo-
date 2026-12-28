@@ -1,6 +1,7 @@
 // Blancoo Server — entry point. Serves the admin website + API.
-// Zero dependencies except pg (Phase 2 Step 3 — PostGIS, 28 Dec 2026):
-// node:http + node:sqlite + node:crypto + pg. If server.js starts
+// Two dependencies: pg (Phase 2 Step 3 — PostGIS) and h3-js
+// (Phase 2 Step 4 — H3 cells, 28 Dec 2026):
+// node:http + node:sqlite + node:crypto + pg + h3-js. If server.js starts
 // without DATABASE_URL, geo features are simply unavailable (see
 // src/geo.js) — the server still boots and serves exactly as before.
 import http from 'node:http';
@@ -11,6 +12,7 @@ import { loadEnv, config } from './src/util.js';
 import { openDb } from './src/db.js';
 import { handleApi, err } from './src/api.js';
 import { handleGeoApi } from './src/geo-api.js';
+import { getGeoSchemaVersion } from './src/geo.js';
 import { scheduleDailyBackup } from './src/backup.js';
 import { recordRequest, normalizeRoute } from './src/metrics.js';
 
@@ -85,6 +87,14 @@ const server = http.createServer(async (req, res) => {
 server.listen(config.port, () => {
   console.log(`Blancoo server listening on http://localhost:${config.port}`);
   console.log(`Database: ${config.dbPath} | Mail driver: ${config.mailDriver} | Admin 2FA: ${config.admin2fa ? 'on' : 'off'}`);
+  // Phase 2, Step 4 (28 Dec 2026): log the applied geo schema version
+  // (0 = no migrations recorded). Non-blocking and never breaks boot:
+  // getGeoSchemaVersion() returns 0 on any error (no DATABASE_URL, no
+  // version table, unreachable DB). Logged only when the geo sidecar
+  // is configured at all.
+  if (process.env.DATABASE_URL) {
+    getGeoSchemaVersion().then((v) => console.log(`Geo schema version: ${v}`)).catch(() => {});
+  }
   // PHASE 3 (20 Dec 2026): fail-open defaults must shout at boot.
   // A default SESSION_SECRET means session-token HMACs use a value
   // published in the repo; the 'log' mail driver writes 2FA/reset codes
