@@ -1,5 +1,8 @@
 // Blancoo Server — entry point. Serves the admin website + API.
-// Zero dependencies: node:http + node:sqlite + node:crypto only.
+// Zero dependencies except pg (Phase 2 Step 3 — PostGIS, 28 Dec 2026):
+// node:http + node:sqlite + node:crypto + pg. If server.js starts
+// without DATABASE_URL, geo features are simply unavailable (see
+// src/geo.js) — the server still boots and serves exactly as before.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { loadEnv, config } from './src/util.js';
 import { openDb } from './src/db.js';
 import { handleApi, err } from './src/api.js';
+import { handleGeoApi } from './src/geo-api.js';
 import { scheduleDailyBackup } from './src/backup.js';
 import { recordRequest, normalizeRoute } from './src/metrics.js';
 
@@ -65,7 +69,10 @@ const server = http.createServer(async (req, res) => {
       // error, 429 — so the counts stay complete.
       const started = Date.now();
       res.on('finish', () => recordRequest(normalizeRoute(url.pathname), res.statusCode || 500, Date.now() - started));
-      await handleApi(db, req, res, url);
+      // Phase 2, Step 3: /api/geo/* routes live in src/geo-api.js, not
+      // in handleApi — see that file for the wiring note.
+      if (url.pathname.startsWith('/api/geo/')) await handleGeoApi(db, req, res, url);
+      else await handleApi(db, req, res, url);
     } else {
       serveStatic(req, res, url.pathname);
     }
