@@ -44,7 +44,7 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { isGeoAvailable, h3Cell, POI_CATEGORIES, sampledPoint, recordCourierPosition } from '../src/geo.js';
+import { isGeoAvailable, h3Cell, POI_CATEGORIES, isZoneEnforcementOn, sampledPoint, recordCourierPosition } from '../src/geo.js';
 import { listMigrations, GEO_MIGRATIONS_DIR } from '../src/geo-migrate.js';
 
 const execFileAsync = promisify(execFile);
@@ -238,6 +238,69 @@ check('import dry-run matches 2 communes', dryOut.includes('communes: read 2, ma
 check('import dry-run prints generated SQL', dryOut.includes('INSERT INTO geo_buildings'));
 check('import dry-run buildings SQL repairs rings (ST_MakeValid)', dryOut.includes('ST_MakeValid'));
 
+// ---- Step 5 offline checks: zone flag + boundary files (no database) ----
+const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+check('zone enforcement is off by default', isZoneEnforcementOn() === false);
+process.env.GEO_ZONE_ENFORCEMENT = '1';
+check('zone enforcement turns on with GEO_ZONE_ENFORCEMENT=1', isZoneEnforcementOn() === true);
+process.env.GEO_ZONE_ENFORCEMENT = 'true';
+check('zone enforcement stays off for GEO_ZONE_ENFORCEMENT=true', isZoneEnforcementOn() === false);
+delete process.env.GEO_ZONE_ENFORCEMENT;
+check('zone enforcement is off again after the flag is unset', isZoneEnforcementOn() === false);
+check('ORAN_BBOX is the true wilaya extent (35.33-35.91, -1.14--0.11)',
+  fs.readFileSync(path.join(repoRoot, 'src', 'util.js'), 'utf8')
+    .includes('ORAN_BBOX = { latMin: 35.33, latMax: 35.91, lngMin: -1.14, lngMax: -0.11 }'));
+const boundaryFiles = {
+  communes: JSON.parse(fs.readFileSync(path.join(repoRoot, 'data', 'geo', 'oran-boundaries-communes.json'), 'utf8')),
+  neighbourhoods: JSON.parse(fs.readFileSync(path.join(repoRoot, 'data', 'geo', 'oran-neighbourhoods.json'), 'utf8')),
+};
+check('committed boundary file has 26 communes', boundaryFiles.communes.features?.length === 26);
+check('committed boundary file is OSM base 2026-12-28',
+  boundaryFiles.communes.src === 'OpenStreetMap via Overpass, OSM base 2026-12-28');
+check('committed neighbourhood file has 9 polygons', boundaryFiles.neighbourhoods.features?.length === 9);
+check('all committed commune polygons are MultiPolygon',
+  boundaryFiles.communes.features.every((f) => f.geometry?.type === 'MultiPolygon'));
+
+// ---- import script dry-run on a synthetic boundaries fixture ----
+const boundaryFixtures = {
+  boundaries: {
+    src: SRC, license: 'ODbL',
+    features: [
+      { type: 'Feature', properties: { name_en: 'Oran', name_ar: 'وهران', name_fr: 'Oran' }, geometry: { type: 'Polygon', coordinates: [[[-0.63, 35.69], [-0.62, 35.69], [-0.62, 35.70], [-0.63, 35.70], [-0.63, 35.69]]] } },
+      { type: 'Feature', properties: { name_en: 'Arzew', name_ar: 'أرزيو', name_fr: 'Arzew' }, geometry: { type: 'Polygon', coordinates: [[[-0.34, 35.85], [-0.33, 35.85], [-0.33, 35.86], [-0.34, 35.86], [-0.34, 35.85]]] } },
+    ],
+  },
+  neighbourhoods: {
+    src: SRC, license: 'ODbL',
+    features: [
+      { type: 'Feature', properties: { name_ar: 'حي الاختبار', name_fr: 'Cité Test', commune: 'Oran' }, geometry: { type: 'Polygon', coordinates: [[[-0.63, 35.69], [-0.625, 35.69], [-0.625, 35.695], [-0.63, 35.695], [-0.63, 35.69]]] } },
+    ],
+  },
+};
+const boundaryPaths = {};
+for (const [key, data] of Object.entries(boundaryFixtures)) {
+  const p = path.join(fixtureDir, `${key}.json`);
+  fs.writeFileSync(p, JSON.stringify(data));
+  boundaryPaths[key] = p;
+}
+let dryBoundariesOut = '';
+try {
+  const r = await execFileAsync('node', [
+    importScript, '--dry-run',
+    '--boundaries', boundaryPaths.boundaries,
+    '--neighbourhoods', boundaryPaths.neighbourhoods,
+  ]);
+  dryBoundariesOut = r.stdout + r.stderr;
+} catch (e) {
+  failures++;
+  console.error('FAIL  boundaries dry-run exited non-zero:', e?.stdout || e?.message || e);
+}
+check('boundaries dry-run maps 2 communes', dryBoundariesOut.includes('boundaries: read 2, matched 2, unmatched 0'), dryBoundariesOut.slice(0, 300));
+check('neighbourhoods dry-run maps 1 neighbourhood', dryBoundariesOut.includes('neighbourhoods: read 1, matched 1, unmatched 0'));
+const importScriptSrc = fs.readFileSync(importScript, 'utf8');
+check('import script repairs boundary rings (GEOM_POLYGON)', importScriptSrc.includes('GEOM_POLYGON') && importScriptSrc.includes("UPDATE geo_communes SET geom = ${GEOM_POLYGON('$1')}"));
+check('import script fails loudly on invalid boundary geometry', importScriptSrc.includes('invalid boundary features (not imported)'));
+
 // ---- Step 6 offline checks: sampling + fail-open (no server) ----
 // Sampling: first point always written; <50 m + <60 s skipped;
 // >= 50 m written; >= 60 s written. (1 deg latitude ~= 111.2 km at
@@ -338,7 +401,66 @@ try {
   r = await req('admin', 'GET', '/api/geo/h3?lat=35.678&lng=-0.625&res=16');
   check('h3 with res 16 is 400', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
 
-  // ---- Step 6 server checks: GPS sync (fail-open) + trail ----
+  // ---- Step 5 server checks: zone endpoints + order eligibility (no live DB) ----
+  // GET /api/geo/zones: 401 anon, 403 merchant, 503 admin (GEO_UNAVAILABLE).
+  r = await req('anon', 'GET', '/api/geo/zones');
+  check('zones list anon -> 401', r.status === 401);
+  r = await req('shop', 'GET', '/api/geo/zones');
+  check('zones list merchant -> 403', r.status === 403);
+  r = await req('admin', 'GET', '/api/geo/zones');
+  check('zones list admin without DATABASE_URL -> 503 GEO_UNAVAILABLE', r.status === 503 && r.data.error === 'GEO_UNAVAILABLE', JSON.stringify(r.data));
+
+  // POST /api/geo/zones: 401 anon, 403 merchant, 400 admin (no name / bad geom), 503 admin (valid body, no DB).
+  const zoneBody = { name_fr: 'Zone Test', geom: { type: 'Polygon', coordinates: [[[-0.63, 35.69], [-0.62, 35.69], [-0.62, 35.70], [-0.63, 35.70], [-0.63, 35.69]]] } };
+  r = await req('anon', 'POST', '/api/geo/zones', zoneBody);
+  check('zone create anon -> 401', r.status === 401);
+  r = await req('shop', 'POST', '/api/geo/zones', zoneBody);
+  check('zone create merchant -> 403', r.status === 403);
+  r = await req('admin', 'POST', '/api/geo/zones', { geom: zoneBody.geom });
+  check('zone create without a name -> 400', r.status === 400, JSON.stringify(r.data));
+  r = await req('admin', 'POST', '/api/geo/zones', { name_fr: 'X', geom: { type: 'Point', coordinates: [-0.63, 35.69] } });
+  check('zone create with a Point geometry -> 400', r.status === 400, JSON.stringify(r.data));
+  r = await req('admin', 'POST', '/api/geo/zones', { name_fr: 'X', geom: { type: 'Polygon', coordinates: [[[-0.63, 35.69], [-0.62, 35.69], [-0.63, 35.69]]] } });
+  check('zone create with a 3-point ring -> 400', r.status === 400, JSON.stringify(r.data));
+  r = await req('admin', 'POST', '/api/geo/zones', zoneBody);
+  check('zone create admin without DATABASE_URL -> 503 GEO_UNAVAILABLE', r.status === 503 && r.data.error === 'GEO_UNAVAILABLE', JSON.stringify(r.data));
+
+  // PATCH / DELETE / dry-run: 401 anon, 403 merchant, 503 admin (no DB); bad geometry -> 400 before the DB check.
+  r = await req('anon', 'PATCH', '/api/geo/zones/1', { name_fr: 'Y' });
+  check('zone patch anon -> 401', r.status === 401);
+  r = await req('shop', 'PATCH', '/api/geo/zones/1', { name_fr: 'Y' });
+  check('zone patch merchant -> 403', r.status === 403);
+  r = await req('admin', 'PATCH', '/api/geo/zones/1', { geom: { type: 'Point', coordinates: [-0.63, 35.69] } });
+  check('zone patch with a Point geometry -> 400', r.status === 400, JSON.stringify(r.data));
+  r = await req('admin', 'PATCH', '/api/geo/zones/1', { name_fr: 'Y' });
+  check('zone patch admin without DATABASE_URL -> 503 GEO_UNAVAILABLE', r.status === 503 && r.data.error === 'GEO_UNAVAILABLE', JSON.stringify(r.data));
+  r = await req('anon', 'DELETE', '/api/geo/zones/1');
+  check('zone delete anon -> 401', r.status === 401);
+  r = await req('shop', 'DELETE', '/api/geo/zones/1');
+  check('zone delete merchant -> 403', r.status === 403);
+  r = await req('admin', 'DELETE', '/api/geo/zones/1');
+  check('zone delete admin without DATABASE_URL -> 503 GEO_UNAVAILABLE', r.status === 503 && r.data.error === 'GEO_UNAVAILABLE', JSON.stringify(r.data));
+  r = await req('anon', 'GET', '/api/geo/zones/1/test?lat=35.678&lng=-0.625');
+  check('zone dry-run anon -> 401', r.status === 401);
+  r = await req('shop', 'GET', '/api/geo/zones/1/test?lat=35.678&lng=-0.625');
+  check('zone dry-run merchant -> 403', r.status === 403);
+  r = await req('admin', 'GET', '/api/geo/zones/1/test?lat=99&lng=-0.625');
+  check('zone dry-run bad lat -> 400', r.status === 400, JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/zones/1/test?lat=35.678&lng=-0.625');
+  check('zone dry-run admin without DATABASE_URL -> 503 GEO_UNAVAILABLE', r.status === 503 && r.data.error === 'GEO_UNAVAILABLE', JSON.stringify(r.data));
+
+  // ---- Step 5 order checks: flag off (no geo call, behaviour unchanged) + flag on (fail-open, no DB) ----
+  const orderBody = { customer_name: 'Geo Customer', customer_phone: '0661234567', customer_address: 'Rue Test', customer_commune: 'Oran', customer_lat: 35.678, customer_lng: -0.625, food_amount: 1000 };
+  r = await req('shop', 'POST', '/api/orders', orderBody);
+  check('order create with the flag off -> 200 (geo not consulted)', r.status === 200, JSON.stringify(r.data));
+  process.env.GEO_ZONE_ENFORCEMENT = '1';
+  r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
+  check('order create with the flag on and no geo DB -> 200 (fail-open)', r.status === 200, JSON.stringify(r.data));
+  delete process.env.GEO_ZONE_ENFORCEMENT;
+  r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234569', customer_lat: 35.40, customer_lng: -0.625 });
+  check('order create south of the old box (35.40) with the flag off -> 200 (widened bbox accepts it)', r.status === 200, JSON.stringify(r.data));
+
+// ---- Step 6 server checks: GPS sync (fail-open) + trail ----
   // Courier created directly in the DB: /api/register for a courier
   // needs 9 document images, while the GPS handler only needs an
   // approved courier row. users.status must be 'active' to log in.

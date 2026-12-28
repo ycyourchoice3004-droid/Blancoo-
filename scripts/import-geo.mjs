@@ -29,7 +29,10 @@
 // anything else unmatched is reported, never guessed.
 // Optional future inputs: --boundaries <GeoJSON> (commune polygons,
 // properties.name_en) and --neighbourhoods <GeoJSON> (properties
-// name_ar, name_fr, commune = name_en). Neither file exists yet.
+// name_ar, name_fr, commune = name_en). The files now exist:
+// data/geo/oran-boundaries-communes.json (26 communes) and
+// data/geo/oran-neighbourhoods.json (9 polygons), OSM base 28 Dec
+// 2026 (see scripts/import-geo.mjs --dry-run --boundaries ...).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -212,6 +215,47 @@ function buildUpsert(table, columns, conflict, updateCols, rows) {
 
 const GEOM = (ph) => `ST_SetSRID(ST_GeomFromGeoJSON(${ph}), 4326)`;
 
+// Phase 2, Step 5 (28 Dec 2026), 5.1: the same repair for boundary /
+// neighbourhood polygons. The Step 3 import stored them with the
+// plain expression — an invalid ring would have been stored invalid
+// (PostGIS allows that; ST_Within then misbehaves) and a Polygon
+// input would have failed the MultiPolygon typmod and rolled back
+// the whole transaction. Same class of bug as the 25 invalid
+// buildings fixed by migration 003: repair on the way in, and the
+// dry-run validity pre-check (validatePolygonGeometry, below) fails
+// loudly on any structurally bad feature before anything is written.
+const GEOM_POLYGON = (ph) => `ST_Multi(ST_CollectionExtract(ST_MakeValid(${GEOM(ph)}), 3))`;
+
+// Structural validation of a Polygon / MultiPolygon geometry
+// (Node-side, no database needed): type, every ring >= 4 finite
+// points, rings auto-closed like the building mapper does.
+// Returns { geometry, invalid } — geometry is the (possibly
+// ring-closed) GeoJSON object, invalid is a reason string or null.
+// A feature that fails here is NEVER imported: main() throws
+// listing every invalid feature before the live section runs.
+function validatePolygonGeometry(geom) {
+  if (!geom || (geom.type !== 'Polygon' && geom.type !== 'MultiPolygon')) {
+    return { geometry: null, invalid: `unsupported geometry type ${geom?.type || '(missing)'}` };
+  }
+  const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+  if (!Array.isArray(polys) || !polys.length) return { geometry: null, invalid: 'empty coordinates' };
+  const fixed = [];
+  for (const poly of polys) {
+    if (!Array.isArray(poly) || !poly.length) return { geometry: null, invalid: 'polygon with no rings' };
+    const rings = [];
+    for (const ring of poly) {
+      if (!isRing(ring)) {
+        // isRing requires >= 4 points already; a shorter or
+        // non-finite ring is unrecoverable, not a closure issue.
+        return { geometry: null, invalid: `ring with ${Array.isArray(ring) ? ring.length : 0} points (need >= 4 finite points)` };
+      }
+      rings.push(closedRing(ring));
+    }
+    fixed.push(rings);
+  }
+  return { geometry: { type: 'MultiPolygon', coordinates: fixed }, invalid: null };
+}
+
 // Phase 2, Step 4 (28 Dec 2026), 4.1 option A: buildings are stored as
 // MultiPolygon (migration 003) and the import repairs invalid OSM rings
 // on the way in — ST_MakeValid fixes the 25 self-intersecting footprints
@@ -355,14 +399,17 @@ function mapBoundaries(file) {
   if (!Array.isArray(data.features)) throw new Error(`boundaries file ${file} is not a GeoJSON FeatureCollection`);
   const rows = [];
   const unmatched = [];
+  const invalid = [];
   for (const f of data.features) {
     const nameEn = f?.properties?.name_en || f?.properties?.name;
     const geom = f?.geometry;
     if (!nameEn || !geom || !['Polygon', 'MultiPolygon'].includes(geom.type)) { unmatched.push(String(nameEn || '(no name)')); continue; }
     if (!CANONICAL_BY_NORM.has(normName(nameEn)) && !Object.values(COMMUNE_ALIASES).includes(nameEn)) { unmatched.push(nameEn); continue; }
-    rows.push([JSON.stringify(geom), nameEn]);
+    const checked = validatePolygonGeometry(geom);
+    if (checked.invalid) { invalid.push(`${nameEn}: ${checked.invalid}`); continue; }
+    rows.push([JSON.stringify(checked.geometry), nameEn]);
   }
-  return { read: data.features.length, matched: rows.length, rows, unmatched };
+  return { read: data.features.length, matched: rows.length, rows, unmatched, invalid };
 }
 
 function mapNeighbourhoods(file, source) {
@@ -370,14 +417,17 @@ function mapNeighbourhoods(file, source) {
   if (!Array.isArray(data.features)) throw new Error(`neighbourhoods file ${file} is not a GeoJSON FeatureCollection`);
   const rows = [];
   const unmatched = [];
+  const invalid = [];
   for (const f of data.features) {
     const p = f?.properties || {};
     const geom = f?.geometry;
     const commune = canonicalCommune(p.commune);
     if (!commune || !geom || !['Polygon', 'MultiPolygon'].includes(geom.type)) { unmatched.push(String(p.name_fr || p.name_ar || p.commune || '(no name)')); continue; }
-    rows.push([p.name_ar || null, p.name_fr || null, commune, JSON.stringify(geom), source]);
+    const checked = validatePolygonGeometry(geom);
+    if (checked.invalid) { invalid.push(`${p.name_fr || p.name_ar || p.commune}: ${checked.invalid}`); continue; }
+    rows.push([p.name_ar || null, p.name_fr || null, commune, JSON.stringify(checked.geometry), source]);
   }
-  return { read: data.features.length, matched: rows.length, rows, unmatched };
+  return { read: data.features.length, matched: rows.length, rows, unmatched, invalid };
 }
 
 async function main() {
@@ -435,6 +485,9 @@ async function main() {
     console.log(`boundaries: ${files.boundaries}`);
     boundaries = mapBoundaries(files.boundaries);
     if (boundaries.unmatched.length) console.warn(`  warn: unmatched boundaries: ${boundaries.unmatched.join(', ')}`);
+    if (boundaries.invalid.length) {
+      throw new Error(`invalid boundary features (not imported):\n  - ${boundaries.invalid.join('\n  - ')}`);
+    }
     console.log(`  boundaries: read ${boundaries.read}, matched ${boundaries.matched}, unmatched ${boundaries.unmatched.length}`);
     summary.push(`boundaries: read ${boundaries.read}, matched ${boundaries.matched}, unmatched ${boundaries.unmatched.length}`);
   }
@@ -445,6 +498,9 @@ async function main() {
     const source = loadJson(files.neighbourhoods, 'neighbourhoods').src || 'OpenStreetMap via Overpass, OSM base 2026-12-28';
     neighbourhoods = mapNeighbourhoods(files.neighbourhoods, source);
     if (neighbourhoods.unmatched.length) console.warn(`  warn: unmatched neighbourhoods: ${neighbourhoods.unmatched.join(', ')}`);
+    if (neighbourhoods.invalid.length) {
+      throw new Error(`invalid neighbourhood features (not imported):\n  - ${neighbourhoods.invalid.join('\n  - ')}`);
+    }
     console.log(`  neighbourhoods: read ${neighbourhoods.read}, matched ${neighbourhoods.matched}, unmatched ${neighbourhoods.unmatched.length}`);
     summary.push(`neighbourhoods: read ${neighbourhoods.read}, matched ${neighbourhoods.matched}, unmatched ${neighbourhoods.unmatched.length}`);
   }
@@ -492,7 +548,7 @@ async function main() {
       await client.query('BEGIN');
       for (const [geojson, nameEn] of boundaries.rows) {
         const r = await client.query(
-          'UPDATE geo_communes SET geom = ST_SetSRID(ST_GeomFromGeoJSON($1), 4326), imported_at = now() WHERE name_en = $2',
+          `UPDATE geo_communes SET geom = ${GEOM_POLYGON('$1')}, imported_at = now() WHERE name_en = $2`,
           [geojson, nameEn],
         );
         n += r.rowCount;
@@ -520,7 +576,7 @@ async function main() {
         const communeId = ids.get(commune);
         if (!communeId) continue;
         await client.query(
-          'INSERT INTO geo_neighbourhoods (name_ar, name_fr, commune_id, geom, source) VALUES ($1, $2, $3, ST_SetSRID(ST_GeomFromGeoJSON($4), 4326), $5)',
+          `INSERT INTO geo_neighbourhoods (name_ar, name_fr, commune_id, geom, source) VALUES ($1, $2, $3, ${GEOM_POLYGON('$4')}, $5)`,
           [nameAr, nameFr, communeId, geojson, source],
         );
         n++;
@@ -539,7 +595,19 @@ async function main() {
   await closeGeoPool();
 }
 
-main().catch((e) => {
-  console.error('import-geo failed:', e?.message || e);
-  process.exit(1);
-});
+// Phase 2, Step 5 (28 Dec 2026), 5.1: the boundary mappers and the
+// polygon repair expression are exported so the HTTPS import runner
+// (~/workspace/geo-import-gen/run-boundaries.mjs — raw Postgres TCP
+// is blocked from this VM, so the script's own pg live path cannot
+// run here) executes the EXACT same mapping and SQL as this script
+// would. main() runs only when the file is executed as a CLI, not
+// when it is imported.
+export { mapBoundaries, mapNeighbourhoods, GEOM_POLYGON, validatePolygonGeometry };
+
+import { fileURLToPath } from 'node:url';
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  main().catch((e) => {
+    console.error('import-geo failed:', e?.message || e);
+    process.exit(1);
+  });
+}

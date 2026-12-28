@@ -15,7 +15,8 @@ import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, verify
 import { generalLimiter, authLimiter, orderLimiter, rateLimitKey } from './ratelimit.js';
 import { enqueueMail, enqueueTelegram } from './queue.js';
 import { breakers } from './breaker.js';
-import { snapshot as metricsSnapshot, recordRateLimited } from './metrics.js';
+import { snapshot as metricsSnapshot, recordRateLimited, recordGeoZoneFailOpen } from './metrics.js';
+import { zoneEligible, isZoneEnforcementOn } from './geo.js';
 // Phase 2, Step 6 (28 Dec 2026): courier position history sync.
 import { recordCourierPosition } from './geo.js';
 
@@ -1386,6 +1387,29 @@ export async function handleApi(db, req, res, url) {
         }
         if (!isNum(b.customer_lat) || !isNum(b.customer_lng) || !inOran(b.customer_lat, b.customer_lng)) {
           return err(res, 400, 'GPS_OUT_OF_ORAN', 'Customer location must be inside Oran');
+        }
+        // Phase 2, Step 5 (28 Dec 2026): delivery-zone eligibility.
+        // Env flag GEO_ZONE_ENFORCEMENT, default OFF — when it is off
+        // this block makes ZERO geo calls (zero latency / risk change:
+        // behaviour is exactly the pre-Step-5 behaviour). When it is
+        // on, the customer point must be inside an ACTIVE delivery
+        // zone (ST_Covers, boundary-inclusive — a customer exactly on
+        // a shared border is covered). A geo error fails OPEN: the
+        // order proceeds as today and the failure is logged + counted
+        // (geo_zone_fail_open in /api/admin/metrics) — a Neon outage
+        // must never block all orders. No active zones at all also
+        // fails open (the flag-enable rule: the check refuses to deny
+        // every order when there is nothing to check against).
+        if (isZoneEnforcementOn()) {
+          try {
+            const z = await zoneEligible(b.customer_lat, b.customer_lng);
+            if (!z.inside && z.activeCount > 0) {
+              return err(res, 400, 'GPS_OUT_OF_DELIVERY_ZONE', 'Customer location is outside the delivery area');
+            }
+          } catch (e) {
+            console.error('[geo] zone eligibility failed, failing open:', e?.message || e);
+            recordGeoZoneFailOpen();
+          }
         }
         const food = Math.round(Number(b.food_amount));
         if (!isNum(food) || food <= 0) return err(res, 400, 'INVALID_INPUT', 'Food price must be a positive number');
