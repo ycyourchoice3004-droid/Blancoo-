@@ -23,6 +23,10 @@ const LATENCY_BUCKETS = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
 let total = 0;
 let byStatus = { '2xx': 0, '4xx': 0, '5xx': 0, other: 0 };
 let rateLimited = 0;
+// Phase 2, Step 6: failed courier-position history writes. The sync is
+// fail-open, so these never surface as 5xx on /api/courier/gps — this
+// counter is the only visibility. Reported in snapshot() under requests.
+let geoHistoryFailures = 0;
 // route -> { count, errors, sumMs, buckets: [...] }
 const routes = new Map();
 let queueStatsProvider = null;
@@ -65,6 +69,7 @@ export function recordRateLimited() { rateLimited++; }
 // that number grow knows the geo sidecar is down.
 let geoZoneFailOpen = 0;
 export function recordGeoZoneFailOpen() { geoZoneFailOpen++; }
+export function recordGeoHistoryFailure() { geoHistoryFailures++; }
 
 function histogramPercentile(buckets, count, pct) {
   if (!count) return 0;
@@ -88,7 +93,7 @@ export function snapshot() {
   })).sort((a, b) => b.requests - a.requests);
   return {
     uptime_sec: Math.round((Date.now() - startedAt) / 1000),
-    requests: { total, by_status: byStatus, rate_limited: rateLimited },
+    requests: { total, by_status: byStatus, rate_limited: rateLimited, geo_history_failures: geoHistoryFailures },
     geo_zone_fail_open: geoZoneFailOpen,
     routes: routeList,
     cache: cache.stats(),
@@ -102,5 +107,6 @@ export function resetMetrics() {
   byStatus = { '2xx': 0, '4xx': 0, '5xx': 0, other: 0 };
   rateLimited = 0;
   geoZoneFailOpen = 0;
+  geoHistoryFailures = 0;
   routes.clear();
 }

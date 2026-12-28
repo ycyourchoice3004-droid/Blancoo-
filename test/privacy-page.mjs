@@ -55,12 +55,17 @@ try {
   check('GET /privacy content-type is html', (res.headers.get('content-type') || '').includes('text/html'), res.headers.get('content-type'));
   check('privacy page has the Arabic heading', html.includes('سياسة الخصوصية — Blancoo'));
   check('privacy page has the French heading', html.includes('Politique de confidentialité — Blancoo'));
-  check('privacy page has the Arabic update date', html.includes('آخر تحديث: 22 ديسمبر 2026'));
-  check('privacy page has the French update date', html.includes('Dernière mise à jour : 22 décembre 2026'));
+  check('privacy page has the Arabic update date', html.includes('آخر تحديث: 28 ديسمبر 2026'));
+  check('privacy page has the French update date', html.includes('Dernière mise à jour : 28 décembre 2026'));
   check('privacy page Arabic: no-sale sentence', html.includes('لا نبيع بياناتك، ولا نشاركها مع المعلنين، ولا نستخدمها للإعلانات.'));
   check('privacy page French: no-sale sentence', html.includes('Nous ne vendons pas vos données, nous ne les partageons pas avec des annonceurs et nous ne les utilisons pas pour de la publicité.'));
   check('privacy page Arabic: 7-day session', html.includes('تبقى الجلسة (تسجيل الدخول) نشطة لمدة 7 أيام ثم تنتهي تلقائيًا.'));
   check('privacy page French: 7-day session', html.includes('La session (connexion) reste active 7 jours puis expire automatiquement.'));
+  // Phase 2, Step 6 (28 Dec 2026): the 7-day GPS retention for
+  // couriers must be stated (the position-history sync goes live
+  // with this wording in place).
+  check('privacy page Arabic: 7-day GPS retention', html.includes('تُحفظ مواقع GPS الخاصة بالمندوبين لمدة 7 أيام ثم تُحذف تلقائيًا.'));
+  check('privacy page French: 7-day GPS retention', html.includes('Les positions GPS des coursiers sont conservées 7 jours puis supprimées automatiquement.'));
   check('privacy page has the support email', html.includes('yc.your.choice3004@gmail.com'));
   check('privacy page has both language sections', html.includes('id="ar"') && html.includes('id="fr"'));
   check('privacy page has no inline scripts (CSP: script-src has no unsafe-inline)', !/<script/i.test(html));

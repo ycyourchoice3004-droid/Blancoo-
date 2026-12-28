@@ -17,6 +17,8 @@ import { enqueueMail, enqueueTelegram } from './queue.js';
 import { breakers } from './breaker.js';
 import { snapshot as metricsSnapshot, recordRateLimited, recordGeoZoneFailOpen } from './metrics.js';
 import { zoneEligible, isZoneEnforcementOn } from './geo.js';
+// Phase 2, Step 6 (28 Dec 2026): courier position history sync.
+import { recordCourierPosition } from './geo.js';
 
 const SESSION_DAYS = 7;
 const GOOGLE_STATE_MS = 10 * 60 * 1000; // OAuth state: single-use, 10 min
@@ -1575,6 +1577,13 @@ export async function handleApi(db, req, res, url) {
         const b = await readBody(req);
         if (!isNum(b.lat) || !isNum(b.lng) || !inOran(b.lat, b.lng)) return err(res, 400, 'GPS_OUT_OF_ORAN', 'GPS is outside Oran');
         db.prepare('UPDATE couriers SET last_lat=?, last_lng=?, last_gps_at=? WHERE id=?').run(b.lat, b.lng, Date.now(), courierId);
+        // Phase 2, Step 6 (28 Dec 2026): position history (sampled 50 m /
+        // 60 s, fail-open, fire-and-forget). Never awaited and never breaks
+        // the 200: recordCourierPosition catches its own failures, and a
+        // geo outage must not surface here. accuracy_m is optional
+        // (stored when a finite number >= 0, else NULL).
+        const accuracyM = (isNum(b.accuracy_m) && b.accuracy_m >= 0) ? b.accuracy_m : null;
+        recordCourierPosition(courierId, b.lat, b.lng, accuracyM).catch(() => {});
         return json(res, 200, { ok: true });
       }
       if (p === '/api/courier/online' && req.method === 'POST') {

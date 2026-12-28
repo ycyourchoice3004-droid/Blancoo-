@@ -22,6 +22,7 @@
 // No pgRouting: routing stays OSRM (see src/api.js /api/admin/route).
 
 import { createHash } from 'node:crypto';
+import { recordGeoHistoryFailure } from './metrics.js';
 
 let pool = null; // pg Pool, once created
 
@@ -495,4 +496,126 @@ export async function searchGeo(q, limit) {
     lat: row.lat == null ? null : Number(row.lat),
     lng: row.lng == null ? null : Number(row.lng),
   }));
+}
+
+// Phase 2, Step 6 — courier position history (28 Dec 2026).
+//
+// courier_positions (migration 002) is an append-only trail. The LIVE
+// position stays couriers.last_lat / last_lng in SQLite — PostGIS holds
+// only history, never the live pointer (exactly one source of truth per
+// domain). The sync is sampled and fail-open: a geo outage must never
+// break the courier's GPS reporting, and DATABASE_URL unset means the
+// sync is skipped entirely (zero cost, zero behaviour change).
+// Retention is 7 days (user decision, 28 Dec 2026); the cleanup job in
+// schedulePositionCleanup() enforces it, and the privacy policy
+// (public/privacy.html) states the 7-day retention.
+export const HISTORY_MIN_MOVE_M = 50;
+export const HISTORY_MIN_INTERVAL_MS = 60_000;
+export const HISTORY_RETENTION_DAYS = 7;
+
+// courier_id -> { lat, lng, at } of the last history point WRITTEN.
+// In-memory only, like the rate limiters: on restart the map is empty
+// and the first point is written (harmless).
+const lastHistoryPoint = new Map();
+
+// Local haversine (metres). geo.js deliberately does NOT import
+// ./util.js: util.js freezes config.port at import time, and this
+// module is statically imported by tests before they set PORT —
+// importing util.js here would make the server listen on 3000 while
+// the test talks to its own port. Same formula as haversineKm
+// (R = 6,371 km), in metres.
+function haversineM(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (d) => d * Math.PI / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// Pure sampling decision, exported for tests: write when there is no
+// previous point, when the courier moved >= 50 m, or when >= 60 s
+// passed since the last history write.
+export function sampledPoint(last, lat, lng, nowMs) {
+  if (!last) return true;
+  if (nowMs - last.at >= HISTORY_MIN_INTERVAL_MS) return true;
+  return haversineM(last.lat, last.lng, lat, lng) >= HISTORY_MIN_MOVE_M;
+}
+
+// Record one history point. Returns true when a row was written, false
+// when skipped (geo unconfigured, or sampled out) or when the write
+// failed. Fail-open by design: any failure is logged + counted in
+// /api/admin/metrics (recordGeoHistoryFailure) and NEVER thrown — the
+// /api/courier/gps handler already answered 200 by the time this runs,
+// and a geo outage must not surface there.
+export async function recordCourierPosition(courierId, lat, lng, accuracyM = null) {
+  if (!isGeoAvailable()) return false;
+  const nowMs = Date.now();
+  if (!sampledPoint(lastHistoryPoint.get(courierId), lat, lng, nowMs)) return false;
+  const acc = (typeof accuracyM === 'number' && Number.isFinite(accuracyM) && accuracyM >= 0) ? accuracyM : null;
+  try {
+    await geoQuery(
+      `INSERT INTO courier_positions (courier_id, geom, accuracy_m, recorded_at)
+       VALUES ($1, ST_SetSRID(ST_MakePoint($3, $2), 4326), $4, to_timestamp($5 / 1000.0))`,
+      [courierId, lat, lng, acc, nowMs],
+    );
+  } catch (e) {
+    console.error('[geo] position history write failed:', e?.message || e);
+    recordGeoHistoryFailure();
+    return false;
+  }
+  lastHistoryPoint.set(courierId, { lat, lng, at: nowMs });
+  return true;
+}
+
+// Phase 2, Step 6 — courier trail (admin only).
+// Time-ordered points for one courier. fromIso/toIso are ISO strings
+// (validated by the caller); limit is the caller's hard cap (1000).
+export async function courierTrail(courierId, fromIso, toIso, limit) {
+  const r = await geoQuery(
+    `SELECT ST_X(geom) AS lng, ST_Y(geom) AS lat, accuracy_m, recorded_at
+       FROM courier_positions
+      WHERE courier_id = $1 AND recorded_at >= $2::timestamptz AND recorded_at <= $3::timestamptz
+      ORDER BY recorded_at ASC
+      LIMIT $4`,
+    [courierId, fromIso, toIso, limit],
+  );
+  return (r.rows || []).map((row) => ({
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    accuracy_m: row.accuracy_m == null ? null : Number(row.accuracy_m),
+    recorded_at: row.recorded_at instanceof Date ? row.recorded_at.toISOString() : String(row.recorded_at),
+  }));
+}
+
+// Phase 2, Step 6 — retention cleanup job (7 days, user decision).
+// Reuses the scheduleDailyBackup pattern (src/backup.js): in-process
+// setTimeout, next run at 03:20 local time (after the 03:14 backup).
+// server.js gates the call on DATABASE_URL being set; the DELETE is one
+// statement and logs its deleted count like the backup log line. A
+// failure logs and retries tomorrow — rows only accumulate, nothing
+// breaks.
+export function schedulePositionCleanup() {
+  const DAY = 24 * 60 * 60 * 1000;
+  function msUntil0320() {
+    const now = new Date();
+    const next = new Date(now);
+    next.setHours(3, 20, 0, 0);
+    if (next <= now) next.setDate(next.getDate() + 1);
+    return next - now;
+  }
+  async function run() {
+    try {
+      const r = await geoQuery(
+        'DELETE FROM courier_positions WHERE recorded_at < now() - $1::interval',
+        [`${HISTORY_RETENTION_DAYS} days`],
+      );
+      console.log(`[geo] position history cleanup: deleted ${r.rowCount} rows older than ${HISTORY_RETENTION_DAYS} days`);
+    } catch (e) {
+      console.error('[geo] position history cleanup failed:', e?.message || e);
+    }
+    setTimeout(run, DAY);
+  }
+  setTimeout(run, msUntil0320());
+  console.log(`[geo] position history cleanup scheduled for 03:20 (${HISTORY_RETENTION_DAYS}-day retention)`);
 }

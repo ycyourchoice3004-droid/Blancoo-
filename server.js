@@ -12,7 +12,7 @@ import { loadEnv, config } from './src/util.js';
 import { openDb } from './src/db.js';
 import { handleApi, err } from './src/api.js';
 import { handleGeoApi } from './src/geo-api.js';
-import { getGeoSchemaVersion } from './src/geo.js';
+import { getGeoSchemaVersion, schedulePositionCleanup } from './src/geo.js';
 import { scheduleDailyBackup } from './src/backup.js';
 import { recordRequest, normalizeRoute } from './src/metrics.js';
 
@@ -110,4 +110,7 @@ server.listen(config.port, () => {
   const hasAdmin = db.prepare("SELECT COUNT(*) AS c FROM users WHERE role='admin'").get().c;
   if (!hasAdmin) console.log('No admin account yet — create one at /api/setup-admin or run: npm run seed:admin');
   scheduleDailyBackup(db);
+  // Phase 2, Step 6 (28 Dec 2026): courier position history retention
+  // (7 days). Only when the geo sidecar is configured at all.
+  if (process.env.DATABASE_URL) schedulePositionCleanup();
 });
