@@ -199,8 +199,8 @@ try {
   check('admin handles ?google_code= return', appJs.includes("qp.get('google_code')") && appJs.includes("api('/api/auth/google/complete'"));
   check('admin handles ?twofaId= return', appJs.includes("qp.get('twofaId')") && appJs.includes('twofaForm(gTwofa)'));
   check('admin handles ?google_error=no_account', appJs.includes("gErr === 'no_account'") && appJs.includes("t('googleNoAccount')"));
-  check('cache buster on both refs (style.css 20261222-list-drawer, app.js 20261228-step4-geo)',
-    indexHtml.includes('/style.css?v=20261222-list-drawer') && indexHtml.includes('/app.js?v=20261228-step4-geo'));
+  check('cache buster on both refs (style.css 20261222-list-drawer, app.js 20261228-step5-zones)',
+    indexHtml.includes('/style.css?v=20261222-list-drawer') && indexHtml.includes('/app.js?v=20261228-step5-zones'));
   check('email+password login form untouched', appJs.includes("api('/api/login', 'POST', loginBody)"));
 
   // 1. enabled flag on (env vars set for this process)
