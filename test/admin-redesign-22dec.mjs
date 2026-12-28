@@ -31,7 +31,7 @@ const jsNoComments = appJs.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g,
 // ---- 1. cache buster + test script wiring ----
 check('cache buster bumped on both refs, old value gone',
   html.includes('/style.css?v=20261222-list-drawer') &&
-  html.includes('/app.js?v=20261225-auto-dispatch') &&
+  html.includes('/app.js?v=20261228-step4-geo') &&
   !html.includes('20261222-google-signin'));
 check('test script appends admin-redesign-22dec',
   pkg.scripts.test.endsWith(' && node test/geo-foundation.mjs') && pkg.scripts.test.includes(' && node test/perf-15-fixes.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/admin-redesign-22dec.mjs')); // UPDATED 28 Dec 2026 (Phase 2 Step 3): the test script now ends with geo-foundation.mjs, after perf-15-fixes.mjs; this file stays wired in.
@@ -298,7 +298,7 @@ try {
   await authed('admin');
 
   // 19. served bundle carries the redesign markers
-  const bundle = await (await fetch(BASE + '/app.js?v=20261225-auto-dispatch')).text();
+  const bundle = await (await fetch(BASE + '/app.js?v=20261228-step4-geo')).text();
   for (const m of ['adminOrderSelect', 'deliveryPricePreview', 'notif-timeline', 'mapCourierPanelHTML', 'finConfirmPay', 'pricesSave', 'audit-day', 'healthy-check', 'renderSupportChat', 'ticketLabel1006']) {
     check(`served /app.js contains ${m}`, bundle.includes(m));
   }

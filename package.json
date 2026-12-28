@@ -1,8 +1,9 @@
 {
   "dependencies": {
+    "h3-js": "^4.5.0",
     "pg": "8.23.1"
   },
-  "description": "Blancoo — standalone delivery platform for Oran, Algeria (admin website + API + SQLite database). No paid services. One npm dependency (pg, for PostGIS — Phase 2 Step 3, 28 Dec 2026).",
+  "description": "Blancoo — standalone delivery platform for Oran, Algeria (admin website + API + SQLite database). No paid services. Two npm dependencies (pg for PostGIS — Phase 2 Step 3, h3-js for H3 cells — Phase 2 Step 4, 28 Dec 2026).",
   "engines": {
     "node": ">=22.5"
   },

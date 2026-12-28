@@ -7,13 +7,15 @@
 // same session helper (getSession, exported by api.js), the same
 // general rate-limit bucket, the same error codes, and the same
 // metrics wrapper (server.js records every /api/* request).
-// Only GET /api/geo/containment exists in Step 3.
+// Step 3 added GET /api/geo/containment; Step 4 (28 Dec 2026) adds
+// GET /api/geo/nearby-pois, /api/geo/search and /api/geo/h3 — all
+// three admin-only, while containment stays any-role.
 
 import { config, isNum } from './util.js';
 import { getSession, json, err } from './api.js';
 import { generalLimiter, rateLimitKey } from './ratelimit.js';
 import { recordRateLimited } from './metrics.js';
-import { isGeoAvailable, containment } from './geo.js';
+import { isGeoAvailable, containment, nearbyPois, searchGeo, h3Cell, POI_CATEGORIES } from './geo.js';
 
 // Mirror of requireAuth in api.js (module-private there): a missing
 // or expired session is 401, an account forced to reset its password
@@ -24,6 +26,41 @@ function requireAuthGeo(db, req, res) {
   if (!s) { err(res, 401, 'UNAUTHORIZED', 'Login required'); return null; }
   if (s.user.must_reset_password) { err(res, 403, 'MUST_RESET_PASSWORD', 'Password reset required'); return null; }
   return s;
+}
+
+// Phase 2, Step 4 — admin-only gate for the new geo endpoints.
+// Containment (Step 3) stays any-role, as before; the new endpoints
+// are admin-first (the admin dashboard is their first consumer), so a
+// shop or courier gets a clear 403, not a misleading 404. Same wording
+// as the /api/admin/ prefix guard in api.js ('Admin only').
+function requireAdminGeo(s, res) {
+  if (s.user.role !== 'admin') { err(res, 403, 'FORBIDDEN', 'Admin only'); return false; }
+  return true;
+}
+
+// Shared lat/lng validation (same ranges as containment): sends 400
+// and returns null on bad input, otherwise { lat, lng }.
+function parseLatLng(q, res) {
+  const lat = Number(q.lat);
+  const lng = Number(q.lng);
+  if (!isNum(lat) || !isNum(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    err(res, 400, 'INVALID_INPUT', 'lat and lng query parameters are required');
+    return null;
+  }
+  return { lat, lng };
+}
+
+// Integer query parameter with a default and an inclusive range:
+// sends 400 and returns null when present but out of range / not an
+// integer; returns the default when absent.
+function parseIntParam(q, res, name, def, min, max) {
+  if (q[name] === undefined || q[name] === '') return def;
+  const v = Number(q[name]);
+  if (!Number.isInteger(v) || v < min || v > max) {
+    err(res, 400, 'INVALID_INPUT', `${name} must be an integer between ${min} and ${max}`);
+    return null;
+  }
+  return v;
 }
 
 function sourceOf(req) {
@@ -47,11 +84,9 @@ export async function handleGeoApi(db, req, res, url) {
   if (p === '/api/geo/containment' && req.method === 'GET') {
     const s = requireAuthGeo(db, req, res);
     if (!s) return undefined; // response already sent (401/403)
-    const lat = Number(q.lat);
-    const lng = Number(q.lng);
-    if (!isNum(lat) || !isNum(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-      return err(res, 400, 'INVALID_INPUT', 'lat and lng query parameters are required');
-    }
+    const ll = parseLatLng(q, res);
+    if (!ll) return undefined; // response already sent (400)
+    const { lat, lng } = ll;
     if (!isGeoAvailable()) {
       return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
     }
@@ -63,6 +98,89 @@ export async function handleGeoApi(db, req, res, url) {
       // pattern as the rest of the API: codes, not internals).
       console.error('[geo] containment failed:', e?.message || e);
       return err(res, 503, 'GEO_ERROR', 'Geospatial lookup failed');
+    }
+  }
+
+  // Phase 2, Step 4 — nearby POIs (admin only).
+  // KNN-ordered, nearest first; ?category= filters to one of the 17
+  // names (unknown category is a 400, not a silent empty result).
+  // Hard cap: limit 1..100, offset 0..10000. Radius 1..50000 m,
+  // default 2000 m.
+  if (p === '/api/geo/nearby-pois' && req.method === 'GET') {
+    const s = requireAuthGeo(db, req, res);
+    if (!s) return undefined; // response already sent (401/403)
+    if (!requireAdminGeo(s, res)) return undefined; // 403
+    const ll = parseLatLng(q, res);
+    if (!ll) return undefined; // response already sent (400)
+    const { lat, lng } = ll;
+    const radiusM = parseIntParam(q, res, 'radius_m', 2000, 1, 50000);
+    if (radiusM === null) return undefined; // response already sent (400)
+    const limit = parseIntParam(q, res, 'limit', 20, 1, 100);
+    if (limit === null) return undefined; // response already sent (400)
+    const offset = parseIntParam(q, res, 'offset', 0, 0, 10000);
+    if (offset === null) return undefined; // response already sent (400)
+    const category = (q.category === undefined || q.category === '') ? null : String(q.category);
+    if (category !== null && !POI_CATEGORIES.includes(category)) {
+      return err(res, 400, 'INVALID_INPUT', 'category must be one of: ' + POI_CATEGORIES.join(', '));
+    }
+    if (!isGeoAvailable()) {
+      return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
+    }
+    try {
+      const result = await nearbyPois(lat, lng, radiusM, category, limit, offset);
+      return json(res, 200, { ok: true, lat, lng, radius_m: radiusM, category, limit, offset, total: result.total, items: result.items });
+    } catch (e) {
+      console.error('[geo] nearby-pois failed:', e?.message || e);
+      return err(res, 503, 'GEO_ERROR', 'Geospatial lookup failed');
+    }
+  }
+
+  // Phase 2, Step 4 — name search over streets + POIs (admin only).
+  // ?q= is required, 2..100 chars after trimming; limit 1..50,
+  // default 20. POIs sort before streets; streets return their
+  // centroid as the pin position.
+  if (p === '/api/geo/search' && req.method === 'GET') {
+    const s = requireAuthGeo(db, req, res);
+    if (!s) return undefined; // response already sent (401/403)
+    if (!requireAdminGeo(s, res)) return undefined; // 403
+    const query = typeof q.q === 'string' ? q.q.trim() : '';
+    if (query.length < 2 || query.length > 100) {
+      return err(res, 400, 'INVALID_INPUT', 'q query parameter is required (2-100 characters)');
+    }
+    const limit = parseIntParam(q, res, 'limit', 20, 1, 50);
+    if (limit === null) return undefined; // response already sent (400)
+    if (!isGeoAvailable()) {
+      return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
+    }
+    try {
+      const items = await searchGeo(query, limit);
+      return json(res, 200, { ok: true, q: query, limit, items });
+    } catch (e) {
+      console.error('[geo] search failed:', e?.message || e);
+      return err(res, 503, 'GEO_ERROR', 'Geospatial lookup failed');
+    }
+  }
+
+  // Phase 2, Step 4 — H3 cell for a point (admin only).
+  // Pure computation in Node (h3-js): needs NO database, so there is
+  // no GEO_UNAVAILABLE here — it answers 200 even when DATABASE_URL
+  // is unset. Res 0..15, default 8 (primary); 7 is the overview,
+  // 9 the hotspots.
+  if (p === '/api/geo/h3' && req.method === 'GET') {
+    const s = requireAuthGeo(db, req, res);
+    if (!s) return undefined; // response already sent (401/403)
+    if (!requireAdminGeo(s, res)) return undefined; // 403
+    const ll = parseLatLng(q, res);
+    if (!ll) return undefined; // response already sent (400)
+    const { lat, lng } = ll;
+    const resolution = parseIntParam(q, res, 'res', 8, 0, 15);
+    if (resolution === null) return undefined; // response already sent (400)
+    try {
+      const cell = await h3Cell(lat, lng, resolution);
+      return json(res, 200, { ok: true, lat, lng, res: resolution, cell });
+    } catch (e) {
+      console.error('[geo] h3 failed:', e?.message || e);
+      return err(res, 503, 'GEO_ERROR', 'H3 lookup failed');
     }
   }
 

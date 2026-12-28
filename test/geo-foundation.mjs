@@ -15,6 +15,16 @@
 // are NOT in this file: they need DATABASE_URL and are a manual
 // pre-merge step (see the PR description).
 // Run: npm test   (or: node test/geo-foundation.mjs)
+//
+// Phase 2, Step 4 (28 Dec 2026) — spatial search + H3. Same pattern:
+//   - offline: h3Cell() returns the known cells for Oran centre
+//     (res 7/8/9) and throws on an out-of-range resolution;
+//     POI_CATEGORIES is the 17 verified names.
+//   - server (DATABASE_URL still unset): the three new endpoints are
+//     401 without a session, 403 FORBIDDEN for a non-admin (merchant)
+//     session, 400 on bad parameters; nearby-pois and search are 503
+//     GEO_UNAVAILABLE for the admin (they need the DB), while /api/geo/h3
+//     answers 200 for the admin WITHOUT a database (pure computation).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,7 +34,7 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { isGeoAvailable } from '../src/geo.js';
+import { isGeoAvailable, h3Cell, POI_CATEGORIES } from '../src/geo.js';
 import { listMigrations, GEO_MIGRATIONS_DIR } from '../src/geo-migrate.js';
 
 const execFileAsync = promisify(execFile);
@@ -119,11 +129,12 @@ async function authed(role) {
 // ---- offline checks (no database, no server) ----
 check('geo unavailable when DATABASE_URL is unset', isGeoAvailable() === false);
 const migrations = listMigrations();
-check('two geo migrations on disk', migrations.length === 2, JSON.stringify(migrations.map((m) => m.name)));
+check('three geo migrations on disk', migrations.length === 3, JSON.stringify(migrations.map((m) => m.name)));
 check(
-  'migrations are 001_geo_reference + 002_geo_zones_analytics, in order',
+  'migrations are 001 + 002 + 003, in order',
   migrations[0]?.version === 1 && migrations[0]?.name === '001_geo_reference.sql'
-    && migrations[1]?.version === 2 && migrations[1]?.name === '002_geo_zones_analytics.sql',
+    && migrations[1]?.version === 2 && migrations[1]?.name === '002_geo_zones_analytics.sql'
+    && migrations[2]?.version === 3 && migrations[2]?.name === '003_geo_buildings_multipolygon.sql',
 );
 for (const m of migrations) {
   check(`migration ${m.name} carries a rollback note`, /Rollback/i.test(m.sql));
@@ -134,11 +145,23 @@ for (const t of ['geo_buildings', 'geo_streets', 'geo_pois', 'geo_entrances', 'g
 }
 check('migration 001 enables PostGIS', sql001.includes('CREATE EXTENSION IF NOT EXISTS postgis'));
 check('migration 001 uses GiST indexes', (sql001.match(/USING GIST/g) || []).length >= 6);
+const sql003 = migrations[2]?.sql || '';
+check('migration 003 widens geo_buildings.geom to MultiPolygon', sql003.includes('GEOMETRY(MultiPolygon, 4326)') && sql003.includes('USING ST_Multi(geom)'));
+check('migration 003 repairs invalid rings with ST_MakeValid', sql003.includes('ST_MakeValid(geom)') && sql003.includes('WHERE NOT ST_IsValid(geom)'));
 const sql002 = migrations[1]?.sql || '';
 for (const t of ['delivery_zones', 'zone_audit', 'courier_positions', 'demand_hourly']) {
   check(`migration 002 creates ${t}`, sql002.includes(`CREATE TABLE IF NOT EXISTS ${t}`));
 }
 check('migrations live in migrations/geo', GEO_MIGRATIONS_DIR.endsWith(path.join('migrations', 'geo')));
+
+// ---- Step 4 offline checks: H3 cells + POI categories (no database) ----
+check('POI_CATEGORIES is the 17 verified names', POI_CATEGORIES.length === 17 && POI_CATEGORIES.includes('mosque') && POI_CATEGORIES.includes('restaurant') && POI_CATEGORIES[0] === 'restaurant' && POI_CATEGORIES[16] === 'attraction', JSON.stringify(POI_CATEGORIES));
+check('h3Cell Oran centre res 8', (await h3Cell(35.678, -0.625, 8)) === '8838233341fffff');
+check('h3Cell Oran centre res 7', (await h3Cell(35.678, -0.625, 7)) === '873823334ffffff');
+check('h3Cell Oran centre res 9', (await h3Cell(35.678, -0.625, 9)) === '89382333413ffff');
+let h3Bad = false;
+try { await h3Cell(35.678, -0.625, 16); } catch { h3Bad = true; }
+check('h3Cell throws on res 16', h3Bad);
 
 // ---- import script dry-run on a synthetic baked-format fixture ----
 const fixtureDir = path.join(TMP, 'fixtures');
@@ -203,6 +226,7 @@ check('import dry-run maps 2 pois', dryOut.includes('pois: read 2, valid 2, skip
 check('import dry-run maps 1 entrance', dryOut.includes('entrances: read 1, valid 1, skipped 0'));
 check('import dry-run matches 2 communes', dryOut.includes('communes: read 2, matched 2, unmatched 0'));
 check('import dry-run prints generated SQL', dryOut.includes('INSERT INTO geo_buildings'));
+check('import dry-run buildings SQL repairs rings (ST_MakeValid)', dryOut.includes('ST_MakeValid'));
 
 // ---- start server ----
 await import('../server.js');
@@ -234,6 +258,57 @@ try {
   // unknown geo path is 404
   r = await req('admin', 'GET', '/api/geo/unknown');
   check('unknown geo endpoint is 404', r.status === 404 && r.data.error === 'NOT_FOUND', JSON.stringify(r.data));
+
+  // ---- Step 4 server checks: the three new endpoints ----
+  // a non-admin (merchant) user, approved by the admin, for the 403s
+  r = await req('anon', 'POST', '/api/register', {
+    role: 'merchant', name: 'Geo Shop', email: 'geo-shop@blancoo.dz', phone: '0550111999', password: 'GeoShop1@',
+    trade_name: 'Geo SARL', shop_name: 'Geo', street: 'Rue Test, Akid Lotfi', commune: 'Bir El Djir',
+    lat: 35.6969, lng: -0.6331, register_number: '16/00-1234599', specialty: 'fastfood',
+  }, { captcha: true });
+  check('register merchant for geo role checks', r.status === 200, JSON.stringify(r.data));
+  const geoShopUser = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'geo-shop@blancoo.dz');
+  await req('admin', 'POST', `/api/admin/accounts/${geoShopUser.id}/decide`, { action: 'approve' });
+  await loginAs('shop', 'geo-shop@blancoo.dz', 'GeoShop1@');
+  await authed('shop');
+
+  // nearby-pois: 401 anon, 403 merchant, 503 admin (no DATABASE_URL), 400s
+  r = await req('anon', 'GET', '/api/geo/nearby-pois?lat=35.678&lng=-0.625');
+  check('nearby-pois without session is 401', r.status === 401 && r.data.error === 'UNAUTHORIZED', JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/geo/nearby-pois?lat=35.678&lng=-0.625');
+  check('nearby-pois as merchant is 403 FORBIDDEN', r.status === 403 && r.data.error === 'FORBIDDEN', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/nearby-pois?lat=35.678&lng=-0.625');
+  check('nearby-pois without DATABASE_URL is 503 GEO_UNAVAILABLE', r.status === 503 && r.data.error === 'GEO_UNAVAILABLE', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/nearby-pois?lat=35.678&lng=-0.625&category=nope');
+  check('nearby-pois with unknown category is 400', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/nearby-pois?lat=35.678&lng=-0.625&limit=101');
+  check('nearby-pois with limit 101 is 400', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/nearby-pois?lat=abc&lng=-0.625');
+  check('nearby-pois with bad lat is 400', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
+
+  // search: 401 anon, 403 merchant, 503 admin (no DATABASE_URL), 400s
+  r = await req('anon', 'GET', '/api/geo/search?q=rue');
+  check('search without session is 401', r.status === 401 && r.data.error === 'UNAUTHORIZED', JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/geo/search?q=rue');
+  check('search as merchant is 403 FORBIDDEN', r.status === 403 && r.data.error === 'FORBIDDEN', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/search?q=rue');
+  check('search without DATABASE_URL is 503 GEO_UNAVAILABLE', r.status === 503 && r.data.error === 'GEO_UNAVAILABLE', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/search');
+  check('search without q is 400', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/search?q=a');
+  check('search with 1-char q is 400', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
+
+  // h3: 401 anon, 403 merchant, 200 admin — WITHOUT a database
+  r = await req('anon', 'GET', '/api/geo/h3?lat=35.678&lng=-0.625&res=8');
+  check('h3 without session is 401', r.status === 401 && r.data.error === 'UNAUTHORIZED', JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/geo/h3?lat=35.678&lng=-0.625&res=8');
+  check('h3 as merchant is 403 FORBIDDEN', r.status === 403 && r.data.error === 'FORBIDDEN', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/h3?lat=35.678&lng=-0.625&res=8');
+  check('h3 answers 200 without DATABASE_URL', r.status === 200 && r.data.cell === '8838233341fffff', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/h3?lat=35.678&lng=-0.625');
+  check('h3 defaults to res 8', r.status === 200 && r.data.res === 8 && r.data.cell === '8838233341fffff', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/h3?lat=35.678&lng=-0.625&res=16');
+  check('h3 with res 16 is 400', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
 
   // the geo route did not break any other route
   r = await req('admin', 'GET', '/api/admin/stats');
