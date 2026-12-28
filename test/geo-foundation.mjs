@@ -25,6 +25,16 @@
 //     session, 400 on bad parameters; nearby-pois and search are 503
 //     GEO_UNAVAILABLE for the admin (they need the DB), while /api/geo/h3
 //     answers 200 for the admin WITHOUT a database (pure computation).
+//
+// Phase 2, Step 6 (28 Dec 2026) — courier position history + trail:
+//   - offline: sampledPoint() writes the first point, skips <50 m +
+//     <60 s, writes >= 50 m or >= 60 s; recordCourierPosition()
+//     returns false (never throws) when geo is unset or unreachable.
+//   - server (DATABASE_URL still unset): /api/courier/gps still
+//     returns 200 (sync skipped, SQLite live pointer updated) and
+//     accepts optional accuracy_m; /api/geo/courier-trail is 401
+//     without a session, 403 for a non-admin, 503 GEO_UNAVAILABLE
+//     for the admin, 400 on bad parameters.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,7 +44,7 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { isGeoAvailable, h3Cell, POI_CATEGORIES, isZoneEnforcementOn } from '../src/geo.js';
+import { isGeoAvailable, h3Cell, POI_CATEGORIES, isZoneEnforcementOn, sampledPoint, recordCourierPosition } from '../src/geo.js';
 import { listMigrations, GEO_MIGRATIONS_DIR } from '../src/geo-migrate.js';
 
 const execFileAsync = promisify(execFile);
@@ -291,6 +301,24 @@ const importScriptSrc = fs.readFileSync(importScript, 'utf8');
 check('import script repairs boundary rings (GEOM_POLYGON)', importScriptSrc.includes('GEOM_POLYGON') && importScriptSrc.includes("UPDATE geo_communes SET geom = ${GEOM_POLYGON('$1')}"));
 check('import script fails loudly on invalid boundary geometry', importScriptSrc.includes('invalid boundary features (not imported)'));
 
+// ---- Step 6 offline checks: sampling + fail-open (no server) ----
+// Sampling: first point always written; <50 m + <60 s skipped;
+// >= 50 m written; >= 60 s written. (1 deg latitude ~= 111.2 km at
+// Oran, so 0.00018 deg ~= 20 m and 0.00055 deg ~= 61 m.)
+const T0 = Date.now();
+check('sampling: first point written', sampledPoint(null, 35.678, -0.625, T0) === true);
+const lastHist = { lat: 35.678, lng: -0.625, at: T0 };
+check('sampling: same point <60s skipped', sampledPoint(lastHist, 35.678, -0.625, T0 + 1000) === false);
+check('sampling: 20 m <60s skipped', sampledPoint(lastHist, 35.67818, -0.625, T0 + 1000) === false);
+check('sampling: 61 m <60s written', sampledPoint(lastHist, 35.67855, -0.625, T0 + 1000) === true);
+check('sampling: same point >=60s written', sampledPoint(lastHist, 35.678, -0.625, T0 + 60000) === true);
+// Fail-open: geo unconfigured -> skipped (false, never throws).
+check('sync skipped when DATABASE_URL is unset', (await recordCourierPosition('c_geo', 35.678, -0.625, null)) === false);
+// Fail-open: geo configured but unreachable -> false, never throws.
+process.env.DATABASE_URL = 'postgres://u:p@127.0.0.1:1/db';
+check('sync fail-open when geo pool fails', (await recordCourierPosition('c_geo', 35.678, -0.625, null)) === false);
+delete process.env.DATABASE_URL;
+
 // ---- start server ----
 await import('../server.js');
 await new Promise(r => setTimeout(r, 500));
@@ -431,6 +459,58 @@ try {
   delete process.env.GEO_ZONE_ENFORCEMENT;
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234569', customer_lat: 35.40, customer_lng: -0.625 });
   check('order create south of the old box (35.40) with the flag off -> 200 (widened bbox accepts it)', r.status === 200, JSON.stringify(r.data));
+
+// ---- Step 6 server checks: GPS sync (fail-open) + trail ----
+  // Courier created directly in the DB: /api/register for a courier
+  // needs 9 document images, while the GPS handler only needs an
+  // approved courier row. users.status must be 'active' to log in.
+  // hashPassword is imported dynamically here (NOT at the top of the
+  // file): util.js freezes config.port at import time, and a static
+  // import would run before this file sets process.env.PORT.
+  const { hashPassword } = await import('../src/util.js');
+  {
+    const wdb = new DatabaseSync(DB);
+    wdb.exec('PRAGMA busy_timeout = 5000');
+    wdb.prepare(`INSERT INTO users (id, role, email, name, phone, password_hash, status, created_at)
+      VALUES ('u_geo_cour','courier','geo-cour@blancoo.dz','Geo Courier','+213500000099',?, 'active',?)`)
+      .run(hashPassword('GeoCour1@'), Date.now());
+    wdb.prepare(`INSERT INTO couriers (id, user_id, name, phone, vehicle, status, online, created_at)
+      VALUES ('c_geo','u_geo_cour','Geo Courier','+213500000099','motorbike','approved',1,?)`).run(Date.now());
+    wdb.close();
+  }
+  await loginAs('courier', 'geo-cour@blancoo.dz', 'GeoCour1@');
+  await authed('courier');
+
+  // GPS endpoint still returns 200 with DATABASE_URL unset (sync
+  // skipped entirely); accuracy_m is optional and backwards compatible.
+  r = await req('courier', 'POST', '/api/courier/gps', { lat: 35.678, lng: -0.625 });
+  check('GPS endpoint returns 200 with DATABASE_URL unset', r.status === 200 && r.data?.ok === true, JSON.stringify(r.data));
+  r = await req('courier', 'POST', '/api/courier/gps', { lat: 35.679, lng: -0.624, accuracy_m: 12 });
+  check('GPS endpoint accepts optional accuracy_m', r.status === 200 && r.data?.ok === true, JSON.stringify(r.data));
+  r = await req('courier', 'POST', '/api/courier/gps', { lat: 36.5, lng: -0.625 });
+  check('GPS outside Oran still 400', r.status === 400 && r.data?.error === 'GPS_OUT_OF_ORAN', JSON.stringify(r.data));
+  // The sync is skipped with DATABASE_URL unset, but the SQLite live
+  // pointer (the source of truth) is still updated by the handler.
+  {
+    const rdb = new DatabaseSync(DB, { readOnly: true });
+    const row = rdb.prepare('SELECT last_lat, last_lng FROM couriers WHERE id=?').get('c_geo');
+    rdb.close();
+    check('GPS updates SQLite live pointer', row && Math.abs(row.last_lat - 35.679) < 1e-9 && Math.abs(row.last_lng - (-0.624)) < 1e-9, JSON.stringify(row));
+  }
+
+  // courier-trail: 401 anon, 403 merchant, 503 admin (no DATABASE_URL), 400s
+  r = await req('anon', 'GET', '/api/geo/courier-trail?courier_id=c_geo');
+  check('courier-trail without session is 401', r.status === 401 && r.data?.error === 'UNAUTHORIZED', JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/geo/courier-trail?courier_id=c_geo');
+  check('courier-trail as merchant is 403 FORBIDDEN', r.status === 403 && r.data?.error === 'FORBIDDEN', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/courier-trail?courier_id=c_geo');
+  check('courier-trail without DATABASE_URL is 503 GEO_UNAVAILABLE', r.status === 503 && r.data?.error === 'GEO_UNAVAILABLE', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/courier-trail');
+  check('courier-trail without courier_id is 400', r.status === 400 && r.data?.error === 'INVALID_INPUT', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/courier-trail?courier_id=c_geo&limit=1001');
+  check('courier-trail with limit 1001 is 400', r.status === 400 && r.data?.error === 'INVALID_INPUT', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/geo/courier-trail?courier_id=c_geo&from=not-a-date');
+  check('courier-trail with bad from is 400', r.status === 400 && r.data?.error === 'INVALID_INPUT', JSON.stringify(r.data));
 
   // the geo route did not break any other route
   r = await req('admin', 'GET', '/api/admin/stats');
