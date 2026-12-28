@@ -34,7 +34,7 @@ check('cache buster bumped on both refs, old value gone',
   html.includes('/app.js?v=20261225-auto-dispatch') &&
   !html.includes('20261222-google-signin'));
 check('test script appends admin-redesign-22dec',
-  pkg.scripts.test.endsWith(' && node test/perf-15-fixes.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/admin-redesign-22dec.mjs')); // UPDATED 26 Dec 2026 (perf reel, 26 Dec 2026): the test script now ends with perf-15-fixes.mjs, after systems-concepts.mjs; this file stays wired in.
+  pkg.scripts.test.endsWith(' && node test/geo-foundation.mjs') && pkg.scripts.test.includes(' && node test/perf-15-fixes.mjs') && pkg.scripts.test.includes(' && node test/register-rate-limit.mjs') && pkg.scripts.test.includes('node test/admin-redesign-22dec.mjs')); // UPDATED 28 Dec 2026 (Phase 2 Step 3): the test script now ends with geo-foundation.mjs, after perf-15-fixes.mjs; this file stays wired in.
 
 // ---- 2. shared frame: one nav, list right / details left ----
 check('shared nav still 15 items, no second nav',
