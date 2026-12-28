@@ -15,7 +15,7 @@ import { config, isNum } from './util.js';
 import { getSession, json, err } from './api.js';
 import { generalLimiter, rateLimitKey } from './ratelimit.js';
 import { recordRateLimited } from './metrics.js';
-import { isGeoAvailable, containment, nearbyPois, searchGeo, h3Cell, POI_CATEGORIES } from './geo.js';
+import { isGeoAvailable, containment, nearbyPois, searchGeo, h3Cell, courierTrail, POI_CATEGORIES } from './geo.js';
 
 // Mirror of requireAuth in api.js (module-private there): a missing
 // or expired session is 401, an account forced to reset its password
@@ -181,6 +181,37 @@ export async function handleGeoApi(db, req, res, url) {
     } catch (e) {
       console.error('[geo] h3 failed:', e?.message || e);
       return err(res, 503, 'GEO_ERROR', 'H3 lookup failed');
+    }
+  }
+
+  // Phase 2, Step 6 — courier trail (admin only).
+  // ?courier_id= is required; ?from= / ?to= are ISO timestamps
+  // (default: last 24 h); limit 1..1000, default 1000. Time-ordered.
+  if (p === '/api/geo/courier-trail' && req.method === 'GET') {
+    const s = requireAuthGeo(db, req, res);
+    if (!s) return undefined; // response already sent (401/403)
+    if (!requireAdminGeo(s, res)) return undefined; // 403
+    const courierId = typeof q.courier_id === 'string' ? q.courier_id.trim() : '';
+    if (!courierId || courierId.length > 64) {
+      return err(res, 400, 'INVALID_INPUT', 'courier_id query parameter is required');
+    }
+    const now = Date.now();
+    const toMs = q.to === undefined || q.to === '' ? now : Date.parse(String(q.to));
+    const fromMs = q.from === undefined || q.from === '' ? now - 24 * 60 * 60 * 1000 : Date.parse(String(q.from));
+    if (!Number.isFinite(toMs) || !Number.isFinite(fromMs) || fromMs > toMs) {
+      return err(res, 400, 'INVALID_INPUT', 'from and to must be ISO timestamps with from <= to');
+    }
+    const limit = parseIntParam(q, res, 'limit', 1000, 1, 1000);
+    if (limit === null) return undefined; // response already sent (400)
+    if (!isGeoAvailable()) {
+      return err(res, 503, 'GEO_UNAVAILABLE', 'Geospatial database is not configured');
+    }
+    try {
+      const points = await courierTrail(courierId, new Date(fromMs).toISOString(), new Date(toMs).toISOString(), limit);
+      return json(res, 200, { ok: true, courier_id: courierId, from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString(), limit, count: points.length, points });
+    } catch (e) {
+      console.error('[geo] courier-trail failed:', e?.message || e);
+      return err(res, 503, 'GEO_ERROR', 'Geospatial lookup failed');
     }
   }
 
