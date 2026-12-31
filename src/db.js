@@ -149,6 +149,23 @@ CREATE TABLE IF NOT EXISTS declines (
 );
 CREATE INDEX IF NOT EXISTS idx_declines_courier ON declines(courier_id, order_id);
 
+-- Stage 1 — 40 s offer expiry (D-18, Option A): the client's 40 s
+-- countdown expiring is a MISS, not a decline — it must NEVER be
+-- recorded in the declines table (that would corrupt acceptance_rate).
+-- One row per (order, courier); INSERT OR IGNORE dedupes repeats.
+-- A missed order stops being offered to THAT courier (see the
+-- available-orders / board queries) but stays searching for every
+-- other courier and can still be accepted by anyone who has not
+-- missed it. Durable offer state: backed up (SNAPSHOT_TABLES).
+CREATE TABLE IF NOT EXISTS offer_misses (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES orders(id),
+  courier_id TEXT NOT NULL REFERENCES couriers(id),
+  at INTEGER NOT NULL,
+  UNIQUE(order_id, courier_id)
+);
+CREATE INDEX IF NOT EXISTS idx_misses_courier ON offer_misses(courier_id, order_id);
+
 CREATE TABLE IF NOT EXISTS tickets (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
