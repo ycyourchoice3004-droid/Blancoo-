@@ -134,6 +134,7 @@ CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at);
 CREATE TABLE IF NOT EXISTS order_events (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES orders(id),
+  courier_id TEXT,
   status TEXT NOT NULL,
   note TEXT NOT NULL DEFAULT '',
   at INTEGER NOT NULL
@@ -561,6 +562,24 @@ export function openDb(dbPath) {
     if (!has('commune')) db.exec("ALTER TABLE couriers ADD COLUMN commune TEXT NOT NULL DEFAULT ''");
     if (!has('offered_count')) db.exec('ALTER TABLE couriers ADD COLUMN offered_count INTEGER NOT NULL DEFAULT 0');
     if (!has('accepted_count')) db.exec('ALTER TABLE couriers ADD COLUMN accepted_count INTEGER NOT NULL DEFAULT 0');
+  }
+  // Additive migration: cancelling courier on order_events (cancel-fix PR 9).
+  // Idempotent; fresh DBs already have the column from SCHEMA.
+  // Before this, the 5/week tally joined on the order's CURRENT courier_id,
+  // but the courier-cancel handler sets courier_id=NULL — so a courier's own
+  // cancel never counted and the 429 CANCEL_LIMIT could never trigger from
+  // the courier endpoint. The event now records who cancelled, and the
+  // tally counts the canceller's own 'cancelled' events. Events written
+  // before this migration have courier_id NULL and stay uncounted — the
+  // tally counts cancels from this deployment onward; no history rewrite.
+  // NOTE: the index is created HERE, not in SCHEMA — SCHEMA runs before
+  // this migration, so an index on the new column inside SCHEMA would kill
+  // the boot on an old DB ("no such column"). (Caught by complete-all.mjs.)
+  {
+    const cols = db.prepare('PRAGMA table_info(order_events)').all();
+    const has = (name) => cols.some((c) => c.name === name);
+    if (!has('courier_id')) db.exec('ALTER TABLE order_events ADD COLUMN courier_id TEXT');
+    db.exec('CREATE INDEX IF NOT EXISTS idx_events_courier_cancel ON order_events(courier_id, status, at)');
   }
   return db;
 }
