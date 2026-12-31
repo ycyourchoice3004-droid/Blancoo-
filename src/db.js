@@ -556,11 +556,16 @@ export function openDb(dbPath) {
   // must still boot — the application-level checks in src/api.js enforce
   // the rules for new rows, and the warning names the index that could
   // not be created so the duplicates can be cleaned up by hand. Fresh
-  // DBs always get all three indexes from this block.
+  // DBs always get all four indexes from this block. (Stage 1, D-17:
+  // the fourth index is the backstop for one active order per courier —
+  // a live DB with a courier already holding two active orders boots
+  // fine and warns; the 409 guard in src/api.js enforces the rule for
+  // new assignments.)
   for (const [label, sql] of [
     ['idempotency', 'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(shop_id, idempotency_key) WHERE idempotency_key IS NOT NULL'],
     ['referral-code', "CREATE UNIQUE INDEX IF NOT EXISTS idx_couriers_referral_code ON couriers(referral_code) WHERE referral_code <> ''"],
     ['one-referral', "CREATE UNIQUE INDEX IF NOT EXISTS idx_rewards_one_referral ON rewards(courier_id) WHERE kind='referral'"],
+    ['one-active-order', "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_one_active_per_courier ON orders(courier_id) WHERE status IN ('assigned','arrived_shop','picked_up','arrived_customer')"],
   ]) {
     try { db.exec(sql); } catch (e) { console.warn(`[db] Phase 13 unique index not created (${label}):`, e.message); }
   }

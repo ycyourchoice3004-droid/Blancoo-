@@ -323,7 +323,27 @@ function idemStore(db, userId, endpoint, key, orderId, status, body) {
       .run(randomId('ik_'), userId, endpoint, key, orderId, JSON.stringify({ status, body }), Date.now());
   } catch { /* idempotency storage must never fail the mutation it guards */ }
 }
-
+// Stage 1 — COURIER_BUSY (D-17, Option A): one active order per courier.
+// Active = the four post-accept, pre-delivery stages. The application
+// checks below refuse a second assignment with 409 COURIER_BUSY; the
+// partial UNIQUE index (db.js, Phase 13) is the backstop for two
+// assignments racing each other — a constraint hit on the assignment
+// UPDATE is caught and turned into the same 409.
+const BUSY_ORDER_STATUSES_SQL = "('assigned','arrived_shop','picked_up','arrived_customer')";
+function isCourierBusy(db, courierId, exceptOrderId) {
+  // exceptOrderId (31 Dec 2026, PR 2 + PR 3 merge): the order being
+  // accepted/assigned is ignored — re-accepting your own active order
+  // falls through to the guarded UPDATE, which answers ORDER_TAKEN.
+  // The guard only blocks a SECOND, different active order.
+  if (exceptOrderId) return !!db.prepare(`SELECT 1 FROM orders WHERE courier_id=? AND status IN ${BUSY_ORDER_STATUSES_SQL} AND id!=? LIMIT 1`).get(courierId, exceptOrderId);
+  return !!db.prepare(`SELECT 1 FROM orders WHERE courier_id=? AND status IN ${BUSY_ORDER_STATUSES_SQL} LIMIT 1`).get(courierId);
+}
+// SQLite reports a unique-index violation by TABLE.COLUMN, not by the
+// index name ("UNIQUE constraint failed: orders.courier_id") — proven
+// by experiment and by the live test. The partial one-active-order
+// index is the ONLY unique constraint on orders.courier_id (see
+// src/db.js), so that message identifies it exactly.
+function isBusyIndexError(e) { return /UNIQUE constraint failed: orders\.courier_id/.test(String((e && e.message) || '')); }
 // Cancels this week, computed from the order-event log (source of truth;
 // the cancels_week columns on couriers are dead — no code reads or writes
 // them). Same query the courier cancel handler uses for the 5/week limit.
@@ -1671,8 +1691,19 @@ export async function handleApi(db, req, res, url) {
         const key = idemKeyOf(req, b);
         const replay = idemReplay(db, me.id, 'courier.accept', key);
         if (replay) return json(res, replay.status, { ...replay.body, replayed: true });
-        // Guarded conditional update: two couriers cannot take the same order.
-        const r = db.prepare("UPDATE orders SET courier_id=?, status='assigned', updated_at=? WHERE id=? AND status='searching'").run(courierId, Date.now(), id);
+        // Stage 1 — COURIER_BUSY (D-17): one active order per courier.
+        // The order being accepted is exempted (exceptOrderId): re-accepting
+        // your own active order falls through to ORDER_TAKEN below.
+        if (isCourierBusy(db, courierId, id)) return err(res, 409, 'COURIER_BUSY', 'You already have an active order — finish it before accepting another');        // Guarded conditional update: two couriers cannot take the same order.
+        let r;
+        try {
+          r = db.prepare("UPDATE orders SET courier_id=?, status='assigned', updated_at=? WHERE id=? AND status='searching'").run(courierId, Date.now(), id);
+        } catch (e) {
+          // Two accepts by the same courier racing each other: the
+          // one-active-order index blocks the second — same 409.
+          if (isBusyIndexError(e)) return err(res, 409, 'COURIER_BUSY', 'You already have an active order — finish it before accepting another');
+          throw e;
+        }
         if (r.changes === 0) return err(res, 409, 'ORDER_TAKEN', 'This order is no longer available');
         addEvent(db, id, 'assigned', `Accepted by ${courierRow.name}`);
         db.prepare('UPDATE couriers SET accepted_count=accepted_count+1 WHERE id=?').run(courierId);
@@ -1899,10 +1930,13 @@ export async function handleApi(db, req, res, url) {
           if (!picked.online) return err(res, 400, 'COURIER_OFFLINE', 'This courier is not online');
           const declined = db.prepare('SELECT 1 FROM declines WHERE order_id=? AND courier_id=?').get(id, courierId);
           if (declined) return err(res, 400, 'COURIER_DECLINED', 'This courier already declined this order');
+          // Stage 1 — COURIER_BUSY (D-17): one active order per courier.
+          if (isCourierBusy(db, courierId)) return err(res, 409, 'COURIER_BUSY', 'This courier already has an active order');
         }
         if (!courierId) {
           const shop = db.prepare('SELECT * FROM shops WHERE id=?').get(o.shop_id);
-          const candidates = db.prepare("SELECT * FROM couriers WHERE status='approved' AND online=1 AND last_lat IS NOT NULL AND id NOT IN (SELECT courier_id FROM declines WHERE order_id=?)").all(id);
+          // Stage 1 — COURIER_BUSY (D-17): the nearest picker skips busy couriers.
+          const candidates = db.prepare("SELECT * FROM couriers WHERE status='approved' AND online=1 AND last_lat IS NOT NULL AND id NOT IN (SELECT courier_id FROM declines WHERE order_id=?) AND id NOT IN (SELECT courier_id FROM orders WHERE status IN ('assigned','arrived_shop','picked_up','arrived_customer'))").all(id);
           let best = null, bestD = Infinity;
           for (const c of candidates) {
             const d = haversineKm(shop.lat, shop.lng, c.last_lat, c.last_lng);
@@ -1911,7 +1945,15 @@ export async function handleApi(db, req, res, url) {
           if (!best) return err(res, 404, 'NO_COURIER', 'No online courier is available');
           courierId = best.id;
         }
-        const r = db.prepare("UPDATE orders SET courier_id=?, status='assigned', updated_at=? WHERE id=? AND status='searching'").run(courierId, Date.now(), id);
+        let r;
+        try {
+          r = db.prepare("UPDATE orders SET courier_id=?, status='assigned', updated_at=? WHERE id=? AND status='searching'").run(courierId, Date.now(), id);
+        } catch (e) {
+          // Stage 1 — COURIER_BUSY (D-17): the picked courier took an
+          // order between the check and the UPDATE — same 409.
+          if (isBusyIndexError(e)) return err(res, 409, 'COURIER_BUSY', 'This courier already has an active order');
+          throw e;
+        }
         if (r.changes === 0) return err(res, 409, 'ORDER_TAKEN', 'Order is no longer available');
         const c = db.prepare('SELECT * FROM couriers WHERE id=?').get(courierId);
         addEvent(db, id, 'assigned', `Assigned by admin to ${c.name}`);
@@ -1940,9 +1982,12 @@ export async function handleApi(db, req, res, url) {
           const o = db.prepare('SELECT * FROM orders WHERE id=?').get(q.orderId);
           if (o) shop = db.prepare('SELECT * FROM shops WHERE id=?').get(o.shop_id);
         }
+        // Stage 1 — COURIER_BUSY (D-17): the manual picker list skips busy
+        // couriers too — picking one would only 409 at assign time.
         const rows = db.prepare(`SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id
           WHERE c.status='approved' AND c.online=1 AND c.last_lat IS NOT NULL
-          AND (? IS NULL OR c.id NOT IN (SELECT courier_id FROM declines WHERE order_id=?))`).all(q.orderId || null, q.orderId || null);
+          AND (? IS NULL OR c.id NOT IN (SELECT courier_id FROM declines WHERE order_id=?))
+          AND c.id NOT IN (SELECT courier_id FROM orders WHERE status IN ('assigned','arrived_shop','picked_up','arrived_customer'))`).all(q.orderId || null, q.orderId || null);
         const items = rows.map(c => ({
           id: c.id, name: c.name, phone: c.phone, vehicle: c.vehicle,
           lat: c.last_lat, lng: c.last_lng,
@@ -1970,9 +2015,12 @@ export async function handleApi(db, req, res, url) {
           if (picked.id === o.courier_id) return err(res, 400, 'INVALID_INPUT', 'This courier already has the order');
           const declined = db.prepare('SELECT 1 FROM declines WHERE order_id=? AND courier_id=?').get(id, courierId);
           if (declined) return err(res, 400, 'COURIER_DECLINED', 'This courier already declined this order');
+          // Stage 1 — COURIER_BUSY (D-17): one active order per courier.
+          if (isCourierBusy(db, courierId)) return err(res, 409, 'COURIER_BUSY', 'This courier already has an active order');
         } else {
           const shop = db.prepare('SELECT * FROM shops WHERE id=?').get(o.shop_id);
-          const candidates = db.prepare("SELECT * FROM couriers WHERE status='approved' AND online=1 AND last_lat IS NOT NULL AND id<>? AND id NOT IN (SELECT courier_id FROM declines WHERE order_id=?)").all(o.courier_id, id);
+          // Stage 1 — COURIER_BUSY (D-17): the nearest picker skips busy couriers.
+          const candidates = db.prepare("SELECT * FROM couriers WHERE status='approved' AND online=1 AND last_lat IS NOT NULL AND id<>? AND id NOT IN (SELECT courier_id FROM declines WHERE order_id=?) AND id NOT IN (SELECT courier_id FROM orders WHERE status IN ('assigned','arrived_shop','picked_up','arrived_customer'))").all(o.courier_id, id);
           let best = null, bestD = Infinity;
           for (const c of candidates) {
             const d = haversineKm(shop.lat, shop.lng, c.last_lat, c.last_lng);
@@ -1982,7 +2030,15 @@ export async function handleApi(db, req, res, url) {
           courierId = best.id;
         }
         const oldCourier = o.courier_id ? db.prepare('SELECT * FROM couriers WHERE id=?').get(o.courier_id) : null;
-        const r = db.prepare("UPDATE orders SET courier_id=?, updated_at=? WHERE id=? AND status IN ('assigned','arrived_shop')").run(courierId, Date.now(), id);
+        let r;
+        try {
+          r = db.prepare("UPDATE orders SET courier_id=?, updated_at=? WHERE id=? AND status IN ('assigned','arrived_shop')").run(courierId, Date.now(), id);
+        } catch (e) {
+          // Stage 1 — COURIER_BUSY (D-17): the picked courier took an
+          // order between the check and the UPDATE — same 409.
+          if (isBusyIndexError(e)) return err(res, 409, 'COURIER_BUSY', 'This courier already has an active order');
+          throw e;
+        }
         if (r.changes === 0) return err(res, 409, 'WRONG_STATE', 'The order changed while reassigning');
         const c = db.prepare('SELECT * FROM couriers WHERE id=?').get(courierId);
         addEvent(db, id, o.status, `Reassigned by admin from ${oldCourier ? oldCourier.name : '—'} to ${c.name}`);
@@ -2054,9 +2110,12 @@ export async function handleApi(db, req, res, url) {
             if (!picked.online) return err(res, 400, 'COURIER_OFFLINE', 'This courier is not online');
             const declined = db.prepare('SELECT 1 FROM declines WHERE order_id=? AND courier_id=?').get(id, courierId);
             if (declined) return err(res, 400, 'COURIER_DECLINED', 'This courier already declined this order');
+            // Stage 1 — COURIER_BUSY (D-17): one active order per courier.
+            if (isCourierBusy(db, courierId)) return err(res, 409, 'COURIER_BUSY', 'This courier already has an active order');
           } else {
             const shop = db.prepare('SELECT * FROM shops WHERE id=?').get(o.shop_id);
-            const candidates = db.prepare("SELECT * FROM couriers WHERE status='approved' AND online=1 AND last_lat IS NOT NULL AND id NOT IN (SELECT courier_id FROM declines WHERE order_id=?)").all(id);
+            // Stage 1 — COURIER_BUSY (D-17): the nearest picker skips busy couriers.
+            const candidates = db.prepare("SELECT * FROM couriers WHERE status='approved' AND online=1 AND last_lat IS NOT NULL AND id NOT IN (SELECT courier_id FROM declines WHERE order_id=?) AND id NOT IN (SELECT courier_id FROM orders WHERE status IN ('assigned','arrived_shop','picked_up','arrived_customer'))").all(id);
             let best = null, bestD = Infinity;
             for (const c of candidates) {
               const d = haversineKm(shop.lat, shop.lng, c.last_lat, c.last_lng);
@@ -2065,7 +2124,15 @@ export async function handleApi(db, req, res, url) {
             if (!best) return err(res, 404, 'NO_COURIER', 'No online courier is available');
             courierId = best.id;
           }
-          const r = db.prepare("UPDATE orders SET courier_id=?, status='assigned', updated_at=? WHERE id=? AND status='searching'").run(courierId, Date.now(), id);
+          let r;
+          try {
+            r = db.prepare("UPDATE orders SET courier_id=?, status='assigned', updated_at=? WHERE id=? AND status='searching'").run(courierId, Date.now(), id);
+          } catch (e) {
+            // Stage 1 — COURIER_BUSY (D-17): the picked courier took an
+            // order between the check and the UPDATE — same 409.
+            if (isBusyIndexError(e)) return err(res, 409, 'COURIER_BUSY', 'This courier already has an active order');
+            throw e;
+          }
           if (r.changes === 0) return err(res, 409, 'ORDER_TAKEN', 'Order is no longer available');
           const c = db.prepare('SELECT * FROM couriers WHERE id=?').get(courierId);
           addEvent(db, id, 'assigned', `Accepted by admin on behalf of ${c.name}`);
