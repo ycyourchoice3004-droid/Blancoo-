@@ -230,8 +230,10 @@ try {
   check('courier1 goes online', r.status === 200 && r.data.online === true);
   r = await req('courier1', 'POST', `/api/courier/orders/${order1}/accept`);
   check('courier1 accepts order1', r.status === 200, JSON.stringify(r.data));
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the stage calls
+  // carry the position at the shop for arrived_shop / picked_up.
   for (const stage of ['arrived_shop', 'picked_up']) {
-    r = await req('courier1', 'POST', `/api/courier/orders/${order1}/stage`, { stage });
+    r = await req('courier1', 'POST', `/api/courier/orders/${order1}/stage`, { stage, lat: SHOP_GPS.lat, lng: SHOP_GPS.lng });
     check(`order1 stage ${stage}`, r.status === 200, JSON.stringify(r.data));
   }
   r = await req('courier1', 'POST', `/api/courier/orders/${order1}/stage`, { stage: 'arrived_customer', lat: 35.75, lng: -0.60 });
@@ -246,7 +248,7 @@ try {
   r = await req('courier2', 'POST', `/api/courier/orders/${order2}/accept`);
   check('courier2 accepts order2 (no GPS needed to accept)', r.status === 200, JSON.stringify(r.data));
   for (const stage of ['arrived_shop', 'picked_up']) {
-    r = await req('courier2', 'POST', `/api/courier/orders/${order2}/stage`, { stage });
+    r = await req('courier2', 'POST', `/api/courier/orders/${order2}/stage`, { stage, lat: SHOP_GPS.lat, lng: SHOP_GPS.lng });
     check(`order2 stage ${stage}`, r.status === 200, JSON.stringify(r.data));
   }
   r = await req('courier2', 'POST', `/api/courier/orders/${order2}/stage`, { stage: 'arrived_customer' });
@@ -274,7 +276,7 @@ try {
   r = await req('courier2', 'POST', `/api/courier/orders/${order3}/deliver-photo`, { dataBase64: pngB64 });
   check('#17/#18 deliver-photo at wrong stage -> WRONG_STAGE', r.status === 400 && r.data.error === 'WRONG_STAGE', JSON.stringify(r.data));
   for (const stage of ['arrived_shop', 'picked_up']) {
-    await req('courier2', 'POST', `/api/courier/orders/${order3}/stage`, { stage });
+    await req('courier2', 'POST', `/api/courier/orders/${order3}/stage`, { stage, lat: SHOP_GPS.lat, lng: SHOP_GPS.lng });
   }
   r = await req('courier2', 'POST', `/api/courier/orders/${order3}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   check('order3 arrived_customer', r.status === 200, JSON.stringify(r.data));
@@ -288,7 +290,7 @@ try {
   r = await req('courier1', 'POST', `/api/courier/orders/${order4}/accept`);
   check('courier1 accepts order4', r.status === 200, JSON.stringify(r.data));
   for (const stage of ['arrived_shop', 'picked_up']) {
-    await req('courier1', 'POST', `/api/courier/orders/${order4}/stage`, { stage });
+    await req('courier1', 'POST', `/api/courier/orders/${order4}/stage`, { stage, lat: SHOP_GPS.lat, lng: SHOP_GPS.lng });
   }
   await req('courier1', 'POST', '/api/courier/gps', { lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   r = await req('courier1', 'POST', `/api/courier/orders/${order4}/stage`, { stage: 'arrived_customer' });

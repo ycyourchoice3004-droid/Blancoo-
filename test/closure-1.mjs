@@ -232,8 +232,11 @@ try {
   await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
   await req('courier', 'POST', '/api/courier/online', { online: true });
   await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
-  for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
-    await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the stage calls
+  // carry the position: at the shop for arrived_shop, at the customer
+  // for arrived_customer.
+  for (const [stage, gps] of [['arrived_shop', { lat: 35.6969, lng: -0.6331 }], ['picked_up', { lat: 35.6969, lng: -0.6331 }], ['arrived_customer', { lat: 35.6892, lng: -0.5843 }]]) {
+    await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: gps.lat, lng: gps.lng });
   }
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: '0000' });
   check('F7 stray code field ignored, order delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
@@ -241,8 +244,8 @@ try {
   const o2 = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
   // (auto-dispatch: the second order is searching at creation too)
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
-  for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
-    await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage });
+  for (const [stage, gps] of [['arrived_shop', { lat: 35.6969, lng: -0.6331 }], ['picked_up', { lat: 35.6969, lng: -0.6331 }], ['arrived_customer', { lat: 35.6892, lng: -0.5843 }]]) {
+    await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage, lat: gps.lat, lng: gps.lng });
   }
   r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, {});
   check('F7 deliver with no code at all', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));

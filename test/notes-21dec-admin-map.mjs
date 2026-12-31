@@ -165,8 +165,11 @@ try {
   const orderId = r.data.id;
   r = await req('courier2', 'POST', `/api/courier/orders/${orderId}/accept`);
   check('courier2 accepts order', r.status === 200, JSON.stringify(r.data));
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — courier2's
+  // last shared GPS is at the customer, so the shop position is sent
+  // with the stage call.
   for (const stage of ['arrived_shop', 'picked_up']) {
-    r = await req('courier2', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
+    r = await req('courier2', 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: SHOP_GPS.lat, lng: SHOP_GPS.lng });
     check(`courier2 stage ${stage}`, r.status === 200, JSON.stringify(r.data));
   }
   r = await req('courier2', 'POST', `/api/courier/orders/${orderId}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });

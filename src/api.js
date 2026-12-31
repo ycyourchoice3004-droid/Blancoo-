@@ -1678,6 +1678,37 @@ export async function handleApi(db, req, res, url) {
           const distM = Math.round(haversineKm(lat, lng, o.customer_lat, o.customer_lng) * 1000);
           if (distM > 200) return json(res, 400, { ok: false, error: 'TOO_FAR_FROM_CUSTOMER', message: 'You are too far from the customer to mark arrival', distance_m: distM });
         }
+        // Stage 1 — shop-arrival GPS gate (D-05): same as the customer
+        // gate above — "arrived at the shop" must only be tappable
+        // when the courier is actually at the shop. Same position
+        // resolution (body lat/lng, else fresh < 5 min last GPS), same
+        // 200 m radius, same errors (GPS_REQUIRED / TOO_FAR_FROM_SHOP
+        // with distance_m). The shop position is the order's pickup
+        // snapshot (pickup_lat/pickup_lng, taken from the shop GPS at
+        // order time), falling back to the shop's current GPS; if
+        // neither exists the gate is fail-open (an order without any
+        // shop position cannot be distance-checked — shop GPS is
+        // mandatory at order creation, so this should not happen).
+        // The admin arrived-shop on-behalf endpoint stays UNGATED by
+        // design (the admin acts on verified info, e.g. by phone).
+        if (b.stage === 'arrived_shop') {
+          let lat = null, lng = null;
+          if (isNum(b.lat) && isNum(b.lng)) { lat = b.lat; lng = b.lng; }
+          else if (courierRow.last_lat !== null && courierRow.last_lat !== undefined && courierRow.last_lng !== null && courierRow.last_lng !== undefined
+            && courierRow.last_gps_at && Date.now() - courierRow.last_gps_at < 5 * 60 * 1000) {
+            lat = courierRow.last_lat; lng = courierRow.last_lng;
+          }
+          if (lat === null || lng === null) return err(res, 400, 'GPS_REQUIRED', 'Share your GPS position to confirm arrival at the shop');
+          let shopLat = o.pickup_lat, shopLng = o.pickup_lng;
+          if (shopLat === null || shopLat === undefined || shopLng === null || shopLng === undefined) {
+            const shop = db.prepare('SELECT lat, lng FROM shops WHERE id=?').get(o.shop_id);
+            if (shop) { shopLat = shop.lat; shopLng = shop.lng; }
+          }
+          if (shopLat !== null && shopLat !== undefined && shopLng !== null && shopLng !== undefined) {
+            const distM = Math.round(haversineKm(lat, lng, shopLat, shopLng) * 1000);
+            if (distM > 200) return json(res, 400, { ok: false, error: 'TOO_FAR_FROM_SHOP', message: 'You are too far from the shop to mark arrival', distance_m: distM });
+          }
+        }
         setOrderStatus(db, o, b.stage, 'Courier stage update');
         return json(res, 200, { ok: true, status: b.stage });
       }

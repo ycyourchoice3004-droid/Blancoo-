@@ -176,8 +176,11 @@ try {
   await req('courier', 'POST', '/api/courier/online', { online: true });
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
   check('courier accepts', r.status === 200, JSON.stringify(r.data));
-  for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
-    r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the stage calls
+  // carry the position: at the shop for arrived_shop, at the customer
+  // for arrived_customer.
+  for (const [stage, gps] of [['arrived_shop', { lat: 35.6969, lng: -0.6331 }], ['picked_up', { lat: 35.6969, lng: -0.6331 }], ['arrived_customer', { lat: 35.6892, lng: -0.5843 }]]) {
+    r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: gps.lat, lng: gps.lng });
     check(`stage ${stage}`, r.status === 200, JSON.stringify(r.data));
   }
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, {});

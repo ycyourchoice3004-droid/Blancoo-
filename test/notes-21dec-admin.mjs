@@ -247,8 +247,9 @@ try {
   const deliveryC = r.data.delivery_amount;
   // (auto-dispatch: order C is searching at creation — no admin approval)
   await req('courier2', 'POST', `/api/courier/orders/${orderC}/accept`);
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — at the shop.
   for (const stage of ['arrived_shop', 'picked_up']) {
-    await req('courier2', 'POST', `/api/courier/orders/${orderC}/stage`, { stage });
+    await req('courier2', 'POST', `/api/courier/orders/${orderC}/stage`, { stage, lat: SHOP_GPS.lat, lng: SHOP_GPS.lng });
   }
   await req('courier2', 'POST', `/api/courier/orders/${orderC}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   r = await req('courier2', 'POST', `/api/courier/orders/${orderC}/deliver-photo`, { dataBase64: pngB64 });
