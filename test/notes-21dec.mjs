@@ -199,8 +199,8 @@ try {
   };
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, pickup_lat: 35.6960, pickup_lng: -0.6320 });
   check('#5 create with pickup GPS stores it', r.status === 200 && r.data.pickup_lat === 35.6960 && r.data.pickup_lng === -0.6320, JSON.stringify(r.data));
-  check('#17/#18 create returns delivery_code null', r.data.delivery_code === null, JSON.stringify(r.data));
-  const order1 = r.data.id;
+  check('#17/#18 create returns a 4-digit delivery code', typeof r.data.delivery_code === 'string' && /^\d{4}$/.test(r.data.delivery_code), JSON.stringify(r.data.delivery_code));
+  const order1 = r.data.id, order1Code = r.data.delivery_code;
   const v1 = await req('shop', 'GET', `/api/orders/${order1}`);
   check('#5 order detail returns pickup GPS', v1.status === 200 && v1.data.order.pickup_lat === 35.6960 && v1.data.order.pickup_lng === -0.6320, JSON.stringify(v1.data.order));
   check('#17/#18 order detail has no delivery code, no photo yet', v1.data.order.delivery_photo_url === null && !('delivery_code' in v1.data.order));
@@ -214,7 +214,7 @@ try {
   const order3 = r.data.id;
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234571' });
   check('#5 fourth order created', r.status === 200, JSON.stringify(r.data));
-  const order4 = r.data.id;
+  const order4 = r.data.id, order4Code = r.data.delivery_code;
 
   // 25 Dec 2026 (auto-dispatch): all four orders are 'searching' at
   // creation — no admin approval step any more.
@@ -224,7 +224,7 @@ try {
   }
 
   // 5. #16 + #17/#18 — courier1: far GPS rejected, at-customer accepted,
-  //     plain deliver with a stray code field still delivers.
+  //     a wrong code is refused, the right code delivers.
   await req('courier1', 'POST', '/api/courier/gps', { lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   r = await req('courier1', 'POST', '/api/courier/online', { online: true });
   check('courier1 goes online', r.status === 200 && r.data.online === true);
@@ -239,7 +239,9 @@ try {
   r = await req('courier1', 'POST', `/api/courier/orders/${order1}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   check('#16 body GPS at the customer -> 200', r.status === 200 && r.data.status === 'arrived_customer', JSON.stringify(r.data));
   r = await req('courier1', 'POST', `/api/courier/orders/${order1}/deliver`, { code: '9999' });
-  check('#17/#18 stray code field ignored, order delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  check('#17/#18 wrong code refused (WRONG_CODE)', r.status === 400 && r.data.error === 'WRONG_CODE', JSON.stringify(r.data));
+  r = await req('courier1', 'POST', `/api/courier/orders/${order1}/deliver`, { code: order1Code });
+  check('#17/#18 right code delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
 
   // 6. #16 + #17/#18 — courier2 (never shared GPS): no GPS -> 400,
   //     body GPS at the customer -> 200, photo delivery -> delivered.
@@ -293,8 +295,8 @@ try {
   await req('courier1', 'POST', '/api/courier/gps', { lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   r = await req('courier1', 'POST', `/api/courier/orders/${order4}/stage`, { stage: 'arrived_customer' });
   check('#16 fresh stored GPS at the customer (no body coords) -> 200', r.status === 200 && r.data.status === 'arrived_customer', JSON.stringify(r.data));
-  r = await req('courier1', 'POST', `/api/courier/orders/${order4}/deliver`, {});
-  check('#17/#18 plain deliver with no body at all', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier1', 'POST', `/api/courier/orders/${order4}/deliver`, { code: order4Code });
+  check('#17/#18 deliver with the right code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
 
   // 9. settlement rows exist for the photo + plain deliveries alike.
   const st = await req('admin', 'GET', '/api/admin/settlements');

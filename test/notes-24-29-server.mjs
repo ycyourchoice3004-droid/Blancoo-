@@ -212,7 +212,7 @@ try {
   //    courier's own accept makes).
   r = await req('shop', 'POST', '/api/orders', orderBody('0661234701'));
   check('create order A', r.status === 200, JSON.stringify(r.data));
-  const orderA = r.data.id;
+  const orderA = r.data.id, orderACode = r.data.delivery_code;
   check('order A is #1001', r.data.number === '#1001', r.data.number);
   r = await req('admin', 'POST', `/api/admin/orders/${orderA}/accept-for-courier`, { courierId: courier1Id });
   check('#25 accept-for-courier from searching → assigned', r.status === 200 && r.data.status === 'assigned' && r.data.courier === 'Notes Courier', JSON.stringify(r.data));
@@ -291,7 +291,7 @@ try {
   }
   // deliver (courier, plain — photo delivery is covered elsewhere), then
   // the guarded delete must refuse a delivered order.
-  r = await req('courier1', 'POST', `/api/courier/orders/${orderA}/deliver`, {});
+  r = await req('courier1', 'POST', `/api/courier/orders/${orderA}/deliver`, { code: orderACode });
   check('courier delivers order A', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('admin', 'POST', `/api/admin/orders/${orderA}/delete`, {});
   check('#25 delivered order CANNOT be deleted', r.status === 400 && r.data.error === 'CANNOT_DELETE', JSON.stringify(r.data));

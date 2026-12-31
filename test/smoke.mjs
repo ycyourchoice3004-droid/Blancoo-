@@ -153,9 +153,11 @@ try {
   check('server-side delivery price (55/km, min 250)', r.data.delivery_amount === expectedDelivery && r.data.total_amount === 1500 + expectedDelivery, `got ${r.data.delivery_amount}, dist ${dist}`);
   check('order number format #1001+', /^#\d+$/.test(r.data.number));
   const orderId = r.data.id, orderNum = r.data.number;
-  // 21 Dec 2026 (notes #17/#18): NO delivery code at all — the create
-  // response carries delivery_code: null and nothing to type later.
-  check('no delivery code in create response', r.data.delivery_code === null, JSON.stringify(r.data));
+  // 31 Dec 2026 (Stage 5 — code, not photo): the create response
+  // carries the real 4-digit delivery code (once — no view ever
+  // re-displays it, see section 6).
+  const orderCode = r.data.delivery_code;
+  check('create returns a 4-digit delivery code', typeof orderCode === 'string' && /^\d{4}$/.test(orderCode), JSON.stringify(r.data.delivery_code));
 
   // 5. register + approve a courier (documents validated as real images)
   const docs = ['id', 'licence', 'vehicle_photo', 'bag_photo', 'face_front', 'face_right', 'face_left', 'face_up', 'id_selfie']
@@ -199,25 +201,31 @@ try {
   check('customer data visible after acceptance', mine && mine.customer_phone === '0661234567');
   check('delivery code STILL hidden from courier', mine && !mine.delivery_code);
 
-  // 8. stages to delivery — no code any more (notes #17/#18): a stray
-  // `code` field in the body is ignored and the order still delivers.
+  // 8. stages to delivery — 31 Dec 2026 (Stage 5): the delivery code
+  // is verified — a wrong code is refused, the right code delivers.
   for (const [stage, label] of [['arrived_shop', 'arrived shop'], ['picked_up', 'picked up'], ['arrived_customer', 'arrived customer']]) {
     r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
     check(`stage: ${label}`, r.status === 200, JSON.stringify(r.data));
   }
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: '0000' });
-  check('stray code field ignored, order delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  check('wrong code refused (WRONG_CODE)', r.status === 400 && r.data.error === 'WRONG_CODE', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: orderCode });
+  check('right code delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
 
-  // 9. no lockout any more either: a second order delivers with no code
-  // at all, and a repeat deliver is a plain WRONG_STAGE (not a lockout).
+  // 9. a second order: no code is refused, the right code delivers,
+  // and a repeat deliver is a plain WRONG_STAGE (not a lockout).
   const o2 = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
+  const order2Code = o2.data.delivery_code;
+  check('second order also carries a 4-digit code', typeof order2Code === 'string' && /^\d{4}$/.test(order2Code), JSON.stringify(o2.data.delivery_code));
   // (auto-dispatch: the second order is searching at creation too)
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_shop' });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'picked_up' });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_customer' });
   r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, {});
-  check('deliver with no code at all', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  check('deliver with no code refused (CODE_REQUIRED)', r.status === 400 && r.data.error === 'CODE_REQUIRED', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: order2Code });
+  check('second order delivers with the right code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: '9999' });
   check('second deliver rejected (already delivered)', r.status === 400 && r.data.error === 'WRONG_STAGE', JSON.stringify(r.data));
 
