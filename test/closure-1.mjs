@@ -6,7 +6,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-closure1-'));
 const DB = path.join(TMP, 'test.db');
@@ -41,7 +40,7 @@ function dbRun(sql, ...args) { const db = openTestDb(DB); try { return db.prepar
 
 // tiny cookie jar
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, forwardedFor = null, rawCookie = null } = {}) {
+async function req(role, method, p, body = null, { forwardedFor = null, rawCookie = null } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
   const jar = jars.get(role);
@@ -52,25 +51,7 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   const data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const h2 = {};
-    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
-    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
-  }
   return { status: res.status, data, setCookie };
-}
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
 }
 function readCodeFromOutbox(email) {
   const files = fs.readdirSync('./data/outbox').sort();
@@ -93,7 +74,7 @@ function readMailTo(email, subjectPart = '') {
   return null;
 }
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -183,7 +164,7 @@ try {
     role: 'merchant', name: 'Closure Shop', email: 'closure-shop@blancoo.dz', phone: '0550111222', password: 'Closure@2026',
     trade_name: 'Closure SARL', shop_name: 'Closure', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-1234567', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('F7 register shop', r.status === 200, JSON.stringify(r.data));
   const shopUser = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'closure-shop@blancoo.dz');
   await req('admin', 'POST', `/api/admin/accounts/${shopUser.id}/decide`, { action: 'approve' });
@@ -224,7 +205,7 @@ try {
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Closure Livreur', email: 'closure-courier@blancoo.dz', phone: '0550333555', password: 'Closure@2026',
     vehicle: 'motorbike', documents: courierDocs(),
-  }, { captcha: true });
+  });
   check('F7 register courier', r.status === 200, JSON.stringify(r.data));
   const courierUser = (await req('admin', 'GET', '/api/admin/accounts?role=courier')).data.items.find(u => u.email === 'closure-courier@blancoo.dz');
   await req('admin', 'POST', `/api/admin/accounts/${courierUser.id}/decide`, { action: 'approve' });
@@ -306,7 +287,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'merchant', name: 'Verify Shop', email: 'verify-shop@blancoo.dz', phone: '0550111333', password: 'Verify@2026',
       trade_name: 'Verify SARL', shop_name: 'Verify', street: 'Rue Z, Oran', commune: 'Oran',
-    }, { captcha: true });
+    });
     check('A7 register merchant still succeeds', r.status === 200, JSON.stringify(r.data));
     // PR #35 (26 Dec 2026): the verification mail is queued (message
     // queue, async) — it lands in the outbox a few ms AFTER the register
@@ -351,7 +332,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'merchant', name: 'No Verify Two', email: 'noverify2@blancoo.dz', phone: '0550111444', password: 'NoVer2@2026',
       trade_name: 'NV2 SARL', shop_name: 'NV2', street: 'Rue Y, Oran', commune: 'Oran',
-    }, { captcha: true });
+    });
     check('A7 second merchant registers', r.status === 200, JSON.stringify(r.data));
     const nvShop = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'noverify2@blancoo.dz');
     check('A7 admin list shows unverified status (null)', !!nvShop && nvShop.email_verified_at === null, JSON.stringify(nvShop && { email_verified_at: nvShop.email_verified_at }));
@@ -373,7 +354,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'merchant', name: 'Mail Broken', email: 'mailbroken@blancoo.dz', phone: '0550111555', password: 'MailBr@2026',
       trade_name: 'MB SARL', shop_name: 'MB', street: 'Rue W, Oran', commune: 'Oran',
-    }, { captcha: true });
+    });
     check('A7 registration succeeds even when mail sending fails (fail-open)', r.status === 200, JSON.stringify(r.data));
     const mb = dbGet('SELECT id, email_verified_at FROM users WHERE email=?', 'mailbroken@blancoo.dz');
     check('A7 fail-open account exists, verification pending (null)', !!mb && mb.email_verified_at === null);
@@ -393,7 +374,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'Referral Inviter', email: 'ref-inviter@blancoo.dz', phone: '0550400001', password: 'RefInv@2026',
       vehicle: 'motorbike', documents: courierDocs(),
-    }, { captcha: true });
+    });
     check('Referral register inviter', r.status === 200, JSON.stringify(r.data));
     const inviter = dbGet('SELECT id, referral_code FROM couriers WHERE user_id=(SELECT id FROM users WHERE email=?)', 'ref-inviter@blancoo.dz');
     check('Referral inviter has a code', !!inviter?.referral_code, JSON.stringify(inviter));
@@ -402,7 +383,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'Referral Friend One', email: 'ref-friend1@blancoo.dz', phone: '0550400002', password: 'RefFr1@2026',
       vehicle: 'motorbike', referred_by: inviter.referral_code, documents: courierDocs(),
-    }, { captcha: true });
+    });
     check('Referral register friend 1', r.status === 200, JSON.stringify(r.data));
     let rows = referralRewards(inviter.id);
     check('Referral friend 1 earns the inviter 2000 DZD once', rows.length === 1 && rows[0].amount === 2000, JSON.stringify(rows));
@@ -410,7 +391,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'Referral Friend Two', email: 'ref-friend2@blancoo.dz', phone: '0550400003', password: 'RefFr2@2026',
       vehicle: 'motorbike', referred_by: inviter.referral_code, documents: courierDocs(),
-    }, { captcha: true });
+    });
     check('Referral register friend 2', r.status === 200, JSON.stringify(r.data));
     rows = referralRewards(inviter.id);
     check('Referral friend 2 earns NO second reward', rows.length === 1 && rows[0].amount === 2000, JSON.stringify(rows));
@@ -418,7 +399,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'Referral Friend Three', email: 'ref-friend3@blancoo.dz', phone: '0550400004', password: 'RefFr3@2026',
       vehicle: 'motorbike', referred_by: inviter.referral_code, documents: courierDocs(),
-    }, { captcha: true });
+    });
     check('Referral register friend 3', r.status === 200, JSON.stringify(r.data));
     rows = referralRewards(inviter.id);
     check('Referral friend 3 earns NO third reward', rows.length === 1, JSON.stringify(rows));
@@ -426,7 +407,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'Self Referrer', email: 'ref-self@blancoo.dz', phone: '0550400005', password: 'RefSelf@2026',
       vehicle: 'motorbike', referred_by: 'BLANCOO-0005', documents: courierDocs(),
-    }, { captcha: true });
+    });
     check('Referral register self-referrer', r.status === 200, JSON.stringify(r.data));
     const selfRow = dbGet('SELECT id, referral_code FROM couriers WHERE user_id=(SELECT id FROM users WHERE email=?)', 'ref-self@blancoo.dz');
     check('Referral self-referral pays nothing', selfRow?.referral_code === 'BLANCOO-0005' && referralRewards(selfRow.id).length === 0,
@@ -435,13 +416,13 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'Second Inviter', email: 'ref-inviter2@blancoo.dz', phone: '0550400006', password: 'RefInv2@2026',
       vehicle: 'motorbike', documents: courierDocs(),
-    }, { captcha: true });
+    });
     check('Referral register second inviter', r.status === 200, JSON.stringify(r.data));
     const inviter2 = dbGet('SELECT id, referral_code FROM couriers WHERE user_id=(SELECT id FROM users WHERE email=?)', 'ref-inviter2@blancoo.dz');
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'Second Friend', email: 'ref-friend4@blancoo.dz', phone: '0550400007', password: 'RefFr4@2026',
       vehicle: 'motorbike', referred_by: inviter2.referral_code, documents: courierDocs(),
-    }, { captcha: true });
+    });
     check('Referral register second inviter friend', r.status === 200, JSON.stringify(r.data));
     check('Referral second inviter earns his own one reward', referralRewards(inviter2.id).length === 1
       && referralRewards(inviter.id).length === 1, `inviter1=${referralRewards(inviter.id).length} inviter2=${referralRewards(inviter2.id).length}`);

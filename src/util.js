@@ -64,7 +64,7 @@ export const config = {
   // source IP and one budget. Auth is 20/min (not 10): the test suite
   // makes up to ~14 auth calls from one source inside a minute
   // (test/closure-1.mjs), so 10 would break legitimate traffic; the
-  // brute-force control stays the 5-fail source block + CAPTCHA.
+  // brute-force control stays the 5-fail source block.
   rateLimitWindowMs: Number(process.env.RATE_LIMIT_WINDOW_MS || 60000),
   rateLimitGeneral: Number(process.env.RATE_LIMIT_GENERAL_PER_MIN || 120),
   rateLimitAuth: Number(process.env.RATE_LIMIT_AUTH_PER_MIN || 20),

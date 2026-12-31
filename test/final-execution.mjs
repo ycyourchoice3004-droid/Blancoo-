@@ -12,8 +12,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import vm from 'node:vm';
-import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-final-'));
 const DB = path.join(TMP, 'test.db');
@@ -34,7 +32,7 @@ function check(name, cond, extra = '') {
 }
 
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, forwardedFor = null } = {}) {
+async function req(role, method, p, body = null, { forwardedFor = null } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
   const jar = jars.get(role);
@@ -44,28 +42,10 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   const data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const h2 = {};
-    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
-    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
-  }
   return { status: res.status, data };
 }
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
-}
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const files = fs.readdirSync('./data/outbox').sort();
     let code = null;
@@ -110,13 +90,13 @@ try {
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Short Docs', email: 'short@blancoo.dz', phone: '0550000001', password: 'ShortDocs1!',
     vehicle: 'motorbike', documents: docsMissingFaceUp,
-  }, { captcha: true });
+  });
   check('register with 8/9 docs rejected', r.status === 400 && r.data.error === 'MISSING_DOCUMENT' && /face_up/.test(r.data.message || ''), JSON.stringify(r.data));
   // All 9 -> 200, and the admin documents endpoint shows all 9 kinds.
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Full Docs', email: 'full@blancoo.dz', phone: '0550000002', password: 'FullDocs12!',
     vehicle: 'motorbike', documents: DOC9,
-  }, { captcha: true });
+  });
   check('register courier with 9 docs', r.status === 200, JSON.stringify(r.data));
   const cList = await req('admin', 'GET', '/api/admin/accounts?role=courier');
   const courierUser = cList.data.items.find(u => u.email === 'full@blancoo.dz');
@@ -132,13 +112,13 @@ try {
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Bike Rider', email: 'bike@blancoo.dz', phone: '0550000003', password: 'BikeRide12!',
     vehicle: 'bicycle', documents: DOC8_BICYCLE,
-  }, { captcha: true });
+  });
   check('register bicycle courier with 8 docs (no licence)', r.status === 200, JSON.stringify(r.data));
   const cList2 = await req('admin', 'GET', '/api/admin/accounts?role=courier');
   const bikeUser = cList2.data.items.find(u => u.email === 'bike@blancoo.dz');
   r = await req('admin', 'POST', `/api/admin/accounts/${bikeUser.id}/decide`, { action: 'reject', reason: 'test rejection' });
   check('admin rejects second courier', r.status === 200 && r.data.status === 'rejected');
-  const badLogin = await req('bike', 'POST', '/api/login', { email: 'bike@blancoo.dz', password: 'BikeRide12!' }, { captcha: true });
+  const badLogin = await req('bike', 'POST', '/api/login', { email: 'bike@blancoo.dz', password: 'BikeRide12!' });
   check('rejected courier cannot log in', badLogin.status !== 200, JSON.stringify(badLogin.data));
 
   // ---- 2. SHOP + ORDER IDEMPOTENCY ----
@@ -146,7 +126,7 @@ try {
     role: 'merchant', name: 'Ledger Shop', email: 'ledger-shop@blancoo.dz', phone: '0550111222', password: 'LedgerSh0p!',
     trade_name: 'Ledger Shop', shop_name: 'Ledger', street: 'Rue Test, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-9999999', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('register shop', r.status === 200, JSON.stringify(r.data));
   const sList = await req('admin', 'GET', '/api/admin/accounts?role=merchant');
   const shopUser = sList.data.items.find(u => u.email === 'ledger-shop@blancoo.dz');

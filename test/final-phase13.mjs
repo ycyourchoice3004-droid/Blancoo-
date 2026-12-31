@@ -15,7 +15,6 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-final13-'));
 const DB = path.join(TMP, 'test.db');
@@ -46,7 +45,7 @@ function verify(name, cond, extra = '') {
 function note(name, extra = '') { console.log(`NOTE  ${name} ${extra}`); }
 
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, forwardedFor = null } = {}) {
+async function req(role, method, p, body = null, { forwardedFor = null } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
   const jar = jars.get(role);
@@ -56,25 +55,7 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   const data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const h2 = {};
-    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
-    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
-  }
   return { status: res.status, data };
-}
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
 }
 function readCodeFromOutbox(email) {
   const files = fs.readdirSync('./data/outbox').sort();
@@ -88,7 +69,7 @@ function readCodeFromOutbox(email) {
   throw new Error('no code in outbox for ' + email);
 }
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -156,14 +137,14 @@ try {
     role: 'merchant', name: 'Boutique A', email: 'shop-a@blancoo.dz', phone: '0550111222', password: 'ShopA@2026',
     trade_name: 'Boutique A', shop_name: 'Shop A', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-1234567', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('F0 register shop A (GPS)', r.status === 200, JSON.stringify(r.data));
   // Shop B registers WITHOUT GPS (allowed at registration now)
   r = await req('anon', 'POST', '/api/register', {
     role: 'merchant', name: 'Boutique B', email: 'shop-b@blancoo.dz', phone: '0550111333', password: 'ShopB@2026',
     trade_name: 'Boutique B', shop_name: 'Shop B', street: 'Rue X, Oran', commune: 'Oran',
     register_number: '16/00-9999999', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('F0 register shop B (no GPS)', r.status === 200, JSON.stringify(r.data));
   const accts = await req('admin', 'GET', '/api/admin/accounts?role=merchant');
   for (const u of accts.data.items.filter(u => u.email.endsWith('@blancoo.dz'))) {
@@ -178,7 +159,7 @@ try {
     const res = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'Livreur ' + role, email, phone, password: 'Cour@2026!',
       vehicle: 'motorbike', documents: allDocs, ...extra,
-    }, { captcha: true });
+    });
     return res;
   }
   r = await registerCourier('courier', 'courier-a@blancoo.dz', '0550333555');
@@ -331,7 +312,7 @@ try {
 
   // ---------- F8 server error path: 500 shape, server stays alive ----------
   {
-    r = await req('anon', 'POST', '/api/login', { email: 'admin@blancoo.dz', password: 'x' }, { captcha: false });
+    r = await req('anon', 'POST', '/api/login', { email: 'admin@blancoo.dz', password: 'x' });
     // invalid JSON body -> 400 BAD_JSON (not a crash)
     const bad = await fetch(BASE + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{invalid json' });
     const badData = await bad.json().catch(() => ({}));
@@ -411,7 +392,7 @@ try {
     r = await req('anon', 'POST', '/api/register', {
       role: 'merchant', name: 'No Verify', email: 'noverify@blancoo.dz', phone: '0550111444', password: 'NoVer@2026',
       trade_name: 'No Verify', shop_name: 'NV', street: 'Rue Y, Oran', commune: 'Oran',
-    }, { captcha: true });
+    });
     // PR #35 (26 Dec 2026): the verification mail is queued (message
     // queue, async) — it lands in the outbox a few ms AFTER the register
     // response, so a synchronous read races and usually misses it. Poll
@@ -539,7 +520,7 @@ try {
     const oneDoc = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: 'One Doc', email: 'onedoc@blancoo.dz', phone: '0550777888', password: 'OneDoc@2026',
       vehicle: 'motorbike', documents: [{ kind: 'id', data: jpegB64 }],
-    }, { captcha: true, forwardedFor: '10.9.9.9' });
+    }, { forwardedFor: '10.9.9.9' });
     check('A14 courier register with 1 of 9 documents -> 400 MISSING_DOCUMENT', oneDoc.status === 400 && oneDoc.data.error === 'MISSING_DOCUMENT', JSON.stringify(oneDoc.data));
     // password-reset: no per-source limit (10 different unknown emails, one source)
     let allOk = true; let statuses = [];

@@ -15,7 +15,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 // NOTE: the src/* imports below are DYNAMIC (after the env assignments):
 // src/util.js reads process.env at import time, so a static import would
 // hoist above the assignments and the server would boot on port 3000 with
@@ -41,7 +40,7 @@ function check(name, cond, extra = '') {
 
 // tiny cookie jar
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, headers = {} } = {}) {
+async function req(role, method, p, body = null, { headers = {} } = {}) {
   const h = { 'Content-Type': 'application/json', ...headers };
   const jar = jars.get(role);
   if (jar?.cookie) h.Cookie = jar.cookie;
@@ -50,23 +49,7 @@ async function req(role, method, p, body = null, { captcha = false, headers = {}
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   const data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const c = await (await fetch(BASE + '/api/captcha')).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, headers });
-  }
   return { status: res.status, data };
-}
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
 }
 function readCodeFromOutbox(email) {
   const files = fs.readdirSync('./data/outbox').sort();
@@ -80,7 +63,7 @@ function readCodeFromOutbox(email) {
   throw new Error('no code in outbox for ' + email);
 }
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -152,7 +135,7 @@ try {
     role: 'merchant', name: 'Reward Shop', email: 'reward-shop@blancoo.dz', phone: '0550111222', password: 'RewardShop1@',
     trade_name: 'Reward SARL', shop_name: 'Reward', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-1234567', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('register shop', r.status === 200, JSON.stringify(r.data));
   const shopUser = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'reward-shop@blancoo.dz');
   await req('admin', 'POST', `/api/admin/accounts/${shopUser.id}/decide`, { action: 'approve' });
@@ -163,7 +146,7 @@ try {
     const role = 'courier' + suffix.toUpperCase();
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name: `Reward Livreur ${name}`, email: `reward-courier-${suffix}@blancoo.dz`, phone: `05503335${suffix === 'a' ? '55' : '66'}`, password: 'RewardCour1@', vehicle: 'motorbike', documents: docs,
-    }, { captcha: true });
+    });
     check(`register ${role}`, r.status === 200, JSON.stringify(r.data));
     const cu = (await req('admin', 'GET', '/api/admin/accounts?role=courier')).data.items.find(u => u.email === `reward-courier-${suffix}@blancoo.dz`);
     await req('admin', 'POST', `/api/admin/accounts/${cu.id}/decide`, { action: 'approve' });

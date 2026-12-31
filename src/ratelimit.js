@@ -6,8 +6,8 @@
 //   - general: 120 req/min per key (default; RATE_LIMIT_GENERAL_PER_MIN)
 //   - auth:     20 req/min per key (default; RATE_LIMIT_AUTH_PER_MIN) —
 //     login / register / password-reset / Google start+callback. The
-//     brute-force control stays the existing 5-fail source block +
-//     CAPTCHA in src/security.js; this bucket is the anti-flood layer.
+//     brute-force control stays the existing 5-fail source block in
+//     src/security.js; this bucket is the anti-flood layer.
 //     20 (not 10): the existing test-suite makes up to ~14 auth calls
 //     from one source inside a minute (test/closure-1.mjs), so 10
 //     would break legitimate test traffic.

@@ -4,8 +4,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-'));
 const DB = path.join(TMP, 'test.db');
@@ -31,7 +29,7 @@ function check(name, cond, extra = '') {
 
 // tiny cookie jar
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, forwardedFor = null } = {}) {
+async function req(role, method, p, body = null, { forwardedFor = null } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
   const jar = jars.get(role);
@@ -41,37 +39,10 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   let data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    // p67-05: the CAPTCHA question is drawn as strokes — there is no
-    // `question` text in the response any more. The test recovers the
-    // answer from the stored salted hash instead: the answer is a small
-    // integer (-7..18), brute-forced against the hash in the test DB.
-    // The challenge is source-bound, so the /api/captcha fetch must carry
-    // the same X-Forwarded-For as the original request.
-    const h2 = {};
-    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
-    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
-  }
   return { status: res.status, data };
 }
-// Brute-force a CAPTCHA answer from its salted hash (see above).
-// 21 Dec 2026 (note #3): the answer is a 5-digit string (10000-99999),
-// not the old arithmetic result (-7..18).
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
-}
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -123,7 +94,7 @@ try {
     role: 'merchant', name: 'Boutique Flow', email: 'flow-shop@blancoo.dz', phone: '0550111222', password: 'FlowShop@2026',
     trade_name: 'Boutique Flow', shop_name: 'Flow', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-1234567', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('register shop', r.status === 200, JSON.stringify(r.data));
   r = await req('anon', 'POST', '/api/register', { role: 'merchant', name: 'Bad', email: 'bad@blancoo.dz', phone: '0550111223', password: 'BadPass123!', trade_name: 'Bad Shop', shop_name: 'X', street: 'Y', commune: 'Bir El Djir', lat: 48.85, lng: 2.35 });
   check('shop GPS outside Oran rejected', r.status === 400 && r.data.error === 'GPS_OUT_OF_ORAN');
@@ -165,12 +136,12 @@ try {
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Flow Livreur', email: 'flow-courier@blancoo.dz', phone: '0550333555', password: 'FlowCour@2026',
     vehicle: 'motorbike', documents: docs,
-  }, { captcha: true });
+  });
   check('register courier', r.status === 200, JSON.stringify(r.data));
   const badDoc = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Bad', email: 'bad-c@blancoo.dz', phone: '0550333556', password: 'BadPass123!',
     vehicle: 'motorbike', documents: [{ kind: 'id', data: Buffer.from('not an image at all').toString('base64') }],
-  }, { captcha: true });
+  });
   check('fake image document rejected', badDoc.status === 400, JSON.stringify(badDoc.data));
   const cAccounts = await req('admin', 'GET', '/api/admin/accounts?role=courier');
   const courierUser = cAccounts.data.items.find(u => u.email === 'flow-courier@blancoo.dz');
@@ -242,11 +213,11 @@ try {
   r = await req('courier', 'GET', `/api/orders/${o2.data.id}`);
   check('courier cannot read shop order route', r.status === 404 || r.status === 403);
 
-  // 11. rate limiting: 6 failed logins from one source get blocked (solving CAPTCHAs as needed)
+  // 11. rate limiting: 6 failed logins from one source get blocked (plain lockout, no puzzle any more)
   // Use a separate forwarded-for source so the block does not affect the other test logins.
-  for (let i = 0; i < 6; i++) await req('anon', 'POST', '/api/login', { email: 'admin@blancoo.dz', password: 'wrong-password' }, { captcha: true, forwardedFor: '10.9.9.9' });
-  r = await req('anon', 'POST', '/api/login', { email: 'admin@blancoo.dz', password: 'wrong-password' }, { captcha: true, forwardedFor: '10.9.9.9' });
-  check('source blocked after 5 failed logins', r.status === 429 && (r.data.error === 'SOURCE_BLOCKED' || r.data.error === 'CAPTCHA_REQUIRED'), JSON.stringify(r.data));
+  for (let i = 0; i < 6; i++) await req('anon', 'POST', '/api/login', { email: 'admin@blancoo.dz', password: 'wrong-password' }, { forwardedFor: '10.9.9.9' });
+  r = await req('anon', 'POST', '/api/login', { email: 'admin@blancoo.dz', password: 'wrong-password' }, { forwardedFor: '10.9.9.9' });
+  check('source blocked after 5 failed logins', r.status === 429 && r.data.error === 'SOURCE_BLOCKED', JSON.stringify(r.data));
 
   // 12. backup + restore (restore forces password reset; admin resets via emailed code)
   r = await req('admin', 'POST', '/api/admin/backups', {});

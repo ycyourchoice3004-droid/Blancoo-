@@ -9,7 +9,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-admin-port-'));
 const DB = path.join(TMP, 'test.db');
@@ -30,7 +29,7 @@ function check(name, cond, extra = '') {
 }
 
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, noCsrf = false } = {}) {
+async function req(role, method, p, body = null, { noCsrf = false } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   const jar = jars.get(role);
   if (jar?.cookie) headers.Cookie = jar.cookie;
@@ -39,29 +38,10 @@ async function req(role, method, p, body = null, { captcha = false, noCsrf = fal
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   const data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const c = await (await fetch(BASE + '/api/captcha')).json();
-    // 21 Dec 2026 (note #3): the CAPTCHA is a 5-digit string — there is
-    // no `question` text any more. Brute-force the answer from its salted
-    // hash in the test DB (same helper as the other test files).
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, noCsrf });
-  }
   return { status: res.status, data };
 }
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
-}
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -123,23 +103,23 @@ try {
     role: 'merchant', name: 'Boutique Flow', email: 'flow-shop@blancoo.dz', phone: '0550111222', password: 'FlowShop@2026',
     trade_name: 'Boutique Flow', shop_name: 'Flow', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-1234567', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('register shop', r.status === 200, JSON.stringify(r.data));
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Courier One', email: 'c1@blancoo.dz', phone: '0550333555', password: 'CourOne@2026',
     vehicle: 'motorbike', documents: docs,
-  }, { captcha: true });
+  });
   check('register courier1', r.status === 200, JSON.stringify(r.data));
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Courier Two', email: 'c2@blancoo.dz', phone: '0550444666', password: 'CourTwo@2026',
     vehicle: 'motorbike', documents: docs, referred_by: 'BLANCOO-3555',
-  }, { captcha: true });
+  });
   check('register courier2 (referred by courier1)', r.status === 200, JSON.stringify(r.data));
   // (l) account decision with reason: register a third courier, reject with reason
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Courier Three', email: 'c3@blancoo.dz', phone: '0550555777', password: 'CourThree@2026',
     vehicle: 'car', documents: docs,
-  }, { captcha: true });
+  });
   check('register courier3', r.status === 200, JSON.stringify(r.data));
 
   const shopAcc = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'flow-shop@blancoo.dz');

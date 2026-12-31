@@ -39,7 +39,7 @@ function check(name, cond, extra = '') {
 }
 
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, forwardedFor = null } = {}) {
+async function req(role, method, p, body = null, { forwardedFor = null } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
   const jar = jars.get(role);
@@ -49,25 +49,7 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   let data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const h2 = {};
-    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
-    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
-  }
   return { status: res.status, data };
-}
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = -7; ans <= 18; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return ans;
-  }
-  throw new Error('could not brute-force captcha answer');
 }
 function readCodeFromOutbox(email) {
   const files = fs.readdirSync('./data/outbox').sort();
@@ -81,7 +63,7 @@ function readCodeFromOutbox(email) {
   throw new Error('no code in outbox for ' + email);
 }
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -126,7 +108,7 @@ try {
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: "X');alert(1);//", email: 'evil-courier@blancoo.dz', phone: '0550999888',
     password: 'CourierPass123!', vehicle: 'motorbike', commune: 'Oran', documents: docs,
-  }, { captcha: true });
+  });
   check('P3-2 register with traversal kind still succeeds (kind ignored)', r.status === 200, JSON.stringify(r.data));
   const escaped = fs.readdirSync('/tmp').filter(f => f.startsWith('phase3-evil'));
   check('P3-2 no file escaped the upload dir', escaped.length === 0, escaped.join(','));

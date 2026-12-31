@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-test-'));
 const DB = path.join(TMP, 'test.db');
@@ -38,7 +37,7 @@ function check(name, cond, extra = '') {
 
 // tiny cookie jar
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, forwardedFor = null, extraHeaders = null } = {}) {
+async function req(role, method, p, body = null, { forwardedFor = null, extraHeaders = null } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
   if (extraHeaders) Object.assign(headers, extraHeaders);
@@ -49,27 +48,7 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   let data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const h2 = {};
-    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
-    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor, extraHeaders });
-  }
   return { status: res.status, data, headers: res.headers };
-}
-// Brute-force a CAPTCHA answer from its salted hash (same pattern as
-// test/smoke.mjs: the answer is a 5-digit string, 10000-99999).
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
 }
 function readCodeFromOutbox(email) {
   const files = fs.readdirSync('./data/outbox').sort();
@@ -93,7 +72,7 @@ function outboxHasMailTo(email) {
   return false;
 }
 async function loginAs(role, email, password, forwardedFor = null) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true, forwardedFor });
+  const r = await req(role, 'POST', '/api/login', { email, password }, { forwardedFor });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code }, { forwardedFor });
@@ -152,7 +131,7 @@ try {
     role: 'merchant', name: 'Systems Shop', email: SHOP_EMAIL, phone: '0550111999', password: 'SysShop@2026',
     trade_name: 'Systems SARL', shop_name: 'Systems', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-9999999', specialty: 'fastfood',
-  }, { captcha: true, forwardedFor: SHOP_IP });
+  }, { forwardedFor: SHOP_IP });
   check('register shop', r.status === 200, JSON.stringify(r.data));
 
   // 4. message queue: registration returned at once, but the mails are
