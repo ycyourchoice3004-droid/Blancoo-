@@ -287,6 +287,36 @@ function addEvent(db, orderId, status, note = '', now = Date.now()) {
     .run(randomId('e_'), orderId, status, note, now);
 }
 
+// Stage 1 — courier-mutation idempotency (D-20, Option A): port of the
+// settlement pattern (settlement_ops.idempotency_key). The client may
+// send a key (body `idempotency_key` or the `Idempotency-Key` header,
+// cleaned to 128 chars like order creation); the key is stored with the
+// user, the endpoint and the response. A repeat with the same key
+// returns the ORIGINAL response with replayed:true — no second effect,
+// no second photo upload. The key is OPTIONAL: without it the existing
+// state guards still prevent double effects (accept 409 ORDER_TAKEN,
+// stage/deliver WRONG_STAGE, cancel CANNOT_CANCEL). Only successes are
+// stored: a failed first attempt re-executes on retry, because the
+// state may have changed since. Keys older than 7 days (the session
+// lifetime) are pruned on store. Storage must never fail the mutation
+// it guards, so a store error is swallowed.
+const IDEM_TTL_MS = 7 * 86400 * 1000;
+function idemKeyOf(req, b) { return cleanStr(b.idempotency_key || req.headers['idempotency-key'] || '', 128) || null; }
+function idemReplay(db, userId, endpoint, key) {
+  if (!key) return null;
+  const row = db.prepare('SELECT response_json FROM idempotency_keys WHERE user_id=? AND endpoint=? AND key=?').get(userId, endpoint, key);
+  if (!row) return null;
+  try { return JSON.parse(row.response_json); } catch { return null; }
+}
+function idemStore(db, userId, endpoint, key, orderId, status, body) {
+  if (!key) return;
+  try {
+    db.prepare('DELETE FROM idempotency_keys WHERE created_at<?').run(Date.now() - IDEM_TTL_MS);
+    db.prepare(`INSERT OR IGNORE INTO idempotency_keys (id, user_id, endpoint, key, order_id, response_json, created_at) VALUES (?,?,?,?,?,?,?)`)
+      .run(randomId('ik_'), userId, endpoint, key, orderId, JSON.stringify({ status, body }), Date.now());
+  } catch { /* idempotency storage must never fail the mutation it guards */ }
+}
+
 // Cancels this week, computed from the order-event log (source of truth;
 // the cancels_week columns on couriers are dead — no code reads or writes
 // them). Same query the courier cancel handler uses for the 5/week limit.
@@ -1627,6 +1657,13 @@ export async function handleApi(db, req, res, url) {
       }
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/accept$/) && req.method === 'POST') {
         const id = p.split('/')[4];
+        const b = await readBody(req);
+        // Stage 1 — idempotency (D-20): checked BEFORE any state guard,
+        // so a retry after a lost response replays the original success
+        // instead of hitting ORDER_TAKEN on its own accepted order.
+        const key = idemKeyOf(req, b);
+        const replay = idemReplay(db, me.id, 'courier.accept', key);
+        if (replay) return json(res, replay.status, { ...replay.body, replayed: true });
         // Guarded conditional update: two couriers cannot take the same order.
         const r = db.prepare("UPDATE orders SET courier_id=?, status='assigned', updated_at=? WHERE id=? AND status='searching'").run(courierId, Date.now(), id);
         if (r.changes === 0) return err(res, 409, 'ORDER_TAKEN', 'This order is no longer available');
@@ -1636,6 +1673,7 @@ export async function handleApi(db, req, res, url) {
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Courier assigned', `Order #${o.number} — ${courierRow.name} is on the way to your shop`, id, 'courier_assigned');
         audit(db, me.id, 'accept_order', '#' + o.number);
+        idemStore(db, me.id, 'courier.accept', key, id, 200, { ok: true });
         return json(res, 200, { ok: true });
       }
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/decline$/) && req.method === 'POST') {
@@ -1655,6 +1693,11 @@ export async function handleApi(db, req, res, url) {
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/stage$/) && req.method === 'POST') {
         const id = p.split('/')[4];
         const b = await readBody(req);
+        // Stage 1 — idempotency (D-20): before the order lookup and the
+        // WRONG_STAGE guard, so a retry replays instead of erroring.
+        const key = idemKeyOf(req, b);
+        const replay = idemReplay(db, me.id, 'courier.stage', key);
+        if (replay) return json(res, replay.status, { ...replay.body, replayed: true });
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND courier_id=?').get(id, courierId);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         const next = { assigned: 'arrived_shop', arrived_shop: 'picked_up', picked_up: 'arrived_customer' }[o.status];
@@ -1679,11 +1722,17 @@ export async function handleApi(db, req, res, url) {
           if (distM > 200) return json(res, 400, { ok: false, error: 'TOO_FAR_FROM_CUSTOMER', message: 'You are too far from the customer to mark arrival', distance_m: distM });
         }
         setOrderStatus(db, o, b.stage, 'Courier stage update');
+        idemStore(db, me.id, 'courier.stage', key, id, 200, { ok: true, status: b.stage });
         return json(res, 200, { ok: true, status: b.stage });
       }
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/deliver$/) && req.method === 'POST') {
         const id = p.split('/')[4];
         const b = await readBody(req);
+        // Stage 1 — idempotency (D-20): before the order lookup and the
+        // WRONG_STAGE guard, so a retry replays instead of erroring.
+        const key = idemKeyOf(req, b);
+        const replay = idemReplay(db, me.id, 'courier.deliver', key);
+        if (replay) return json(res, replay.status, { ...replay.body, replayed: true });
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND courier_id=?').get(id, courierId);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         if (o.status !== 'arrived_customer') return err(res, 400, 'WRONG_STAGE', 'You must arrive at the customer first');
@@ -1692,6 +1741,7 @@ export async function handleApi(db, req, res, url) {
         // body is ignored. Delivery proof is the photo (see deliver-photo
         // below); a plain deliver just closes the order.
         markOrderDelivered(db, o, courierRow, me.id, 'Delivered');
+        idemStore(db, me.id, 'courier.deliver', key, id, 200, { ok: true, status: 'delivered' });
         return json(res, 200, { ok: true, status: 'delivered' });
       }
       // 21 Dec 2026 (notes #17/#18): photo delivery — the replacement for
@@ -1704,6 +1754,12 @@ export async function handleApi(db, req, res, url) {
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/deliver-photo$/) && req.method === 'POST') {
         const id = p.split('/')[4];
         const b = await readBody(req);
+        // Stage 1 — idempotency (D-20): before the order lookup, the
+        // WRONG_STAGE guard AND the photo upload, so a retry replays
+        // the original photo URL instead of uploading the photo again.
+        const key = idemKeyOf(req, b);
+        const replay = idemReplay(db, me.id, 'courier.deliver-photo', key);
+        if (replay) return json(res, replay.status, { ...replay.body, replayed: true });
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND courier_id=?').get(id, courierId);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         if (o.status !== 'arrived_customer') return err(res, 400, 'WRONG_STAGE', 'You must arrive at the customer first');
@@ -1717,10 +1773,18 @@ export async function handleApi(db, req, res, url) {
         }
         db.prepare('UPDATE orders SET delivery_photo=? WHERE id=?').run(name, id);
         markOrderDelivered(db, o, courierRow, me.id, 'Delivered — photo proof');
+        idemStore(db, me.id, 'courier.deliver-photo', key, id, 200, { ok: true, status: 'delivered', delivery_photo_url: '/api/files/' + name });
         return json(res, 200, { ok: true, status: 'delivered', delivery_photo_url: '/api/files/' + name });
       }
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/cancel$/) && req.method === 'POST') {
         const id = p.split('/')[4];
+        const b = await readBody(req);
+        // Stage 1 — idempotency (D-20): before the order lookup — after
+        // a successful cancel the order's courier_id is NULL, so the
+        // lookup below would 404 on a retry. The replay check first.
+        const key = idemKeyOf(req, b);
+        const replay = idemReplay(db, me.id, 'courier.cancel', key);
+        if (replay) return json(res, replay.status, { ...replay.body, replayed: true });
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND courier_id=?').get(id, courierId);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         if (!['assigned', 'arrived_shop'].includes(o.status)) return err(res, 400, 'CANNOT_CANCEL', 'This order can no longer be cancelled');
@@ -1735,6 +1799,7 @@ export async function handleApi(db, req, res, url) {
         addEvent(db, id, 'cancelled', `Cancelled by courier ${courierRow.name} — back to searching`);
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Courier cancelled', `Order #${o.number} is searching for a courier again`, id, 'courier_cancelled');
+        idemStore(db, me.id, 'courier.cancel', key, id, 200, { ok: true });
         return json(res, 200, { ok: true });
       }
     }
