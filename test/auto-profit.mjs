@@ -158,8 +158,9 @@ try {
   await req('courier', 'POST', '/api/courier/online', { online: true });
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
   check('courier accepts', r.status === 200, JSON.stringify(r.data));
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — at the shop.
   for (const stage of ['arrived_shop', 'picked_up']) {
-    await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
+    await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: SHOP_GPS.lat, lng: SHOP_GPS.lng });
   }
   await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver-photo`, { dataBase64: pngB64 });
