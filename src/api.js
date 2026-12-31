@@ -1654,7 +1654,10 @@ export async function handleApi(db, req, res, url) {
         return json(res, 200, { ok: true, online: !!b.online });
       }
       if (p === '/api/courier/available-orders' && req.method === 'GET') {
-        const rows = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId);
+        // Stage 1 — offer expiry (D-18): missed offers are hidden from
+        // the courier who missed them, like declines — but recorded in
+        // offer_misses, never in declines (acceptance_rate untouched).
+        const rows = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) AND id NOT IN (SELECT order_id FROM offer_misses WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId, courierId);
         return json(res, 200, { ok: true, items: orderViews(db, rows, viewer), cancels_this_week: cancelsThisWeek(db, courierId) });
       }
       if (p === '/api/courier/orders' && req.method === 'GET') {
@@ -1671,7 +1674,9 @@ export async function handleApi(db, req, res, url) {
       // returns the same pieces in ONE call (same queries, same shapes),
       // so the cycle costs 1 request; the interval moves to 30 s as well.
       if (p === '/api/courier/board' && req.method === 'GET') {
-        const offers = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId);
+        // Stage 1 — offer expiry (D-18): missed offers hidden from the
+        // courier who missed them (see available-orders above).
+        const offers = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE status='searching' AND id NOT IN (SELECT order_id FROM declines WHERE courier_id=?) AND id NOT IN (SELECT order_id FROM offer_misses WHERE courier_id=?) ORDER BY created_at DESC LIMIT 20`).all(courierId, courierId);
         const own = db.prepare(`SELECT ${ORDER_LIST_COLS} FROM orders WHERE courier_id=? ORDER BY created_at DESC LIMIT 20`).all(courierId);
         const notifRows = db.prepare(`SELECT ${NOTIF_COLS} FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 20`).all(me.id);
         const unread = db.prepare('SELECT COUNT(*) AS c FROM notifications WHERE user_id=? AND is_read=0').get(me.id).c;
@@ -1726,6 +1731,22 @@ export async function handleApi(db, req, res, url) {
           const rate = total > 0 ? Math.round(((total - declined) / total) * 100) : 100;
           db.prepare('UPDATE couriers SET declined_count=?, acceptance_rate=? WHERE id=?').run(declined, rate, courierId);
         }
+        return json(res, 200, { ok: true });
+      }
+      // Stage 1 — 40 s offer expiry (D-18, Option A): the client calls
+      // this when its 40 s countdown expires without an answer. The
+      // expiry is recorded as a MISS in its own table — never in the
+      // declines table, which feeds acceptance_rate. INSERT OR IGNORE
+      // dedupes repeats (a double report is the same miss). The order
+      // must still be searching: if another courier already took it,
+      // there is nothing to miss. The order stays searching for every
+      // other courier; it only stops being offered to THIS courier
+      // (see the available-orders / board queries above).
+      if (p.match(/^\/api\/courier\/orders\/[^/]+\/offer-missed$/) && req.method === 'POST') {
+        const id = p.split('/')[4];
+        const o = db.prepare("SELECT * FROM orders WHERE id=? AND status='searching'").get(id);
+        if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found or no longer searching');
+        db.prepare('INSERT OR IGNORE INTO offer_misses (id, order_id, courier_id, at) VALUES (?,?,?,?)').run(randomId('om_'), id, courierId, Date.now());
         return json(res, 200, { ok: true });
       }
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/stage$/) && req.method === 'POST') {
