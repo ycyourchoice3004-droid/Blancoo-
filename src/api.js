@@ -322,6 +322,25 @@ function markOrderDelivered(db, o, courierRow, userId, note) {
   // total at the delivery fee, so the two can never add up to twice the fee.
   const stRow = db.prepare('SELECT id FROM settlements WHERE order_id=?').get(o.id);
   if (stRow) applyAutoKeepFee(db, stRow.id, o.delivery_amount);
+  // Stage 1 — first-week reward (Q1–Q5, decided 31 Dec 2026): once
+  // only, first week, delivered-only in the first 7 days after the
+  // courier account was created, credited IMMEDIATELY at the 10th
+  // delivery (1,500 DA, one rewards row kind='first_week'). The count
+  // uses the same rule as /api/courier/stats (Phase 13 A10): the
+  // 'delivered' order event's date, in [created_at, +7d). This runs
+  // AFTER setOrderStatus above, so the delivery being closed counts
+  // itself — the 10th delivery is the trigger. INSERT OR IGNORE +
+  // the one-first-week partial UNIQUE index make the credit
+  // exactly-once even if a delivery ever runs twice for one order.
+  // NO retroactive backfill: no migration credits couriers who already
+  // passed 10 in week 1 before this deploy.
+  const firstWeek = db.prepare(`SELECT COUNT(*) AS c FROM orders o WHERE o.courier_id=? AND o.status='delivered'
+    AND EXISTS (SELECT 1 FROM order_events e WHERE e.order_id=o.id AND e.status='delivered' AND e.at>=? AND e.at<?)`)
+    .get(o.courier_id, courierRow.created_at, courierRow.created_at + 7 * 86400 * 1000).c;
+  if (firstWeek >= 10) {
+    db.prepare(`INSERT OR IGNORE INTO rewards (id, courier_id, kind, amount, at) VALUES (?,?,?,?,?)`)
+      .run(randomId('r_'), o.courier_id, 'first_week', 1500, now);
+  }
   const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
   if (shopUser) notify(db, shopUser.user_id, 'Order delivered', `Order #${o.number} was delivered — ${o.total_amount} DZD`, o.id, 'order_delivered');
   const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
