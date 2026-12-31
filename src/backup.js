@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import { config, randomId, hashPassword } from './util.js';
 import { backfillSettlements } from './db.js';
 
-export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'offer_misses', 'tickets', 'ticket_messages', 'notifications', 'settlements', 'settlement_ops', 'delivery_prices'];
+export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'push_subscriptions', 'offer_misses', 'tickets', 'ticket_messages', 'notifications', 'settlements', 'settlement_ops', 'delivery_prices'];
 
 // Tables restore clears even though they are NOT snapshotted: they reference
 // users (FK) and hold only ephemeral state (sessions / one-time codes / logs).
