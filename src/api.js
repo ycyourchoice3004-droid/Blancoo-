@@ -291,9 +291,9 @@ async function alertAdmins(db, { title, body, orderId = null, kind = '', emailSu
   if (telegramText) enqueueTelegram(telegramText);
 }
 
-function addEvent(db, orderId, status, note = '', now = Date.now()) {
-  db.prepare('INSERT INTO order_events (id, order_id, status, note, at) VALUES (?,?,?,?,?)')
-    .run(randomId('e_'), orderId, status, note, now);
+function addEvent(db, orderId, status, note = '', now = Date.now(), courierId = null) {
+  db.prepare('INSERT INTO order_events (id, order_id, courier_id, status, note, at) VALUES (?,?,?,?,?,?)')
+    .run(randomId('e_'), orderId, courierId, status, note, now);
 }
 
 // Stage 1 — courier-mutation idempotency (D-20, Option A): port of the
@@ -348,17 +348,22 @@ function isCourierBusy(db, courierId, exceptOrderId) {
 function isBusyIndexError(e) { return /UNIQUE constraint failed: orders\.courier_id/.test(String((e && e.message) || '')); }
 // Cancels this week, computed from the order-event log (source of truth;
 // the cancels_week columns on couriers are dead — no code reads or writes
-// them). Same query the courier cancel handler uses for the 5/week limit.
+// them). The event records the CANCELLING courier (cancel-fix PR 9): the
+// old query joined on the order's CURRENT courier_id, but the
+// courier-cancel handler sets courier_id=NULL, so a courier's own cancel
+// never counted and the 5/week 429 CANCEL_LIMIT could never trigger from
+// the courier endpoint. An admin cancel of an assigned order records that
+// order's courier, so it still counts in that courier's tally, as before.
 // (Phase 3 patch 04 defined this inside the register handler, where the
 // courier stats/available-orders handlers could not see it — ReferenceError
 // at runtime. Hoisted to module scope, 20 Dec 2026.)
 function cancelsThisWeek(db, courierId) {
-  return db.prepare("SELECT COUNT(*) AS c FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE courier_id=?) AND status='cancelled' AND at>=?").get(courierId, Date.now() - 7 * 86400 * 1000).c;
+  return db.prepare("SELECT COUNT(*) AS c FROM order_events WHERE status='cancelled' AND courier_id=? AND at>=?").get(courierId, Date.now() - 7 * 86400 * 1000).c;
 }
 
-function setOrderStatus(db, order, status, note = '', now = Date.now()) {
+function setOrderStatus(db, order, status, note = '', now = Date.now(), courierId = null) {
   db.prepare('UPDATE orders SET status=?, updated_at=? WHERE id=?').run(status, now, order.id);
-  addEvent(db, order.id, status, note, now);
+  addEvent(db, order.id, status, note, now, courierId);
 }
 
 // 21 Dec 2026 (notes #17/#18): the shared delivery moment — used by the
@@ -1984,15 +1989,14 @@ export async function handleApi(db, req, res, url) {
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND courier_id=?').get(id, courierId);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         if (!['assigned', 'arrived_shop'].includes(o.status)) return err(res, 400, 'CANNOT_CANCEL', 'This order can no longer be cancelled');
-        const weekStart = Date.now() - 7 * 86400 * 1000;
-        const cancels = db.prepare("SELECT COUNT(*) AS c FROM order_events WHERE order_id IN (SELECT id FROM orders WHERE courier_id=?) AND status='cancelled' AND at>=?").get(courierId, weekStart).c;
+        const cancels = cancelsThisWeek(db, courierId);
         if (cancels >= 5) return err(res, 429, 'CANCEL_LIMIT', 'You already cancelled 5 times this week');
         // 25 Dec 2026 (auto-dispatch): guarded conditional update — the
         // cancel only lands while the order is still accepted and not yet
         // picked up; a concurrent stage change cannot both succeed.
         const cr = db.prepare("UPDATE orders SET courier_id=NULL, status='searching', updated_at=? WHERE id=? AND courier_id=? AND status IN ('assigned','arrived_shop')").run(Date.now(), id, courierId);
         if (cr.changes === 0) return err(res, 400, 'CANNOT_CANCEL', 'This order can no longer be cancelled');
-        addEvent(db, id, 'cancelled', `Cancelled by courier ${courierRow.name} — back to searching`);
+        addEvent(db, id, 'cancelled', `Cancelled by courier ${courierRow.name} — back to searching`, Date.now(), courierId);
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Courier cancelled', `Order #${o.number} is searching for a courier again`, id, 'courier_cancelled');
         idemStore(db, me.id, 'courier.cancel', key, id, 200, { ok: true });
@@ -2235,7 +2239,11 @@ export async function handleApi(db, req, res, url) {
           return err(res, 400, 'CANNOT_CANCEL', 'This order can no longer be cancelled');
         }
         const reason = cleanStr(b.reason || 'Cancelled by admin', 200);
-        setOrderStatus(db, o, 'cancelled', `Cancelled by admin: ${reason}`);
+        // Cancel-fix PR 9: record the order's courier on the event, so an
+        // admin cancel of an assigned order still counts in that courier's
+        // 5/week tally, exactly as the old order-join query counted it.
+        // An unassigned order records NULL and counts for nobody.
+        setOrderStatus(db, o, 'cancelled', `Cancelled by admin: ${reason}`, Date.now(), o.courier_id || null);
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Order cancelled', `Order #${o.number} was cancelled by the admin: ${reason}`, id);
         if (o.courier_id) {

@@ -198,11 +198,12 @@ try {
   check('cancel with key → 200', r.status === 200 && r.data.ok === true, JSON.stringify(r.data));
   r = await req('courierB', 'POST', `/api/courier/orders/${order2}/cancel`, { idempotency_key: 'idem-test-cancel-1' });
   check('cancel retry same key → 200 replayed:true', r.status === 200 && r.data.replayed === true, JSON.stringify(r.data));
-  // NOTE (pre-existing main bug, found by this run — NOT this PR's scope):
-  // cancels_this_week stays 0 after a self-cancel, because the tally
-  // query joins on the order's CURRENT courier_id and the cancel
-  // handler nulls it. The idempotency assertion is therefore the event
-  // count: exactly one 'cancelled' event, no double cancel.
+  // NOTE (cancel-fix PR 9): cancels_this_week is now 1 after a
+  // self-cancel — the tally counts the cancelling courier's own
+  // 'cancelled' events (the old query joined on the order's CURRENT
+  // courier_id, which the cancel handler nulls, so it stayed 0).
+  // The idempotency assertion here is the event count: exactly one
+  // 'cancelled' event, no double cancel.
   const cancelEvents = dbRows(`SELECT COUNT(*) AS c FROM order_events WHERE order_id=? AND status='cancelled'`, order2);
   check('cancel retried: exactly one cancelled event', cancelEvents[0].c === 1, JSON.stringify(cancelEvents));
   const order2row = await req('admin', 'GET', `/api/admin/orders/${order2}`);
