@@ -31,6 +31,13 @@ const GOOGLE_APPS = {
   courier: 'https://blancoo-courier.pages.dev/',
   admin: 'https://blancoo.xyz/',
 };
+// Stage 1 — CORS (D-19, Option A): the ONLY origins allowed to read API
+// answers cross-origin, WITH credentials. Same three apps as the Google
+// OAuth allowlist above (GOOGLE_APPS), without the trailing slash — the
+// Origin header never carries one. The admin SPA is served same-origin
+// from blancoo.xyz and needs no CORS; the merchant/courier Pages apps
+// are the cross-origin callers. Used by server.js (handleCors).
+export const CORS_ALLOWED_ORIGINS = Object.values(GOOGLE_APPS).map((u) => u.replace(/\/$/, ''));
 function googleRedirect(res, app, params) {
   const base = GOOGLE_APPS[app] || GOOGLE_APPS.admin;
   const u = new URL(base);
