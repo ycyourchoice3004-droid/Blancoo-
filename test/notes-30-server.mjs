@@ -234,6 +234,11 @@ try {
   r = await req('admin', 'POST', `/api/admin/orders/${orderB}/confirm-delivery`, {});
   check('#30 picked_up order → 400 WRONG_STAGE', r.status === 400 && r.data.error === 'WRONG_STAGE', JSON.stringify(r.data));
   check('#30 wrong-stage attempts did not deliver order B', orderRow(orderB).status === 'picked_up');
+  // Stage 1 (D-17, COURIER_BUSY): order B still occupies the courier —
+  // finish it so order C can be assigned to the same courier below.
+  await req('admin', 'POST', `/api/admin/orders/${orderB}/arrived-customer`, {});
+  r = await req('admin', 'POST', `/api/admin/orders/${orderB}/confirm-delivery`, {});
+  check('order B finished (frees the courier for order C)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
 
   // 6. Photo exists: order C at arrived_customer with a delivery photo
   //    recorded (set directly — no API path produces photo + arrived
