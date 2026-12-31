@@ -187,7 +187,10 @@ try {
   // ---- (d) CANCEL AFTER PICKUP: refused ----
   r = await req(winnerRole, 'POST', `/api/courier/orders/${raceId}/cancel`, {});
   check('(d) a courier who does not hold the order cannot cancel it (404)', r.status === 404 && r.data.error === 'NOT_FOUND', JSON.stringify(r.data));
-  r = await req(loserRole, 'POST', `/api/courier/orders/${raceId}/stage`, { stage: 'arrived_shop' });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the loser's
+  // last shared GPS is at the customer, so the shop position is sent
+  // with the stage call.
+  r = await req(loserRole, 'POST', `/api/courier/orders/${raceId}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331 });
   check('(d) stage arrived_shop', r.status === 200, JSON.stringify(r.data));
   r = await req(loserRole, 'POST', `/api/courier/orders/${raceId}/stage`, { stage: 'picked_up' });
   check('(d) stage picked_up', r.status === 200, JSON.stringify(r.data));

@@ -189,7 +189,9 @@ try {
   check('delivery code hidden from courier', avail && !avail.delivery_code);
 
   // 7. courier GPS + go online + accept (guarded) -> customer data visible now
-  await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the courier posts
+  // GPS at the shop here, then at the customer before arrived_customer.
+  await req('courier', 'POST', '/api/courier/gps', { lat: 35.6969, lng: -0.6331 });
   r = await req('courier', 'POST', '/api/courier/online', { online: true });
   check('courier goes online', r.status === 200 && r.data.online === true);
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
@@ -204,6 +206,7 @@ try {
   // 8. stages to delivery — 31 Dec 2026 (Stage 5): the delivery code
   // is verified — a wrong code is refused, the right code delivers.
   for (const [stage, label] of [['arrived_shop', 'arrived shop'], ['picked_up', 'picked up'], ['arrived_customer', 'arrived customer']]) {
+    if (stage === 'arrived_customer') await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
     r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
     check(`stage: ${label}`, r.status === 200, JSON.stringify(r.data));
   }
@@ -219,8 +222,12 @@ try {
   check('second order also carries a 4-digit code', typeof order2Code === 'string' && /^\d{4}$/.test(order2Code), JSON.stringify(o2.data.delivery_code));
   // (auto-dispatch: the second order is searching at creation too)
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
+  // Stage 1 (D-05): back at the shop for arrived_shop, then at the
+  // customer for arrived_customer (see section 8 above).
+  await req('courier', 'POST', '/api/courier/gps', { lat: 35.6969, lng: -0.6331 });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_shop' });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'picked_up' });
+  await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage: 'arrived_customer' });
   r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, {});
   check('deliver with no code refused (CODE_REQUIRED)', r.status === 400 && r.data.error === 'CODE_REQUIRED', JSON.stringify(r.data));

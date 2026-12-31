@@ -301,8 +301,11 @@ try {
   check('C-07 courier accepts', r.status === 200, JSON.stringify(r.data));
   stats = await req('courier', 'GET', '/api/courier/stats');
   check('C-08 accepted_count is 1 after accept', stats.data.accepted_count === 1, JSON.stringify(stats.data));
-  for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
-    r = await req('courier', 'POST', `/api/courier/orders/${order2}/stage`, { stage });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the stage calls
+  // carry the position: at the shop (35.6969, -0.6331) for arrived_shop,
+  // at the customer (35.6892, -0.5843) for arrived_customer.
+  for (const [stage, gps] of [['arrived_shop', { lat: 35.6969, lng: -0.6331 }], ['picked_up', { lat: 35.6969, lng: -0.6331 }], ['arrived_customer', { lat: 35.6892, lng: -0.5843 }]]) {
+    r = await req('courier', 'POST', `/api/courier/orders/${order2}/stage`, { stage, lat: gps.lat, lng: gps.lng });
     check(`C-09 stage ${stage}`, r.status === 200, JSON.stringify(r.data));
   }
   const o2view = await req('shop', 'GET', `/api/orders/${order2}`);
