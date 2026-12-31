@@ -162,11 +162,13 @@ try {
   r = await req('shop', 'POST', '/api/orders', orderBody);
   check('create order with idempotency key', r.status === 200, JSON.stringify(r.data));
   const orderId = r.data.id, orderNum = r.data.number;
-  // 21 Dec 2026 (notes #17/#18): no delivery code — create returns null.
-  check('create order returns delivery_code null (no code at all)', r.data.delivery_code === null, JSON.stringify(r.data));
+  // 31 Dec 2026 (Stage 5 — code, not photo): the create response
+  // carries the real 4-digit delivery code (once).
+  const orderCode = r.data.delivery_code;
+  check('create order returns a 4-digit delivery code', typeof orderCode === 'string' && /^\d{4}$/.test(orderCode), JSON.stringify(r.data.delivery_code));
   check('order priced server-side (1200 food + delivery)', r.data.food_amount === 1200 && r.data.total_amount === 1200 + r.data.delivery_amount, JSON.stringify(r.data));
   const r2 = await req('shop', 'POST', '/api/orders', orderBody);
-  check('double-submit with same key replays original order', r2.status === 200 && r2.data.id === orderId && r2.data.replayed === true, JSON.stringify(r2.data));
+  check('double-submit with same key replays original order', r2.status === 200 && r2.data.id === orderId && r2.data.replayed === true && r2.data.delivery_code === null, JSON.stringify(r2.data));
   const shopOrders = await req('shop', 'GET', '/api/orders?page=1');
   check('double-submit created exactly 1 order', (shopOrders.data.items || []).filter(o => o.id === orderId).length === 1 && (shopOrders.data.items || []).length === 1, JSON.stringify(shopOrders.data.items?.map(o => o.id)));
 
@@ -176,12 +178,15 @@ try {
   await req('courier', 'POST', '/api/courier/online', { online: true });
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
   check('courier accepts', r.status === 200, JSON.stringify(r.data));
-  for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
-    r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the stage calls
+  // carry the position: at the shop for arrived_shop, at the customer
+  // for arrived_customer.
+  for (const [stage, gps] of [['arrived_shop', { lat: 35.6969, lng: -0.6331 }], ['picked_up', { lat: 35.6969, lng: -0.6331 }], ['arrived_customer', { lat: 35.6892, lng: -0.5843 }]]) {
+    r = await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: gps.lat, lng: gps.lng });
     check(`stage ${stage}`, r.status === 200, JSON.stringify(r.data));
   }
-  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, {});
-  check('delivered without a code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: orderCode });
+  check('delivered with the right code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   const food = 1200, delivery = r.data.delivery_amount ?? null;
   const st = await req('admin', 'GET', '/api/admin/settlements');
   const entry = (st.data.items || []).find(s => s.order_number === orderNum);

@@ -196,15 +196,16 @@ try {
     customer_lat: 35.6892, customer_lng: -0.5843, food_amount: 1500,
   };
   r = await req('shop', 'POST', '/api/orders', orderBody);
-  // 21 Dec 2026 (notes #17/#18): NO code at all — the create response
-  // carries delivery_code: null, and the stored hash is of an unguessable
-  // random value (it verifies no code anybody could guess or be given).
-  check('F7 create order returns delivery_code null (no code at all)', r.status === 200 && r.data.delivery_code === null, JSON.stringify(r.data));
+  // 31 Dec 2026 (Stage 5 — code, not photo): the create response
+  // carries the real 4-digit delivery code (once — no view ever
+  // re-displays it, see below).
+  const orderCode = r.data.delivery_code;
+  check('F7 create order returns a 4-digit delivery code', r.status === 200 && typeof orderCode === 'string' && /^\d{4}$/.test(orderCode), JSON.stringify(r.data.delivery_code));
   const orderId = r.data.id;
   const cols = dbAll('PRAGMA table_info(orders)').map(x => x.name);
   check('F7 live DB has no delivery_code_plain column', !cols.includes('delivery_code_plain'));
   const row = dbGet('SELECT delivery_code_hash FROM orders WHERE id=?', orderId);
-  check('F7 stored hash is set but verifies no guessed code', !!row?.delivery_code_hash && !verifyCode('0000', row.delivery_code_hash) && !verifyCode('1234', row.delivery_code_hash));
+  check('F7 stored hash verifies the returned code, no guessed code', !!row?.delivery_code_hash && verifyCode(orderCode, row.delivery_code_hash) && !verifyCode('0000', row.delivery_code_hash) && !verifyCode('1234', row.delivery_code_hash));
   const single = await req('shop', 'GET', `/api/orders/${orderId}`);
   check('F7 shop order detail does NOT re-display the code', single.status === 200 && !('delivery_code' in (single.data.order || {})));
   const board = await req('shop', 'GET', '/api/shop/board');
@@ -217,8 +218,9 @@ try {
   check('F7 idempotency replay returns the same order with no code', replay2.status === 200 && replay2.data.replayed === true
     && replay2.data.id === replay.data.id && replay2.data.delivery_code === null, JSON.stringify(replay2.data));
 
-  // Full delivery with no code, then no lockout: repeated delivers with a
-  // wrong `code` field — the first delivers, the second is WRONG_STAGE.
+  // Full delivery with the code: a wrong code is refused, the right
+  // code delivers; a second order refuses no-code, then delivers with
+  // its own code; a repeat deliver is WRONG_STAGE.
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Closure Livreur', email: 'closure-courier@blancoo.dz', phone: '0550333555', password: 'Closure@2026',
     vehicle: 'motorbike', documents: courierDocs(),
@@ -232,20 +234,28 @@ try {
   await req('courier', 'POST', '/api/courier/gps', { lat: 35.6892, lng: -0.5843 });
   await req('courier', 'POST', '/api/courier/online', { online: true });
   await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
-  for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
-    await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the stage calls
+  // carry the position: at the shop for arrived_shop, at the customer
+  // for arrived_customer.
+  for (const [stage, gps] of [['arrived_shop', { lat: 35.6969, lng: -0.6331 }], ['picked_up', { lat: 35.6969, lng: -0.6331 }], ['arrived_customer', { lat: 35.6892, lng: -0.5843 }]]) {
+    await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: gps.lat, lng: gps.lng });
   }
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: '0000' });
-  check('F7 stray code field ignored, order delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
-  // No lockout any more: a second order delivers with no code at all.
+  check('F7 wrong code refused (WRONG_CODE)', r.status === 400 && r.data.error === 'WRONG_CODE', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${orderId}/deliver`, { code: orderCode });
+  check('F7 right code delivers', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  // A second order refuses no-code, then delivers with its own code.
   const o2 = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234568' });
+  const order2Code = o2.data.delivery_code;
   // (auto-dispatch: the second order is searching at creation too)
   await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/accept`);
-  for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
-    await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage });
+  for (const [stage, gps] of [['arrived_shop', { lat: 35.6969, lng: -0.6331 }], ['picked_up', { lat: 35.6969, lng: -0.6331 }], ['arrived_customer', { lat: 35.6892, lng: -0.5843 }]]) {
+    await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/stage`, { stage, lat: gps.lat, lng: gps.lng });
   }
   r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, {});
-  check('F7 deliver with no code at all', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  check('F7 deliver with no code refused (CODE_REQUIRED)', r.status === 400 && r.data.error === 'CODE_REQUIRED', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: order2Code });
+  check('F7 second order delivers with the right code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('courier', 'POST', `/api/courier/orders/${o2.data.id}/deliver`, { code: '9999' });
   check('F7 second deliver is WRONG_STAGE, not a lockout', r.status === 400 && r.data.error === 'WRONG_STAGE', JSON.stringify(r.data));
 

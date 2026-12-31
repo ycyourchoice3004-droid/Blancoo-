@@ -10,7 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadEnv, config } from './src/util.js';
 import { openDb } from './src/db.js';
-import { handleApi, err } from './src/api.js';
+import { handleApi, err, CORS_ALLOWED_ORIGINS } from './src/api.js';
 import { handleGeoApi } from './src/geo-api.js';
 import { getGeoSchemaVersion, schedulePositionCleanup } from './src/geo.js';
 import { scheduleDailyBackup } from './src/backup.js';
@@ -44,6 +44,31 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(full).pipe(res);
 }
 
+// Stage 1 — CORS (D-19, Option A): Blancoo origins only, WITH
+// credentials. An allowlisted Origin gets Access-Control-Allow-Origin
+// (exact origin, never '*') + Vary: Origin +
+// Access-Control-Allow-Credentials. A preflight (OPTIONS) from an
+// allowlisted origin is answered 204 here with the methods/headers the
+// apps actually send (Content-Type, X-CSRF-Token, Idempotency-Key).
+// Any other origin gets no CORS headers at all and falls through to
+// normal handling (which 401s an unauthenticated preflight) — the
+// browser then blocks the call, as it should.
+function handleCors(req, res) {
+  const origin = req.headers.origin;
+  if (!origin || !CORS_ALLOWED_ORIGINS.includes(origin)) return false;
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-CSRF-Token, Idempotency-Key');
+    res.writeHead(204);
+    res.end();
+    return true;
+  }
+  return false;
+}
+
 const server = http.createServer(async (req, res) => {
   // Security headers on every response (HTTPS itself must come from the host/proxy).
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -63,6 +88,11 @@ const server = http.createServer(async (req, res) => {
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' https://unpkg.com 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   const url = new URL(req.url, 'http://localhost');
+  // Stage 1 — CORS (D-19): answered here, before routing, rate
+  // limiting and auth — a preflight carries no session and must never
+  // be rate-limited or 401'd. handleCors returns true when it already
+  // ended the response (allowlisted preflight).
+  if (url.pathname.startsWith('/api/') && handleCors(req, res)) return;
   try {
     if (url.pathname.startsWith('/api/')) {
       // Observability (26 Dec 2026): every API request is timed and
@@ -106,6 +136,13 @@ server.listen(config.port, () => {
   }
   if (config.mailDriver === 'log') {
     console.warn('[security] WARNING: MAIL_DRIVER=log — 2FA/reset codes are printed to the console and saved under data/outbox/. Use MAIL_DRIVER=resend in production.');
+  }
+  // Stage 1 — server push / VAPID (D-06): without keys the server
+  // stores subscriptions but never sends a push. Generate a pair with
+  // `node scripts/gen-vapid-keys.mjs` and set VAPID_PUBLIC_KEY /
+  // VAPID_PRIVATE_KEY in Railway env.
+  if (!config.vapidPublicKey || !config.vapidPrivateKey) {
+    console.warn('[push] WARNING: VAPID keys not configured — server push is disabled (subscriptions are stored but nothing is sent).');
   }
   const hasAdmin = db.prepare("SELECT COUNT(*) AS c FROM users WHERE role='admin'").get().c;
   if (!hasAdmin) console.log('No admin account yet — create one at /api/setup-admin or run: npm run seed:admin');

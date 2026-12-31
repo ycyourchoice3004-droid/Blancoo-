@@ -207,7 +207,7 @@ try {
   for (let i = 0; i < 21; i++) {
     const o = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234567', food_amount: 1500 + i });
     if (o.status !== 200) throw new Error('order create failed: ' + JSON.stringify(o.data));
-    orderIds.push({ id: o.data.id, number: o.data.number });
+    orderIds.push({ id: o.data.id, number: o.data.number, code: o.data.delivery_code });
   }
   check('21 orders created', orderIds.length === 21);
   r = await req('admin', 'GET', '/api/admin/orders?page=1');
@@ -292,18 +292,28 @@ try {
   check('shop notified when admin assigns', shopNotifs2.data.items.some(n => n.title === 'Courier assigned'), JSON.stringify(shopNotifs2.data.items.map(n => n.title)));
 
   // ---- (e) reassign ----
+  // Stage 1 (D-17, COURIER_BUSY): one active order per courier. The
+  // auto-assign above gave order4 to courier2 (courier1 already holds
+  // order3), so order3 cannot move to courier2 until order4 is done.
+  // Stage order4 to picked_up first (reassign-after-pickup check),
+  // deliver it, then the reassign of order3 can proceed.
+  // reassign forbidden after pickup: stage order4 (auto-assigned) to picked_up
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — at the shop.
+  await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331 });
+  await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/stage`, { stage: 'picked_up' });
+  r = await req('admin', 'POST', `/api/admin/orders/${o4.id}/reassign`, { courierId: c2Row.id });
+  check('reassign after pickup rejected', r.status === 400 && r.data.error === 'WRONG_STATE', JSON.stringify(r.data));
+  // finish order4 so courier2 is free for the reassign below
+  r = await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/stage`, { stage: 'arrived_customer', lat: 35.6892, lng: -0.5843 });
+  check('order4 arrived_customer', r.status === 200, JSON.stringify(r.data));
+  r = await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/deliver`, { code: o4.code });
+  check('order4 delivered (frees courier2)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('admin', 'POST', `/api/admin/orders/${o3.id}/reassign`, { courierId: c2Row.id });
   check('reassign moves order to courier2', r.status === 200 && r.data.courier === 'Courier Two', JSON.stringify(r.data));
   r = await req('admin', 'GET', `/api/admin/orders/${o3.id}`);
   check('detail shows new courier after reassign', r.data.order.courier_name === 'Courier Two');
   r = await req('admin', 'POST', `/api/admin/orders/${o3.id}/reassign`, { courierId: c2Row.id });
   check('reassign to the same courier rejected', r.status === 400, JSON.stringify(r.data));
-  // reassign forbidden after pickup: stage order4 (auto-assigned) to picked_up
-  await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/stage`, { stage: 'arrived_shop' });
-  await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/stage`, { stage: 'picked_up' });
-  r = await req('admin', 'POST', `/api/admin/orders/${o4.id}/reassign`, { courierId: c2Row.id });
-  check('reassign after pickup rejected', r.status === 400 && r.data.error === 'WRONG_STATE', JSON.stringify(r.data));
-
   // ---- (f) admin cancel ----
   // (auto-dispatch: order5 is already 'searching' — assign needs no approval)
   r = await req('admin', 'POST', `/api/admin/orders/${o5.id}/assign`, { courierId: c1Row.id });
@@ -317,15 +327,16 @@ try {
   r = await req('admin', 'POST', `/api/admin/orders/${o5.id}/cancel`, { reason: 'again' });
   check('cancel of a cancelled order rejected', r.status === 400 && r.data.error === 'CANNOT_CANCEL', JSON.stringify(r.data));
   // deliver order3 fully, then admin cancel must fail
-  await req('courier2', 'POST', `/api/courier/orders/${o3.id}/stage`, { stage: 'arrived_shop' });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — at the shop.
+  await req('courier2', 'POST', `/api/courier/orders/${o3.id}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331 });
   await req('courier2', 'POST', `/api/courier/orders/${o3.id}/stage`, { stage: 'picked_up' });
   // 21 Dec 2026 (note #16): arrived_customer is GPS-gated — courier2's
   // last shared GPS (35.70, -0.60) is ~1.9 km from this customer, so the
   // body position (at the customer) is sent with the stage call.
   r = await req('courier2', 'POST', `/api/courier/orders/${o3.id}/stage`, { stage: 'arrived_customer', lat: 35.6892, lng: -0.5843 });
   check('arrived_customer with body GPS at the customer', r.status === 200, JSON.stringify(r.data));
-  r = await req('courier2', 'POST', `/api/courier/orders/${o3.id}/deliver`, {});
-  check('courier2 delivers order3 (no code)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier2', 'POST', `/api/courier/orders/${o3.id}/deliver`, { code: o3.code });
+  check('courier2 delivers order3 (with the right code)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('admin', 'GET', `/api/admin/orders/${o3.id}`);
   check('delivered_at set after delivery', r.data.order.delivered_at != null && r.data.order.status === 'delivered');
   r = await req('admin', 'POST', `/api/admin/orders/${o3.id}/cancel`, { reason: 'too late' });

@@ -157,8 +157,11 @@ try {
   await req('courier', 'POST', '/api/courier/online', { online: true });
   r = await req('courier', 'POST', `/api/courier/orders/${orderId}/accept`);
   check('courier accepts order', r.status === 200, JSON.stringify(r.data));
-  for (const stage of ['arrived_shop', 'picked_up', 'arrived_customer']) {
-    await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: CUSTOMER.lat, lng: CUSTOMER.lng });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the stage calls
+  // carry the position: at the shop for arrived_shop, at the customer
+  // for arrived_customer (not the customer for every stage as before).
+  for (const [stage, gps] of [['arrived_shop', SHOP_GPS], ['picked_up', SHOP_GPS], ['arrived_customer', CUSTOMER]]) {
+    await req('courier', 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: gps.lat, lng: gps.lng });
   }
 
   // 3. #5 — shop_address no longer embeds the trade name (list uses orderView)

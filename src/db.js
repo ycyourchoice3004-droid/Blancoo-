@@ -150,6 +150,61 @@ CREATE TABLE IF NOT EXISTS declines (
 );
 CREATE INDEX IF NOT EXISTS idx_declines_courier ON declines(courier_id, order_id);
 
+-- Stage 1 — courier-mutation idempotency (D-20, Option A): port of the
+-- settlement pattern (settlement_ops.idempotency_key). The client may
+-- send a key (body "idempotency_key" or the "Idempotency-Key" header)
+-- with a courier mutation (accept / stage / deliver / deliver-photo /
+-- cancel); the key + endpoint + user + stored response let a retry
+-- replay the original success instead of an error. UNIQUE on
+-- (user_id, endpoint, key): two couriers may use the same key, and the
+-- same courier may reuse a key on a different endpoint — neither
+-- collides. Keys are ephemeral (7-day TTL, pruned on store) and are NOT
+-- backed up: a restore clears them (see RESTORE_CLEAR_TABLES in
+-- src/backup.js), so a pre-restore response is never replayed.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  endpoint TEXT NOT NULL,
+  key TEXT NOT NULL,
+  order_id TEXT REFERENCES orders(id),
+  response_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE(user_id, endpoint, key)
+);
+CREATE INDEX IF NOT EXISTS idx_idem_user ON idempotency_keys(user_id, created_at DESC);
+-- Stage 1 — 40 s offer expiry (D-18, Option A): the client's 40 s
+-- countdown expiring is a MISS, not a decline — it must NEVER be
+-- recorded in the declines table (that would corrupt acceptance_rate).
+-- One row per (order, courier); INSERT OR IGNORE dedupes repeats.
+-- A missed order stops being offered to THAT courier (see the
+-- available-orders / board queries) but stays searching for every
+-- other courier and can still be accepted by anyone who has not
+-- missed it. Durable offer state: backed up (SNAPSHOT_TABLES).
+CREATE TABLE IF NOT EXISTS offer_misses (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL REFERENCES orders(id),
+  courier_id TEXT NOT NULL REFERENCES couriers(id),
+  at INTEGER NOT NULL,
+  UNIQUE(order_id, courier_id)
+);
+CREATE INDEX IF NOT EXISTS idx_misses_courier ON offer_misses(courier_id, order_id);
+-- Stage 1 — server push / VAPID (D-06): Web Push subscriptions, one
+-- row per (user, browser endpoint). endpoint is UNIQUE: re-subscribing
+-- the same browser replaces its keys (INSERT ... ON CONFLICT in the
+-- subscribe endpoint). p256dh/auth are the browser's encryption keys
+-- for this subscription — stored so a payload can be encrypted later;
+-- today's sends are tickles (no payload), so they are not used yet.
+-- Durable: backed up (SNAPSHOT_TABLES) — a restore keeps the
+-- subscriptions, so couriers keep receiving pushes.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
 CREATE TABLE IF NOT EXISTS tickets (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
@@ -534,11 +589,18 @@ export function openDb(dbPath) {
   // must still boot — the application-level checks in src/api.js enforce
   // the rules for new rows, and the warning names the index that could
   // not be created so the duplicates can be cleaned up by hand. Fresh
-  // DBs always get all three indexes from this block.
+  // DBs always get all five indexes from this block. (Stage 1, D-17:
+  // the fourth index is the backstop for one active order per courier —
+  // a live DB with a courier already holding two active orders boots
+  // fine and warns; the 409 guard in src/api.js enforces the rule for
+  // new assignments. Stage 1, Q1–Q5: the fifth index is one first-week
+  // reward per courier.)
   for (const [label, sql] of [
     ['idempotency', 'CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_idempotency ON orders(shop_id, idempotency_key) WHERE idempotency_key IS NOT NULL'],
     ['referral-code', "CREATE UNIQUE INDEX IF NOT EXISTS idx_couriers_referral_code ON couriers(referral_code) WHERE referral_code <> ''"],
     ['one-referral', "CREATE UNIQUE INDEX IF NOT EXISTS idx_rewards_one_referral ON rewards(courier_id) WHERE kind='referral'"],
+    ['one-active-order', "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_one_active_per_courier ON orders(courier_id) WHERE status IN ('assigned','arrived_shop','picked_up','arrived_customer')"],
+    ['one-first-week', "CREATE UNIQUE INDEX IF NOT EXISTS idx_rewards_one_first_week ON rewards(courier_id) WHERE kind='first_week'"],
   ]) {
     try { db.exec(sql); } catch (e) { console.warn(`[db] Phase 13 unique index not created (${label}):`, e.message); }
   }
