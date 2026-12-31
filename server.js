@@ -107,6 +107,13 @@ server.listen(config.port, () => {
   if (config.mailDriver === 'log') {
     console.warn('[security] WARNING: MAIL_DRIVER=log — 2FA/reset codes are printed to the console and saved under data/outbox/. Use MAIL_DRIVER=resend in production.');
   }
+  // Stage 1 — server push / VAPID (D-06): without keys the server
+  // stores subscriptions but never sends a push. Generate a pair with
+  // `node scripts/gen-vapid-keys.mjs` and set VAPID_PUBLIC_KEY /
+  // VAPID_PRIVATE_KEY in Railway env.
+  if (!config.vapidPublicKey || !config.vapidPrivateKey) {
+    console.warn('[push] WARNING: VAPID keys not configured — server push is disabled (subscriptions are stored but nothing is sent).');
+  }
   const hasAdmin = db.prepare("SELECT COUNT(*) AS c FROM users WHERE role='admin'").get().c;
   if (!hasAdmin) console.log('No admin account yet — create one at /api/setup-admin or run: npm run seed:admin');
   scheduleDailyBackup(db);
