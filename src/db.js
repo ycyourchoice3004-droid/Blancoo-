@@ -149,6 +149,29 @@ CREATE TABLE IF NOT EXISTS declines (
 );
 CREATE INDEX IF NOT EXISTS idx_declines_courier ON declines(courier_id, order_id);
 
+-- Stage 1 — courier-mutation idempotency (D-20, Option A): port of the
+-- settlement pattern (settlement_ops.idempotency_key). The client may
+-- send a key (body "idempotency_key" or the "Idempotency-Key" header)
+-- with a courier mutation (accept / stage / deliver / deliver-photo /
+-- cancel); the key + endpoint + user + stored response let a retry
+-- replay the original success instead of an error. UNIQUE on
+-- (user_id, endpoint, key): two couriers may use the same key, and the
+-- same courier may reuse a key on a different endpoint — neither
+-- collides. Keys are ephemeral (7-day TTL, pruned on store) and are NOT
+-- backed up: a restore clears them (see RESTORE_CLEAR_TABLES in
+-- src/backup.js), so a pre-restore response is never replayed.
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  endpoint TEXT NOT NULL,
+  key TEXT NOT NULL,
+  order_id TEXT REFERENCES orders(id),
+  response_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE(user_id, endpoint, key)
+);
+CREATE INDEX IF NOT EXISTS idx_idem_user ON idempotency_keys(user_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS tickets (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
