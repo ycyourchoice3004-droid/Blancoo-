@@ -128,7 +128,7 @@ async function approveOrder(id) {
   if (d.data?.order?.status !== 'searching') throw new Error('order not searching after create: ' + JSON.stringify(d.data));
   return d;
 }
-async function deliverFlow(orderId, courierRole = 'courier') {
+async function deliverFlow(orderId, courierRole = 'courier', code = null) {
   await req(courierRole, 'POST', `/api/courier/orders/${orderId}/accept`);
   // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the stage calls
   // carry the position: at the shop for arrived_shop, at the customer
@@ -136,8 +136,8 @@ async function deliverFlow(orderId, courierRole = 'courier') {
   for (const [stage, gps] of [['arrived_shop', { lat: 35.6969, lng: -0.6331 }], ['picked_up', { lat: 35.6969, lng: -0.6331 }], ['arrived_customer', { lat: 35.6892, lng: -0.5843 }]]) {
     await req(courierRole, 'POST', `/api/courier/orders/${orderId}/stage`, { stage, lat: gps.lat, lng: gps.lng });
   }
-  // 21 Dec 2026 (notes #17/#18): no delivery code — plain deliver.
-  return req(courierRole, 'POST', `/api/courier/orders/${orderId}/deliver`, {});
+  // 31 Dec 2026 (Stage 5): the real per-order code verifies the delivery.
+  return req(courierRole, 'POST', `/api/courier/orders/${orderId}/deliver`, { code });
 }
 
 await import('../server.js');
@@ -299,7 +299,7 @@ try {
     check('F6 merchant cancels searching order', r.status === 200, JSON.stringify(r.data));
     const o3 = await makeOrder('shop', { customer_phone: '0661000013' });
     await approveOrder(o3.data.id);
-    await deliverFlow(o3.data.id);
+    await deliverFlow(o3.data.id, 'courier', o3.data.delivery_code);
     r = await req('shop', 'POST', `/api/orders/${o3.data.id}/cancel`, {});
     check('F6 merchant cannot cancel delivered order -> 400', r.status === 400 && r.data.error === 'CANNOT_CANCEL', JSON.stringify(r.data));
     const o4 = await makeOrder('shop', { customer_phone: '0661000014' });
@@ -480,7 +480,7 @@ try {
     await req('courier3', 'POST', '/api/courier/online', { online: true });
     const oW = await makeOrder('shop', { customer_phone: '0661000042' });
     await approveOrder(oW.data.id);
-    const delivered = await deliverFlow(oW.data.id, 'courier3');
+    const delivered = await deliverFlow(oW.data.id, 'courier3', oW.data.delivery_code);
     check('A10 setup: order delivered', delivered.status === 200, JSON.stringify(delivered.data));
     const courierRow = dbGet('SELECT id, created_at FROM couriers WHERE user_id=(SELECT id FROM users WHERE email=?)', 'courier-c@blancoo.dz');
     dbRun('UPDATE orders SET created_at=? WHERE id=?', courierRow.created_at + 3600 * 1000, oW.data.id);
@@ -517,14 +517,13 @@ try {
   // ---------- A12-A15 remaining verifications ----------
   {
     const o = await makeOrder('shop', { customer_phone: '0661000051' });
-    // CLOSURE 1 — F7 (20 Dec 2026), superseded 21 Dec 2026 (notes
-    // #17/#18): A12's gap is CLOSED and the code itself is gone — the
-    // plain column is gone, the hash is set but verifies no code anybody
-    // could guess or be given, and no order view returns a code.
+    // 31 Dec 2026 (Stage 5 — code, not photo): the plain column is
+    // gone, the hash verifies the real 4-digit code returned at
+    // creation (and no guessed code), and no order view returns a code.
     const orderCols = dbAll('PRAGMA table_info(orders)').map(x => x.name);
     verify('A12 delivery_code_plain column is gone (F7 fixed)', !orderCols.includes('delivery_code_plain'), `columns=${orderCols.join(',')}`);
     const row = dbGet('SELECT delivery_code_hash FROM orders WHERE id=?', o.data.id);
-    verify('A12 delivery code hash is set but verifies no known code (no code at all)', !!row?.delivery_code_hash && !verifyCode('0000', row.delivery_code_hash), `hash set=${!!row?.delivery_code_hash}`);
+    verify('A12 delivery code hash verifies the returned code, no guessed code', !!row?.delivery_code_hash && verifyCode(o.data.delivery_code, row.delivery_code_hash) && !verifyCode('0000', row.delivery_code_hash), `hash set=${!!row?.delivery_code_hash}`);
     const tables = dbAll("SELECT name FROM sqlite_master WHERE type='table'").map(x => x.name);
     // FINAL EXECUTION (20 Dec 2026): A13's gap is CLOSED — the settlement
     // ledger now exists (settlements + settlement_ops). The old check

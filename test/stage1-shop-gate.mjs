@@ -161,9 +161,13 @@ try {
   await req('courierA', 'POST', '/api/courier/gps', { lat: SHOP.lat, lng: SHOP.lng });
   r = await req('courierA', 'POST', '/api/courier/online', { online: true });
   check('A goes online (GPS at shop)', r.status === 200 && r.data.online === true);
+  // Stage 5 (delivery code): the create response carries the 4-digit
+  // code ONCE — keep it per order; /deliver requires it.
+  const orderCodes = new Map();
   async function newOrder(phone, extra = {}) {
     const rr = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: phone, ...extra });
     check(`order created (${phone})`, rr.status === 200 && rr.data.status === 'searching', JSON.stringify(rr.data));
+    orderCodes.set(rr.data.id, rr.data.delivery_code);
     return rr.data.id;
   }
 
@@ -174,7 +178,7 @@ try {
     check(`finish ${orderId}: picked_up → 200`, rr.status === 200, JSON.stringify(rr.data));
     rr = await req(role, 'POST', `/api/courier/orders/${orderId}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
     check(`finish ${orderId}: arrived_customer → 200`, rr.status === 200, JSON.stringify(rr.data));
-    rr = await req(role, 'POST', `/api/courier/orders/${orderId}/deliver`, {});
+    rr = await req(role, 'POST', `/api/courier/orders/${orderId}/deliver`, { code: orderCodes.get(orderId) });
     check(`finish ${orderId}: deliver → 200 (courier free)`, rr.status === 200 && rr.data.status === 'delivered', JSON.stringify(rr.data));
   }
 
@@ -217,7 +221,7 @@ try {
   r = await req('courierA', 'POST', `/api/courier/orders/${o3}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   check('arrived_customer at the customer → 200', r.status === 200, JSON.stringify(r.data));
   // o3 is already at arrived_customer — deliver it so A is free again.
-  r = await req('courierA', 'POST', `/api/courier/orders/${o3}/deliver`, {});
+  r = await req('courierA', 'POST', `/api/courier/orders/${o3}/deliver`, { code: orderCodes.get(o3) });
   check('A delivers order 3 → 200 (A free again)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
 
   // ---- 8. gate measures from the pickup snapshot, not the shop's GPS ----

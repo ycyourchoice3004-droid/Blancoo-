@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
-import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES, ORAN_COMMUNE_DAIRA, esc } from './util.js';
+import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, makeDeliveryCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES, ORAN_COMMUNE_DAIRA, esc } from './util.js';
 import { audit, nextOrderNumber, applyAutoKeepFee, getDeliveryPrices, setDeliveryPrices } from './db.js';
 import { recordSecurityEvent, sourceBlocked, captchaRequired, registerAllowed, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
@@ -366,8 +366,11 @@ function setOrderStatus(db, order, status, note = '', now = Date.now()) {
 // for delivered_at / updated_at / the event (Phase 13 C-11), the
 // settlement row (INSERT OR IGNORE: the openDb backfill covers the same
 // row if this ever runs twice), the shop + admin notifications, and the
-// audit entry. There is NO code check any more: delivery proof is the
-// photo (deliver-photo) or nothing at all (plain deliver).
+// audit entry. 31 Dec 2026 (Stage 5): the code check itself lives in the
+// /deliver handler, which verifies the code BEFORE calling this function
+// — this function only closes the order and resets the code counters
+// (code_attempts / code_locked_until) on success. deliver-photo keeps
+// its own photo proof and never touches a code.
 function markOrderDelivered(db, o, courierRow, userId, note) {
   const now = Date.now();
   db.prepare('UPDATE orders SET code_attempts=0, code_locked_until=0, delivered_at=?, updated_at=? WHERE id=?').run(now, now, o.id);
@@ -483,17 +486,17 @@ function buildOrderView(o, viewer, shop, courierRow, deliveredAt, rejectReason) 
     view.customer_phone = o.customer_phone; view.customer_address = o.customer_address;
     view.customer_commune = o.customer_commune; view.customer_lat = o.customer_lat; view.customer_lng = o.customer_lng;
   }
-  // CLOSURE 1 — F7 (20 Dec 2026), superseded 21 Dec 2026 (notes #17/#18):
-  // the delivery code was removed ENTIRELY — no code is generated, sent,
-  // stored as a usable value, or verified anywhere. The shop gets no code
-  // in the create-order response (delivery_code: null); the
-  // delivery_code_hash column is kept (NOT NULL) but holds the hash of an
-  // unguessable random value nobody knows, and it is never verified.
-  // Delivery proof is the photo: the courier photographs the order at the
-  // customer's door (POST /api/courier/orders/:id/deliver-photo), which
-  // marks the order delivered and stores the filename in
-  // orders.delivery_photo (exposed above as delivery_photo_url). No order
-  // view carries a code any more — not for the shop, not for the admin.
+  // CLOSURE 1 — F7 (20 Dec 2026), superseded 21 Dec 2026 (notes #17/#18),
+  // then REINSTATED 31 Dec 2026 (Stage 5 — user decision "5 كود و ليس
+  // صورة", code not photo): the delivery code is generated at order
+  // creation, returned ONCE in the create-order response so the shop can
+  // give it to the customer, stored only as delivery_code_hash, and
+  // verified by /deliver (5 wrong attempts lock it for 15 minutes).
+  // What has NOT changed: no order view carries a code — not for the
+  // shop, not for the admin, and never for the courier (the courier
+  // types the code the customer gives him; he must never read it from
+  // the app). deliver-photo keeps its photo proof as a separate
+  // endpoint; its filename stays exposed above as delivery_photo_url.
   return view;
 }
 
@@ -1520,6 +1523,14 @@ export async function handleApi(db, req, res, url) {
           pickupLat = b.pickup_lat; pickupLng = b.pickup_lng;
         }
         const id = randomId('o_');
+        // 31 Dec 2026 (Stage 5 — user decision "5 كود و ليس صورة", code
+        // not photo): the delivery code is BACK. One 4-digit code per
+        // order, generated once here (before the insert loop, so a
+        // number-collision retry keeps the same code for the same order
+        // id), stored ONLY as a hash (delivery_code_hash) — the plain
+        // code is returned once, in the create response below, and never
+        // stored or shown again.
+        const deliveryCode = makeDeliveryCode();
         // PHASE 13 F3 — idempotency key (double-submit protection). The
         // client may send a key (body `idempotency_key` or the
         // `Idempotency-Key` header); the key is stored on the order and
@@ -1533,12 +1544,14 @@ export async function handleApi(db, req, res, url) {
         // CLOSURE 1 — F7: a replayed order cannot return its code — the
         // code was given once, in the original create response, and is
         // never stored in plain text. The client already holds it from
-        // the first response. 21 Dec 2026 (notes #17/#18): there IS no
-        // code any more — every create returns delivery_code: null.
-        const orderReply = (o) => ({
+        // the first response. 31 Dec 2026 (Stage 5 — user decision "5
+        // كود و ليس صورة", code not photo): the code is BACK — a fresh
+        // create returns the real 4-digit delivery code so the shop can
+        // give it to the customer; a replay returns delivery_code: null.
+        const orderReply = (o, code) => ({
           ok: true, id: o.id, number: '#' + o.number, distance_km: o.distance_km,
           food_amount: o.food_amount, delivery_amount: o.delivery_amount,
-          total_amount: o.total_amount, delivery_code: null,
+          total_amount: o.total_amount, delivery_code: code || null,
           pickup_lat: o.pickup_lat ?? null, pickup_lng: o.pickup_lng ?? null,
           status: o.status, message: 'Order sent. Searching for an online courier.',
         });
@@ -1575,11 +1588,11 @@ export async function handleApi(db, req, res, url) {
             }
             number = nextOrderNumber(db);
             db.prepare(`INSERT INTO orders (id, number, shop_id, customer_name, customer_surname, customer_phone, customer_address, customer_commune, customer_lat, customer_lng, pickup_lat, pickup_lng, distance_km, food_amount, delivery_amount, total_amount, items, notes, prep_minutes, status, delivery_code_hash, idempotency_key, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-              // 21 Dec 2026 (notes #17/#18): delivery_code_hash is kept
-              // (NOT NULL) but holds the hash of an unguessable random
-              // value nobody knows — the column is never verified, never
-              // displayed, and no code exists to match it.
-              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, pickupLat, pickupLng, Math.round(distance * 10) / 10, food, delivery, food + delivery, itemsJson, cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, 'searching', hashCode(randomId('unused_')), idemKey, Date.now(), Date.now());
+              // 31 Dec 2026 (Stage 5): delivery_code_hash holds the hash
+              // of the order's real 4-digit delivery code (generated
+              // above) — verified by /deliver. The plain code is never
+              // stored.
+              .run(id, number, shopRow.id, cleanStr(b.customer_name, 100), cleanStr(b.customer_surname || '', 100), cleanStr(b.customer_phone, 30), cleanStr(b.customer_address, 300), b.customer_commune, b.customer_lat, b.customer_lng, pickupLat, pickupLng, Math.round(distance * 10) / 10, food, delivery, food + delivery, itemsJson, cleanStr(b.notes || '', 500), Number(b.prep_minutes) || 0, 'searching', hashCode(deliveryCode), idemKey, Date.now(), Date.now());
             // 25 Dec 2026 (auto-dispatch, point 4): a new order is born
             // 'searching' — straight into the broadcast pool, no admin
             // review gate. The broadcast fan-out happens after COMMIT below.
@@ -1623,7 +1636,7 @@ export async function handleApi(db, req, res, url) {
         if (shopUser) notify(db, shopUser.user_id, 'Order searching for a courier', `Order #${number} — searching for an online courier`, id, 'order_searching');
         const admins = db.prepare("SELECT id FROM users WHERE role='admin' AND status='active'").all();
         for (const a of admins) notify(db, a.id, 'New order — searching for a courier', `Order #${number} from ${shopRow.trade_name} — ${food + delivery} DZD`, id, 'order_new');
-        return json(res, 200, { ok: true, id, number: '#' + number, distance_km: Math.round(distance * 10) / 10, food_amount: food, delivery_amount: delivery, total_amount: food + delivery, delivery_code: null, pickup_lat: pickupLat, pickup_lng: pickupLng, status: 'searching', message: 'Order sent. Searching for an online courier.' });
+        return json(res, 200, { ok: true, id, number: '#' + number, distance_km: Math.round(distance * 10) / 10, food_amount: food, delivery_amount: delivery, total_amount: food + delivery, delivery_code: deliveryCode, pickup_lat: pickupLat, pickup_lng: pickupLng, status: 'searching', message: 'Order sent. Searching for an online courier.' });
       }
       if (p.match(/^\/api\/orders\/[^/]+$/) && req.method === 'GET') {
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND shop_id=?').get(p.split('/')[3], shopRow.id);
@@ -1896,10 +1909,33 @@ export async function handleApi(db, req, res, url) {
         const o = db.prepare('SELECT * FROM orders WHERE id=? AND courier_id=?').get(id, courierId);
         if (!o) return err(res, 404, 'NOT_FOUND', 'Order not found');
         if (o.status !== 'arrived_customer') return err(res, 400, 'WRONG_STAGE', 'You must arrive at the customer first');
-        // 21 Dec 2026 (notes #17/#18): NO code at all — the delivery-code
-        // check and lockout are gone entirely. Any `code` field in the
-        // body is ignored. Delivery proof is the photo (see deliver-photo
-        // below); a plain deliver just closes the order.
+        // 31 Dec 2026 (Stage 5 — user decision "5 كود و ليس صورة", code
+        // not photo): the delivery code is BACK. /deliver verifies the
+        // 4-digit code the customer gives the courier against
+        // orders.delivery_code_hash (hashCode/verifyCode — the same
+        // system as the pre-21-Dec codes and the OTP codes). No code at
+        // all -> 400 CODE_REQUIRED. Wrong code -> 400 WRONG_CODE with
+        // attempts_left; 5 wrong attempts lock the code for 15 minutes
+        // -> 429 CODE_LOCKED (locked_until included so the app can say
+        // when to retry). A locked code counts no further attempts, and
+        // even the right code is refused while locked. On success the
+        // counters reset in markOrderDelivered below. (Idempotency
+        // replay for this endpoint comes from PR 2, D-20 — this branch
+        // does not add it.)
+        const now = Date.now();
+        if (o.code_locked_until && o.code_locked_until > now) return json(res, 429, { ok: false, error: 'CODE_LOCKED', message: 'Too many wrong codes. Try again later.', locked_until: o.code_locked_until });
+        const code = cleanStr(String(b.code ?? ''), 10);
+        if (!code) return err(res, 400, 'CODE_REQUIRED', 'Delivery code required');
+        if (!verifyCode(code, o.delivery_code_hash)) {
+          const attempts = (o.code_attempts || 0) + 1;
+          if (attempts >= 5) {
+            const lockedUntil = now + 15 * 60 * 1000;
+            db.prepare('UPDATE orders SET code_attempts=?, code_locked_until=?, updated_at=? WHERE id=?').run(attempts, lockedUntil, now, id);
+            return json(res, 429, { ok: false, error: 'CODE_LOCKED', message: 'Too many wrong codes. Try again later.', locked_until: lockedUntil });
+          }
+          db.prepare('UPDATE orders SET code_attempts=?, updated_at=? WHERE id=?').run(attempts, now, id);
+          return json(res, 400, { ok: false, error: 'WRONG_CODE', message: 'Wrong delivery code', attempts_left: 5 - attempts });
+        }
         markOrderDelivered(db, o, courierRow, me.id, 'Delivered');
         idemStore(db, me.id, 'courier.deliver', key, id, 200, { ok: true, status: 'delivered' });
         return json(res, 200, { ok: true, status: 'delivered' });
@@ -2352,7 +2388,9 @@ export async function handleApi(db, req, res, url) {
       // delivery because no photo was taken. courierRow.name is read
       // unconditionally inside markOrderDelivered (admin notification),
       // so a missing courier row falls back to { name: 'admin' } — never
-      // null. Normal delivery stays photo-proof-only by the courier.
+      // null. Normal delivery stays code-proof-only by the courier
+      // (Stage 5, 31 Dec 2026 — code, not photo); this endpoint is the
+      // emergency exception only.
       if (p.match(/^\/api\/admin\/orders\/[^/]+\/confirm-delivery$/) && req.method === 'POST') {
         const id = p.split('/')[4];
         const o = db.prepare('SELECT * FROM orders WHERE id=?').get(id);

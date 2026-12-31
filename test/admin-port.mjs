@@ -207,7 +207,7 @@ try {
   for (let i = 0; i < 21; i++) {
     const o = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: '0661234567', food_amount: 1500 + i });
     if (o.status !== 200) throw new Error('order create failed: ' + JSON.stringify(o.data));
-    orderIds.push({ id: o.data.id, number: o.data.number });
+    orderIds.push({ id: o.data.id, number: o.data.number, code: o.data.delivery_code });
   }
   check('21 orders created', orderIds.length === 21);
   r = await req('admin', 'GET', '/api/admin/orders?page=1');
@@ -306,7 +306,7 @@ try {
   // finish order4 so courier2 is free for the reassign below
   r = await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/stage`, { stage: 'arrived_customer', lat: 35.6892, lng: -0.5843 });
   check('order4 arrived_customer', r.status === 200, JSON.stringify(r.data));
-  r = await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/deliver`, {});
+  r = await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/deliver`, { code: o4.code });
   check('order4 delivered (frees courier2)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('admin', 'POST', `/api/admin/orders/${o3.id}/reassign`, { courierId: c2Row.id });
   check('reassign moves order to courier2', r.status === 200 && r.data.courier === 'Courier Two', JSON.stringify(r.data));
@@ -335,8 +335,8 @@ try {
   // body position (at the customer) is sent with the stage call.
   r = await req('courier2', 'POST', `/api/courier/orders/${o3.id}/stage`, { stage: 'arrived_customer', lat: 35.6892, lng: -0.5843 });
   check('arrived_customer with body GPS at the customer', r.status === 200, JSON.stringify(r.data));
-  r = await req('courier2', 'POST', `/api/courier/orders/${o3.id}/deliver`, {});
-  check('courier2 delivers order3 (no code)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier2', 'POST', `/api/courier/orders/${o3.id}/deliver`, { code: o3.code });
+  check('courier2 delivers order3 (with the right code)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('admin', 'GET', `/api/admin/orders/${o3.id}`);
   check('delivered_at set after delivery', r.data.order.delivered_at != null && r.data.order.status === 'delivered');
   r = await req('admin', 'POST', `/api/admin/orders/${o3.id}/cancel`, { reason: 'too late' });

@@ -289,10 +289,10 @@ try {
   // would happen, and C-05 (offered_count === 1) would fail. The
   // protection itself stays untouched.
   r = await req('shop', 'POST', '/api/orders', { ...orderBody, food_amount: 2000, items: ['pizza'] });
-  const order2 = r.data.id;
-  // CLOSURE 1 — F7, superseded 21 Dec 2026 (notes #17/#18): there is NO
-  // delivery code any more — the create response carries null.
-  check('C-04 second order created, no delivery code', r.status === 200 && r.data.delivery_code === null, JSON.stringify(r.data));
+  const order2 = r.data.id, order2Code = r.data.delivery_code;
+  // 31 Dec 2026 (Stage 5 — code, not photo): the create response
+  // carries the real 4-digit delivery code (once).
+  check('C-04 second order created, carries a 4-digit delivery code', r.status === 200 && typeof r.data.delivery_code === 'string' && /^\d{4}$/.test(r.data.delivery_code), JSON.stringify(r.data.delivery_code));
   let stats = await req('courier', 'GET', '/api/courier/stats');
   check('C-05 stats expose offered/accepted/cancels', stats.data.offered_count === 1 && stats.data.accepted_count === 0 && stats.data.cancels_this_week === 0, JSON.stringify(stats.data));
   r = await req('courier', 'GET', '/api/courier/available-orders');
@@ -310,8 +310,8 @@ try {
   }
   const o2view = await req('shop', 'GET', `/api/orders/${order2}`);
   check('C-09b order detail does NOT re-display the delivery code (F7)', o2view.status === 200 && !('delivery_code' in (o2view.data.order || {})), JSON.stringify(Object.keys(o2view.data.order || {})));
-  r = await req('courier', 'POST', `/api/courier/orders/${order2}/deliver`, {});
-  check('C-10 delivered with no code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
+  r = await req('courier', 'POST', `/api/courier/orders/${order2}/deliver`, { code: order2Code });
+  check('C-10 delivered with the right code', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   // migration 002 delivered_at is set by the deliver handler
   {
     const db = openTestDb(true);
