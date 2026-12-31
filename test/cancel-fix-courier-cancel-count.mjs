@@ -209,7 +209,10 @@ try {
   const o2 = await newOrder('0661234702');
   r = await req('courierA', 'POST', `/api/courier/orders/${o2}/accept`, {});
   check('A accepts order 2 → 200', r.status === 200, JSON.stringify(r.data));
-  r = await req('courierA', 'POST', `/api/courier/orders/${o2}/stage`, { stage: 'arrived_shop' });
+  // Stage 1 (D-05): arrived_shop is GPS-gated (200 m) — the couriers
+  // posted GPS at the customer when going online, so the shop position
+  // is sent with the stage call.
+  r = await req('courierA', 'POST', `/api/courier/orders/${o2}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331 });
   check('A stage arrived_shop → 200', r.status === 200, JSON.stringify(r.data));
   r = await req('courierA', 'POST', `/api/courier/orders/${o2}/stage`, { stage: 'picked_up' });
   check('A stage picked_up → 200', r.status === 200, JSON.stringify(r.data));
@@ -266,6 +269,17 @@ try {
   check('unassigned admin-cancel event records NULL courier', ev10.length === 1 && ev10[0].courier_id === null, JSON.stringify(ev10));
 
   // ---- 8. cancels older than 7 days fall out of the window ----
+  // A still holds order 7 (its 6th cancel was refused) — the D-17 busy
+  // rule forbids accepting another order, so deliver it first (photo
+  // path, as in section 2) to free A.
+  r = await req('courierA', 'POST', `/api/courier/orders/${o7}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331 });
+  check('A stage arrived_shop order 7 → 200', r.status === 200, JSON.stringify(r.data));
+  r = await req('courierA', 'POST', `/api/courier/orders/${o7}/stage`, { stage: 'picked_up' });
+  check('A stage picked_up order 7 → 200', r.status === 200, JSON.stringify(r.data));
+  r = await req('courierA', 'POST', `/api/courier/orders/${o7}/stage`, { stage: 'arrived_customer', lat: 35.6892, lng: -0.5843 });
+  check('A stage arrived_customer order 7 → 200', r.status === 200, JSON.stringify(r.data));
+  r = await req('courierA', 'POST', `/api/courier/orders/${o7}/deliver-photo`, { dataBase64: jpegB64 });
+  check('A deliver-photo order 7 → 200 (A free again)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   const eightDaysAgo = Date.now() - 8 * 86400 * 1000;
   await dbWrite(`UPDATE order_events SET at=? WHERE courier_id=? AND status='cancelled'`, eightDaysAgo, courierIds.courierA);
   check('A tally = 0 after his cancels age past 7 days', (await cancelsOf('courierA')) === 0);
