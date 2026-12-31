@@ -19,6 +19,8 @@ import { snapshot as metricsSnapshot, recordRateLimited, recordGeoZoneFailOpen }
 import { zoneEligible, isZoneEnforcementOn } from './geo.js';
 // Phase 2, Step 6 (28 Dec 2026): courier position history sync.
 import { recordCourierPosition } from './geo.js';
+// Stage 1 — server push / VAPID (D-06): Web Push tickles, no payload.
+import { vapidConfigured, vapidPublicKey, pushToUser } from './push.js';
 
 const SESSION_DAYS = 7;
 const GOOGLE_STATE_MS = 10 * 60 * 1000; // OAuth state: single-use, 10 min
@@ -740,6 +742,15 @@ export async function handleApi(db, req, res, url) {
       return res.end(body);
     }
     if (p === '/api/captcha' && req.method === 'GET') return json(res, 200, { ok: true, ...makeCaptcha(db, source) });
+    // Stage 1 — server push / VAPID (D-06): the PUBLIC key, served to
+    // browsers so the Courier app can subscribe (PushManager.subscribe
+    // needs it). The public key is public by design — like the CARTO
+    // key above. When no keys are configured the app cannot subscribe
+    // yet (configured:false) — the subscription endpoints below still
+    // store rows, they just never get a send.
+    if (p === '/api/push/vapid-key' && req.method === 'GET') {
+      return json(res, 200, { ok: true, configured: vapidConfigured(), publicKey: vapidPublicKey() });
+    }
     if (p === '/api/log-error' && req.method === 'POST') {
       const b = await readBody(req);
       if (!errorLogAllowed(db)) return err(res, 429, 'ERROR_LOG_FULL', 'Too many error reports');
@@ -1600,6 +1611,13 @@ export async function handleApi(db, req, res, url) {
         // never asked to assign.
         const online = db.prepare("SELECT user_id FROM couriers WHERE status='approved' AND online=1").all();
         for (const c of online) notify(db, c.user_id, 'New order available', `Order #${number} — ${food + delivery} DZD, ${Math.round(distance * 10) / 10} km`, id, 'courier_offer');
+        // Stage 1 — server push (D-06): tickle every online courier's
+        // subscribed browsers (TTL 60 s — the offer's 40 s window plus
+        // slack). Title-only on the client: the service worker fetches
+        // the order and shows "Nouvelle commande #N". Fail-open via
+        // background(): a dead push service never delays or fails the
+        // order creation. Skipped when VAPID keys are not configured.
+        if (vapidConfigured()) for (const c of online) background(pushToUser(db, c.user_id, { ttl: 60, urgency: 'high' }), 'push-offer');
         if (online.length) db.prepare("UPDATE couriers SET offered_count=offered_count+1 WHERE status='approved' AND online=1").run();
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(shopRow.id);
         if (shopUser) notify(db, shopUser.user_id, 'Order searching for a courier', `Order #${number} — searching for an online courier`, id, 'order_searching');
@@ -1705,6 +1723,39 @@ export async function handleApi(db, req, res, url) {
           online: !!courierRow.online,
           cancels_this_week: cancelsThisWeek(db, courierId),
           unread, notifications: notifRows });
+      }
+      // Stage 1 — server push / VAPID (D-06): the Courier app stores
+      // its PushSubscription here after PushManager.subscribe. The
+      // endpoint is UNIQUE: re-subscribing the same browser replaces
+      // its keys (a browser re-subscribes when its keys rotate).
+      // p256dh/auth are validated as non-empty strings; they are the
+      // browser's own keys for this subscription, stored so a payload
+      // can be encrypted later (today's sends are tickles, no payload).
+      // Endpoints must be https — real push services are always https.
+      // The one exception is http://localhost / http://127.0.0.1, the
+      // standard dev exception browsers also allow, so the send path
+      // stays testable against a local listener (see
+      // test/stage1-server-push.mjs).
+      if (p === '/api/courier/push/subscribe' && req.method === 'POST') {
+        const b = await readBody(req);
+        const endpoint = cleanStr(b.endpoint || '', 2000);
+        const p256dh = cleanStr(b.p256dh || '', 200);
+        const auth = cleanStr(b.auth || '', 200);
+        if (!endpoint.startsWith('https://') && !endpoint.startsWith('http://localhost') && !endpoint.startsWith('http://127.0.0.1')) {
+          return err(res, 400, 'INVALID_INPUT', 'A push subscription needs an https endpoint');
+        }
+        if (!p256dh || !auth) return err(res, 400, 'INVALID_INPUT', 'A push subscription needs p256dh and auth keys');
+        db.prepare(`INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at) VALUES (?,?,?,?,?,?)
+          ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id, p256dh=excluded.p256dh, auth=excluded.auth, created_at=excluded.created_at`)
+          .run(randomId('ps_'), me.id, endpoint, p256dh, auth, Date.now());
+        return json(res, 200, { ok: true });
+      }
+      if (p === '/api/courier/push/unsubscribe' && req.method === 'POST') {
+        const b = await readBody(req);
+        const endpoint = cleanStr(b.endpoint || '', 2000);
+        if (endpoint) db.prepare('DELETE FROM push_subscriptions WHERE user_id=? AND endpoint=?').run(me.id, endpoint);
+        else db.prepare('DELETE FROM push_subscriptions WHERE user_id=?').run(me.id);
+        return json(res, 200, { ok: true });
       }
       if (p.match(/^\/api\/courier\/orders\/[^/]+\/accept$/) && req.method === 'POST') {
         const id = p.split('/')[4];
@@ -1969,6 +2020,9 @@ export async function handleApi(db, req, res, url) {
           if (shopUser) notify(db, shopUser.user_id, 'Order approved', `Order #${o.number} approved — searching for a courier`, id, 'order_approved');
           const online = db.prepare("SELECT user_id FROM couriers WHERE status='approved' AND online=1").all();
           for (const c of online) notify(db, c.user_id, 'New order available', `Order #${o.number} — ${o.total_amount} DZD, ${o.distance_km} km`, id, 'courier_offer');
+          // Stage 1 — server push (D-06): same offer tickle as order
+          // creation above (TTL 60 s, fail-open, skipped without keys).
+          if (vapidConfigured()) for (const c of online) background(pushToUser(db, c.user_id, { ttl: 60, urgency: 'high' }), 'push-offer');
           // Hub increments offeredCount for every online courier on approve.
           db.prepare("UPDATE couriers SET offered_count=offered_count+1 WHERE status='approved' AND online=1").run();
         } else {
@@ -2029,6 +2083,11 @@ export async function handleApi(db, req, res, url) {
         const c = db.prepare('SELECT * FROM couriers WHERE id=?').get(courierId);
         addEvent(db, id, 'assigned', `Assigned by admin to ${c.name}`);
         notify(db, c.user_id, 'Order assigned to you', `Order #${o.number} — ${o.total_amount} DZD`, id, 'courier_assigned');
+        // Stage 1 — server push (D-06): tickle the assigned courier's
+        // browsers (TTL 3600 s — an assignment stays relevant until he
+        // acts on it). NOT sent on self-accept: the courier is in the
+        // app when he accepts. Fail-open via background().
+        if (vapidConfigured()) background(pushToUser(db, c.user_id, { ttl: 3600, urgency: 'high' }), 'push-assign');
         // ADMIN-PORT (Phase 13 §1.4): the shop is told a courier was assigned.
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Courier assigned', `Order #${o.number} — ${c.name} is on the way to your shop`, id);
@@ -2115,6 +2174,9 @@ export async function handleApi(db, req, res, url) {
         addEvent(db, id, o.status, `Reassigned by admin from ${oldCourier ? oldCourier.name : '—'} to ${c.name}`);
         if (oldCourier) notify(db, oldCourier.user_id, 'Order reassigned', `Order #${o.number} was reassigned to another courier`, id);
         notify(db, c.user_id, 'Order assigned to you', `Order #${o.number} — ${o.total_amount} DZD`, id);
+        // Stage 1 — server push (D-06): tickle the newly assigned
+        // courier's browsers (TTL 3600 s, fail-open, see /assign).
+        if (vapidConfigured()) background(pushToUser(db, c.user_id, { ttl: 3600, urgency: 'high' }), 'push-assign');
         const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
         if (shopUser) notify(db, shopUser.user_id, 'Courier assigned', `Order #${o.number} — ${c.name} is on the way to your shop`, id);
         audit(db, me.id, 'reassign_order', '#' + o.number, `from ${oldCourier ? oldCourier.name : '—'} to ${c.name}`);
@@ -2209,6 +2271,11 @@ export async function handleApi(db, req, res, url) {
           addEvent(db, id, 'assigned', `Accepted by admin on behalf of ${c.name}`);
           db.prepare('UPDATE couriers SET accepted_count=accepted_count+1 WHERE id=?').run(courierId);
           notify(db, c.user_id, 'Order assigned to you', `Order #${o.number} — ${o.total_amount} DZD`, id, 'courier_assigned');
+          // Stage 1 — server push (D-06): tickle the assigned courier's
+          // browsers (TTL 3600 s, fail-open, see /assign). The
+          // 'assigned' confirm branch below sends nothing: no new
+          // assignment happens there.
+          if (vapidConfigured()) background(pushToUser(db, c.user_id, { ttl: 3600, urgency: 'high' }), 'push-assign');
           const shopUser = db.prepare('SELECT user_id FROM shops WHERE id=?').get(o.shop_id);
           if (shopUser) notify(db, shopUser.user_id, 'Courier assigned', `Order #${o.number} — ${c.name} is on the way to your shop`, id);
           audit(db, me.id, 'accept_order_for_courier', '#' + o.number, 'on behalf of ' + c.name);

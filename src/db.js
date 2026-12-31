@@ -187,6 +187,23 @@ CREATE TABLE IF NOT EXISTS offer_misses (
   UNIQUE(order_id, courier_id)
 );
 CREATE INDEX IF NOT EXISTS idx_misses_courier ON offer_misses(courier_id, order_id);
+-- Stage 1 — server push / VAPID (D-06): Web Push subscriptions, one
+-- row per (user, browser endpoint). endpoint is UNIQUE: re-subscribing
+-- the same browser replaces its keys (INSERT ... ON CONFLICT in the
+-- subscribe endpoint). p256dh/auth are the browser's encryption keys
+-- for this subscription — stored so a payload can be encrypted later;
+-- today's sends are tickles (no payload), so they are not used yet.
+-- Durable: backed up (SNAPSHOT_TABLES) — a restore keeps the
+-- subscriptions, so couriers keep receiving pushes.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
 CREATE TABLE IF NOT EXISTS tickets (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id),
