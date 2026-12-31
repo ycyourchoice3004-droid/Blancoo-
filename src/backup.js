@@ -33,7 +33,7 @@ import { createHash } from 'node:crypto';
 import { config, randomId, hashPassword } from './util.js';
 import { backfillSettlements } from './db.js';
 
-export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'push_subscriptions', 'tickets', 'ticket_messages', 'notifications', 'settlements', 'settlement_ops', 'delivery_prices'];
+export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courier_documents', 'orders', 'order_events', 'declines', 'offer_misses', 'tickets', 'ticket_messages', 'notifications', 'settlements', 'settlement_ops', 'delivery_prices'];
 
 // Tables restore clears even though they are NOT snapshotted: they reference
 // users (FK) and hold only ephemeral state (sessions / one-time codes / logs).
@@ -41,7 +41,7 @@ export const SNAPSHOT_TABLES = ['users', 'shops', 'couriers', 'rewards', 'courie
 // challenge state as twofa_codes: a restore is a fresh start for it too.
 // Google sign-in states + login codes (idea #32) are the same kind:
 // single-use, minutes-lived; a restore retires them like twofa_codes.
-export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes', 'email_verifications', 'admin_invites', 'audit_logs', 'error_logs', 'captchas', 'google_oauth_states', 'google_login_codes'];
+export const RESTORE_CLEAR_TABLES = ['sessions', 'password_resets', 'twofa_codes', 'email_verifications', 'admin_invites', 'audit_logs', 'error_logs', 'captchas', 'google_oauth_states', 'google_login_codes', 'idempotency_keys'];
 // Tables deliberately NOT backed up and NOT cleared by restore: they have no
 // foreign keys, so they can neither block a restore nor be corrupted by one.
 //  backups         — the list of backup files; the files on disk are the record.
