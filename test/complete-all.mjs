@@ -63,19 +63,6 @@ function readCodeFromOutbox(email) {
   }
   throw new Error('no code in outbox for ' + email);
 }
-// The CAPTCHA answer is a small integer (-7..18); brute-force it against
-// the salted hash stored in the test DB (the SVG carries no text).
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
-}
 async function loginAs(role, email, password) {
   const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
@@ -205,30 +192,15 @@ try {
     db.close();
     check('S-06 spoofed X-Forwarded-For ignored (no events under 9.9.9.9)', spoofed === 0 && total === before + 1, `spoofed=${spoofed} total=${total} before=${before}`);
   }
-  // p67-05: DB-backed CAPTCHA, finished (stroke glyphs, no <text>)
+  // CAPTCHA removed 31 Dec 2026 (owner order): the challenge endpoint is
+  // gone — an unauthenticated GET now answers 401 UNAUTHORIZED, exactly
+  // like any unknown route (the public route is gone; brute-force
+  // protection is the plain 5-fail source lockout, proven in
+  // test/notes-21dec.mjs, which also proves the logged-in 404).
   {
-    const c = await (await fetch(BASE + '/api/captcha')).json();
-    check('S-07 captcha response has no question text', c.id && c.image && !('question' in c), JSON.stringify(Object.keys(c)));
-    const svg = Buffer.from(c.image.split(',')[1], 'base64').toString('utf8');
-    check('S-08 captcha SVG has no <text> element', !svg.includes('<text') && svg.includes('<line'), `lines=${(svg.match(/<line/g) || []).length}`);
-    const { makeCaptcha, verifyCaptcha } = await import('../src/security.js');
-    const db = openTestDb();
-    const ch = makeCaptcha(db, 'unit-test-source');
-    const svg2 = Buffer.from(ch.image.split(',')[1], 'base64').toString('utf8');
-    check('S-09 stroke captcha SVG has no <text>', !svg2.includes('<text'));
-    const ans = solveCaptcha(ch.id);
-    check('S-10 captcha verifies with the right answer', verifyCaptcha(db, ch.id, ans, 'unit-test-source') === true);
-    check('S-11 captcha is single-use (replay fails)', verifyCaptcha(db, ch.id, ans, 'unit-test-source') === false);
-    const ch2 = makeCaptcha(db, 'unit-test-source');
-    const ans2 = solveCaptcha(ch2.id);
-    check('S-12 captcha bound to source (wrong source fails)', verifyCaptcha(db, ch2.id, ans2, 'other-source') === false);
-    check('S-13 captcha wrong answer fails', verifyCaptcha(db, ch2.id, ans2 + 1 === 19 ? 0 : ans2 + 1, 'unit-test-source') === false);
-    // 3 wrong attempts voids the challenge
-    verifyCaptcha(db, ch2.id, 'x', 'unit-test-source');
-    verifyCaptcha(db, ch2.id, 'x', 'unit-test-source');
-    verifyCaptcha(db, ch2.id, 'x', 'unit-test-source');
-    check('S-14 captcha void after 3 wrong attempts', verifyCaptcha(db, ch2.id, ans2, 'unit-test-source') === false);
-    db.close();
+    const gone = await fetch(BASE + '/api/captcha');
+    const goneData = await gone.json().catch(() => ({}));
+    check('S-07 GET /api/captcha is gone (401 UNAUTHORIZED, like any unknown route)', gone.status === 401 && goneData.error === 'UNAUTHORIZED', `status=${gone.status} error=${goneData.error}`);
   }
   // p67-05 (Hub password compat, patch 05): verify + transparent re-hash
   {

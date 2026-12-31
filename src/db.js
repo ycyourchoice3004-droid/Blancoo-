@@ -346,17 +346,6 @@ CREATE TABLE IF NOT EXISTS security_events (
 );
 CREATE INDEX IF NOT EXISTS idx_sec_source ON security_events(source, at DESC);
 
-CREATE TABLE IF NOT EXISTS captchas (
-  id TEXT PRIMARY KEY,
-  source TEXT NOT NULL,
-  answer_hash TEXT NOT NULL,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  used INTEGER NOT NULL DEFAULT 0,
-  expires_at INTEGER NOT NULL,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_captchas_source ON captchas(source, expires_at);
-
 -- 21 Dec 2026 (note #12): admin invites. An admin invites another person
 -- to become an admin: the invite carries a single-use token (48 hex chars,
 -- 72 h), emailed to the invitee. The invitee opens the link and sets their
@@ -489,6 +478,9 @@ export function openDb(dbPath) {
   // process case is unaffected.
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  // 31 Dec 2026: CAPTCHA removed by owner order — drop the dead table on
+  // old DBs too (it holds only one-time challenge state; no FK references it).
+  db.exec('DROP TABLE IF EXISTS captchas');
   // F4 (Worker B, 20 Dec 2026): additive checksum column for backup files.
   // CREATE TABLE IF NOT EXISTS never adds a column to an existing DB, so add
   // it explicitly, guarded and idempotent — an old DB gains it once, and a

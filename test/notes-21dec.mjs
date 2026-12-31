@@ -1,15 +1,13 @@
 // Blancoo notes-21dec — server-flow notes #3, #5, #16, #17/#18 (21 Dec 2026).
 // Full flow against a throwaway DB on a random port (same pattern as
 // test/smoke.mjs). Run: npm test. Exits non-zero on the first failure.
-//   #3  digits-only CAPTCHA (no arithmetic, no +/-/= glyphs)
+//   #3  CAPTCHA removed 31 Dec 2026 (owner order) — plain 5-fail lockout, no puzzle
 //   #5  shop GPS snapshot at order time (pickup_lat/pickup_lng)
 //   #16 GPS-gated arrived_customer (200 m gate, GPS_REQUIRED / TOO_FAR)
 //   #17/#18 NO delivery code at all; photo delivery (deliver-photo)
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 // NOTE: the src/* imports below are DYNAMIC (after the env assignments):
 // src/util.js reads process.env at import time, so a static import would
 // hoist above the assignments and the server would boot on port 3000 with
@@ -29,36 +27,16 @@ fs.rmSync('./data/outbox', { recursive: true, force: true });
 
 const BASE = `http://localhost:${PORT}`;
 // Dynamic src imports (after the env assignments — see the NOTE above).
-const { makeCaptcha, verifyCaptcha } = await import('../src/security.js');
-const { hashCode } = await import('../src/util.js');
-const { openDb } = await import('../src/db.js');
 let failures = 0;
 function check(name, cond, extra = '') {
   if (cond) console.log(`PASS  ${name}`);
   else { failures++; console.error(`FAIL  ${name} ${extra}`); }
 }
 
-// ---- #3 direct test: makeCaptcha / verifyCaptcha against a temp DB ----
-{
-  const capDb = openDb(path.join(TMP, 'captcha.db'));
-  const cap = makeCaptcha(capDb, 'direct-test');
-  const svg = Buffer.from(String(cap.image || '').split(',')[1] || '', 'base64').toString('utf8');
-  check('#3 captcha SVG has exactly 5 digit glyphs', (svg.match(/<g transform="rotate/g) || []).length === 5, svg.slice(0, 200));
-  check('#3 captcha SVG has no <circle> (old ? glyph)', !svg.includes('<circle'), svg.slice(0, 200));
-  check('#3 captcha SVG has no <text> (answer not readable from markup)', !svg.includes('<text'), svg.slice(0, 200));
-  check('#3 non-digit answer 12+34 rejected', verifyCaptcha(capDb, cap.id, '12+34', 'direct-test') === false);
-  check('#3 non-digit answer abc rejected', verifyCaptcha(capDb, cap.id, 'abc', 'direct-test') === false);
-  // Known-answer positive path (a row inserted directly with a known hash).
-  capDb.prepare('INSERT INTO captchas (id, source, answer_hash, attempts, used, expires_at, created_at) VALUES (?,?,?,?,?,?,?)')
-    .run('cap_known123', 'direct-test', hashCode('12345'), 0, 0, Date.now() + 600000, Date.now());
-  check('#3 known digit answer verifies', verifyCaptcha(capDb, 'cap_known123', '12345', 'direct-test') === true);
-  check('#3 captcha is single-use', verifyCaptcha(capDb, 'cap_known123', '12345', 'direct-test') === false);
-  capDb.close();
-}
 
 // tiny cookie jar
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, forwardedFor = null } = {}) {
+async function req(role, method, p, body = null, { forwardedFor = null } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
   const jar = jars.get(role);
@@ -68,29 +46,10 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   let data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const h2 = {};
-    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
-    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
-  }
   return { status: res.status, data };
 }
-// Brute-force a 5-digit CAPTCHA answer from its salted hash (see smoke.mjs).
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
-}
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -136,11 +95,6 @@ try {
   r = await req('anon', 'POST', '/api/setup-admin', { email: 'admin21@blancoo.dz', name: 'Mohamed Aissaoui', password: 'Admin21Pass!' });
   check('setup admin', r.status === 200, JSON.stringify(r.data));
 
-  // #3 HTTP: the served CAPTCHA image is digits only.
-  r = await req('anon', 'GET', '/api/captcha');
-  const svgHttp = Buffer.from(String(r.data.image || '').split(',')[1] || '', 'base64').toString('utf8');
-  check('#3 GET /api/captcha serves 5 digit glyphs, no circle', r.status === 200 && (svgHttp.match(/<g transform="rotate/g) || []).length === 5 && !svgHttp.includes('<circle'), svgHttp.slice(0, 200));
-  check('#3 served captcha answer is a 5-digit string', /^\d{5}$/.test(solveCaptcha(r.data.id)), `id=${r.data.id}`);
 
   await loginAs('admin', 'admin21@blancoo.dz', 'Admin21Pass!');
   await authed('admin');
@@ -150,28 +104,32 @@ try {
     role: 'merchant', name: 'Notes21 Shop', email: 'notes21-shop@blancoo.dz', phone: '0550111222', password: 'Notes21Shop@',
     trade_name: 'Notes21 SARL', shop_name: 'Notes21', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: SHOP_GPS.lat, lng: SHOP_GPS.lng, register_number: '16/00-1234567', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('register shop', r.status === 200, JSON.stringify(r.data));
   const shopUser = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'notes21-shop@blancoo.dz');
   await req('admin', 'POST', `/api/admin/accounts/${shopUser.id}/decide`, { action: 'approve' });
 
-  // #3 HTTP login flow: 3 failed logins (own source) -> CAPTCHA required ->
-  // the known digit answer passes the gate and the shop logs in.
+  // #3 (CAPTCHA removed 31 Dec 2026, owner order): no puzzle any more.
+  // 3 failed logins from one source give plain 401s, never a challenge;
+  // a correct login still works right after them; the 5th fail locks the
+  // source for 15 minutes (429 SOURCE_BLOCKED); GET /api/captcha is gone.
   const CAP_SOURCE = '203.0.113.50';
   for (let i = 0; i < 3; i++) {
     r = await req('anon', 'POST', '/api/login', { email: 'nobody@blancoo.dz', password: 'wrong-password' }, { forwardedFor: CAP_SOURCE });
-    check(`#3 failed login ${i + 1}/3 -> 401`, r.status === 401, JSON.stringify(r.data));
+    check(`#3 failed login ${i + 1}/3 -> 401, no challenge`, r.status === 401 && r.data.error === 'BAD_CREDENTIALS', JSON.stringify(r.data));
+  }
+  r = await req('shop', 'POST', '/api/login', { email: 'notes21-shop@blancoo.dz', password: 'Notes21Shop@' }, { forwardedFor: CAP_SOURCE });
+  check('#3 correct login after 3 fails still works (no captcha gate)', r.status === 200 && r.data.ok, JSON.stringify(r.data));
+  for (let i = 0; i < 2; i++) {
+    r = await req('anon', 'POST', '/api/login', { email: 'nobody@blancoo.dz', password: 'wrong-password' }, { forwardedFor: CAP_SOURCE });
+    check(`#3 failed login ${i + 4}/5 -> 401`, r.status === 401, JSON.stringify(r.data));
   }
   r = await req('anon', 'POST', '/api/login', { email: 'notes21-shop@blancoo.dz', password: 'Notes21Shop@' }, { forwardedFor: CAP_SOURCE });
-  check('#3 login without captcha after 3 fails -> CAPTCHA_REQUIRED', r.status === 429 && r.data.error === 'CAPTCHA_REQUIRED', JSON.stringify(r.data));
-  {
-    const db = new DatabaseSync(DB);
-    db.prepare('INSERT INTO captchas (id, source, answer_hash, attempts, used, expires_at, created_at) VALUES (?,?,?,?,?,?,?)')
-      .run('cap_notes21', CAP_SOURCE, hashCode('12345'), 0, 0, Date.now() + 600000, Date.now());
-    db.close();
-  }
-  r = await req('shop', 'POST', '/api/login', { email: 'notes21-shop@blancoo.dz', password: 'Notes21Shop@', captchaId: 'cap_notes21', captchaAnswer: '12345' }, { forwardedFor: CAP_SOURCE });
-  check('#3 correct 5-digit captcha answer passes the login gate', r.status === 200 && r.data.ok, JSON.stringify(r.data));
+  check('#3 5 fails -> source locked 429 SOURCE_BLOCKED, try again in 15 minutes', r.status === 429 && r.data.error === 'SOURCE_BLOCKED' && String(r.data.message || '').includes('15 minutes'), JSON.stringify(r.data));
+  r = await req('anon', 'GET', '/api/captcha');
+  check('#3 GET /api/captcha is gone for anonymous (401 UNAUTHORIZED, like any unknown route)', r.status === 401 && r.data.error === 'UNAUTHORIZED', JSON.stringify(r.data));
+  r = await req('admin', 'GET', '/api/captcha');
+  check('#3 GET /api/captcha is gone logged in (404 NOT_FOUND)', r.status === 404 && r.data.error === 'NOT_FOUND', JSON.stringify(r.data));
   await authed('shop');
 
   // 3. register + approve two couriers (documents validated as real images)
@@ -183,7 +141,7 @@ try {
   ]) {
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name, email, phone, password: 'Notes21Cour@', vehicle: 'motorbike', documents: docs,
-    }, { captcha: true });
+    });
     check(`register ${role}`, r.status === 200, JSON.stringify(r.data));
     const cu = (await req('admin', 'GET', '/api/admin/accounts?role=courier')).data.items.find(u => u.email === email);
     await req('admin', 'POST', `/api/admin/accounts/${cu.id}/decide`, { action: 'approve' });

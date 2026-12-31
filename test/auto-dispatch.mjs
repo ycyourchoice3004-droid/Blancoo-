@@ -9,8 +9,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'blancoo-auto-dispatch-'));
 const DB = path.join(TMP, 'test.db');
@@ -31,7 +29,7 @@ function check(name, cond, extra = '') {
 
 // tiny cookie jar
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false } = {}) {
+async function req(role, method, p, body = null, {  } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   const jar = jars.get(role);
   if (jar?.cookie) headers.Cookie = jar.cookie;
@@ -40,26 +38,10 @@ async function req(role, method, p, body = null, { captcha = false } = {}) {
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   const data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const c = await (await fetch(BASE + '/api/captcha')).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false });
-  }
   return { status: res.status, data };
 }
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
-}
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -110,7 +92,7 @@ try {
     role: 'merchant', name: 'Dispatch Shop', email: 'dispatch-shop@blancoo.dz', phone: '0550111222', password: 'DispatchShop1@',
     trade_name: 'Dispatch SARL', shop_name: 'Dispatch', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-1234567', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('register shop', r.status === 200, JSON.stringify(r.data));
   const shopUser = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'dispatch-shop@blancoo.dz');
   await req('admin', 'POST', `/api/admin/accounts/${shopUser.id}/decide`, { action: 'approve' });
@@ -122,7 +104,7 @@ try {
   ]) {
     r = await req('anon', 'POST', '/api/register', {
       role: 'courier', name, email, phone, password: 'DispatchCour1@', vehicle: 'motorbike', documents: docs,
-    }, { captcha: true });
+    });
     check(`register ${role}`, r.status === 200, JSON.stringify(r.data));
     const cu = (await req('admin', 'GET', '/api/admin/accounts?role=courier')).data.items.find(u => u.email === email);
     await req('admin', 'POST', `/api/admin/accounts/${cu.id}/decide`, { action: 'approve' });

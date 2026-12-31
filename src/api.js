@@ -5,7 +5,7 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { config, hashPassword, verifyPassword, isHubPasswordHash, makeCode, makeDeliveryCode, hashCode, verifyCode, makeToken, tokenHash, verifyTokenSignature, randomId, haversineKm, deliveryPrice, PRICE_PER_KM, MIN_DELIVERY, isEmail, isPhone, cleanStr, isNum, inOran, ORAN_COMMUNES, ORAN_COMMUNE_DAIRA, esc } from './util.js';
 import { audit, nextOrderNumber, applyAutoKeepFee, getDeliveryPrices, setDeliveryPrices } from './db.js';
-import { recordSecurityEvent, sourceBlocked, captchaRequired, registerAllowed, accountSpacingOk, makeCaptcha, verifyCaptcha, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
+import { recordSecurityEvent, sourceBlocked, registerAllowed, accountSpacingOk, imageBytesOk, MAX_UPLOAD_BYTES, makeCsrfToken, errorLogAllowed } from './security.js';
 import { sendMail, codeMail, verifyMail } from './mail.js';
 import { googleEnabled, googleAuthUrl, exchangeGoogleCode, verifyGoogleIdToken } from './google-auth.js';
 import { writeBackup, listBackupFiles, restoreSnapshot, validateSnapshot, verifySnapshotChecksum, sha256File } from './backup.js';
@@ -693,7 +693,7 @@ export async function handleApi(db, req, res, url) {
   // X-Forwarded-For is client-controlled input: honour it only when the
   // server runs behind a known trusted proxy (TRUST_PROXY=1). Otherwise
   // any client could spoof its source and evade (or trigger) the
-  // per-source rate limit / CAPTCHA / block for someone else's address.
+  // per-source rate limit / block for someone else's address.
   const source = (config.trustProxy ? (req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '') || req.socket.remoteAddress || 'unknown';
   try {
     // ---- systems concepts: rate limiting (P4, 26 Dec 2026) ----
@@ -703,7 +703,7 @@ export async function handleApi(db, req, res, url) {
     // session cookie, per source IP otherwise. /api/health is exempt
     // (uptime monitors must never be throttled). Over the limit the
     // answer is 429 RATE_LIMITED + a Retry-After header; the existing
-    // 5-fail source block + CAPTCHA still guard logins separately.
+    // 5-fail source block still guards logins separately.
     if (p !== '/api/health') {
       const key = rateLimitKey(req, source);
       const isAuthRoute = (req.method === 'POST' && ['/api/login', '/api/login/2fa', '/api/login/2fa/resend', '/api/register', '/api/request-reset', '/api/reset-password', '/api/auth/google/complete'].includes(p))
@@ -749,17 +749,9 @@ export async function handleApi(db, req, res, url) {
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Content-Length': Buffer.byteLength(body) });
       return res.end(body);
     }
-    if (p === '/api/captcha' && req.method === 'GET') return json(res, 200, { ok: true, ...makeCaptcha(db, source) });
-    // Stage 1 — server push / VAPID (D-06): the PUBLIC key, served to
-    // browsers so the Courier app can subscribe (PushManager.subscribe
-    // needs it). The public key is public by design — like the CARTO
-    // key above. When no keys are configured the app cannot subscribe
-    // yet (configured:false) — the subscription endpoints below still
-    // store rows, they just never get a send.
     if (p === '/api/push/vapid-key' && req.method === 'GET') {
       return json(res, 200, { ok: true, configured: vapidConfigured(), publicKey: vapidPublicKey() });
-    }
-    if (p === '/api/log-error' && req.method === 'POST') {
+    }    if (p === '/api/log-error' && req.method === 'POST') {
       const b = await readBody(req);
       if (!errorLogAllowed(db)) return err(res, 429, 'ERROR_LOG_FULL', 'Too many error reports');
       db.prepare('INSERT INTO error_logs (id, message, line, device, at) VALUES (?,?,?,?,?)')
@@ -848,9 +840,6 @@ export async function handleApi(db, req, res, url) {
       // in the last hour from this source, refuse with 429. Checked early,
       // before the expensive scryptSync, so a flood is stopped fast.
       if (!registerAllowed(db, source)) return err(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many registrations from this network. Try again later.');
-      if (captchaRequired(db, source) && !verifyCaptcha(db, b.captchaId, b.captchaAnswer, source)) {
-        return json(res, 429, { ok: false, error: 'CAPTCHA_REQUIRED', message: 'Solve the CAPTCHA to continue' });
-      }
       if (!['merchant', 'courier'].includes(b.role)) return err(res, 400, 'INVALID_ROLE', 'Role must be merchant or courier');
       if (!isEmail(b.email) || !b.name || !b.password || b.password.length < 8 || !isPhone(b.phone || '')) {
         return err(res, 400, 'INVALID_INPUT', 'Email, name, phone and a password of 8+ characters are required');
@@ -982,9 +971,6 @@ export async function handleApi(db, req, res, url) {
     if (p === '/api/login' && req.method === 'POST') {
       const b = await readBody(req);
       if (sourceBlocked(db, source)) return err(res, 429, 'SOURCE_BLOCKED', 'Too many attempts from this network. Try again in 15 minutes.');
-      if (captchaRequired(db, source) && !verifyCaptcha(db, b.captchaId, b.captchaAnswer, source)) {
-        return json(res, 429, { ok: false, error: 'CAPTCHA_REQUIRED', message: 'Solve the CAPTCHA to continue' });
-      }
       const email = (b.email || '').toLowerCase();
       const user = db.prepare('SELECT * FROM users WHERE email=?').get(email);
       const hashToCheck = user ? user.password_hash : DUMMY_HASH; // same work for unknown emails (no enumeration)

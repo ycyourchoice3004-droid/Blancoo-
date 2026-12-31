@@ -79,8 +79,8 @@ const server = http.createServer(async (req, res) => {
   // The policy is written around what the admin UI actually loads, so it
   // does not break it: Leaflet JS/CSS come from unpkg.com (see
   // public/index.html), map tiles are <img> from any https: host (CARTO /
-  // OSM), the CAPTCHA is a data: image, and the page's own inline style
-  // attributes need 'unsafe-inline' for style-src. There are NO inline
+  // OSM), and the page's own inline style attributes need
+  // 'unsafe-inline' for style-src. There are NO inline
   // <script> blocks and no inline event-handler attributes anywhere in
   // the UI, so script-src stays strict (no 'unsafe-inline'). HSTS is
   // ignored by browsers over plain http (local dev) and enforced once

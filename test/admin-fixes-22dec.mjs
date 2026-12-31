@@ -16,7 +16,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 // NOTE: the src/* imports below are DYNAMIC (after the env assignments):
 // src/util.js reads process.env at import time, so a static import would
 // hoist above the assignments and the server would boot on port 3000 with
@@ -44,7 +43,7 @@ function check(name, cond, extra = '') {
 
 // tiny cookie jar
 const jars = new Map();
-async function req(role, method, p, body = null, { captcha = false, forwardedFor = null } = {}) {
+async function req(role, method, p, body = null, { forwardedFor = null } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (forwardedFor) headers['X-Forwarded-For'] = forwardedFor;
   const jar = jars.get(role);
@@ -54,29 +53,10 @@ async function req(role, method, p, body = null, { captcha = false, forwardedFor
   const setCookie = res.headers.get('set-cookie');
   if (setCookie) jars.set(role, { ...jar, cookie: setCookie.split(';')[0] });
   let data = await res.json().catch(() => ({}));
-  if (captcha && data.error === 'CAPTCHA_REQUIRED') {
-    const h2 = {};
-    if (forwardedFor) h2['X-Forwarded-For'] = forwardedFor;
-    const c = await (await fetch(BASE + '/api/captcha', { headers: h2 })).json();
-    const ans = solveCaptcha(c.id);
-    return req(role, method, p, { ...body, captchaId: c.id, captchaAnswer: ans }, { captcha: false, forwardedFor });
-  }
   return { status: res.status, data };
 }
-// Brute-force a 5-digit CAPTCHA answer from its salted hash (see smoke.mjs).
-function solveCaptcha(id) {
-  const db = new DatabaseSync(DB, { readOnly: true });
-  const row = db.prepare('SELECT answer_hash FROM captchas WHERE id=?').get(id);
-  db.close();
-  if (!row) throw new Error('captcha row not found: ' + id);
-  const [salt, h] = row.answer_hash.split('$');
-  for (let ans = 10000; ans <= 99999; ans++) {
-    if (createHash('sha256').update(salt + ':' + String(ans)).digest('hex') === h) return String(ans);
-  }
-  throw new Error('could not brute-force captcha answer');
-}
 async function loginAs(role, email, password) {
-  const r = await req(role, 'POST', '/api/login', { email, password }, { captcha: true });
+  const r = await req(role, 'POST', '/api/login', { email, password });
   if (r.data.need2fa) {
     const code = readCodeFromOutbox(email);
     const r2 = await req(role, 'POST', '/api/login/2fa', { twofaId: r.data.twofaId, code });
@@ -127,7 +107,7 @@ try {
     role: 'merchant', name: 'Fixes Shop', email: 'fixes22-shop@blancoo.dz', phone: '0550111444', password: 'Fixes22Shop1@',
     trade_name: 'Fixes SARL', shop_name: 'Fixes', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: SHOP_GPS.lat, lng: SHOP_GPS.lng, register_number: '16/00-9988776', specialty: 'fastfood',
-  }, { captcha: true });
+  });
   check('register shop', r.status === 200, JSON.stringify(r.data));
   const shopUser = (await req('admin', 'GET', '/api/admin/accounts?role=merchant')).data.items.find(u => u.email === 'fixes22-shop@blancoo.dz');
   await req('admin', 'POST', `/api/admin/accounts/${shopUser.id}/decide`, { action: 'approve' });
@@ -137,7 +117,7 @@ try {
     .map(kind => ({ kind, data: jpegB64 }));
   r = await req('anon', 'POST', '/api/register', {
     role: 'courier', name: 'Fixes Livreur', email: 'fixes22-courier@blancoo.dz', phone: '0550333772', password: 'Fixes22Cour1@', vehicle: 'motorbike', documents: docs,
-  }, { captcha: true });
+  });
   check('register courier', r.status === 200, JSON.stringify(r.data));
   const cu = (await req('admin', 'GET', '/api/admin/accounts?role=courier')).data.items.find(u => u.email === 'fixes22-courier@blancoo.dz');
   await req('admin', 'POST', `/api/admin/accounts/${cu.id}/decide`, { action: 'approve' });
