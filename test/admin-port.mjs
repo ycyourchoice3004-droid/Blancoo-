@@ -306,7 +306,7 @@ try {
   // finish order4 so courier2 is free for the reassign below
   r = await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/stage`, { stage: 'arrived_customer', lat: 35.6892, lng: -0.5843 });
   check('order4 arrived_customer', r.status === 200, JSON.stringify(r.data));
-  r = await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/deliver`, {});
+  r = await req(o4CourierRole, 'POST', `/api/courier/orders/${o4.id}/deliver`, { code: o4.code });
   check('order4 delivered (frees courier2)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
   r = await req('admin', 'POST', `/api/admin/orders/${o3.id}/reassign`, { courierId: c2Row.id });
   check('reassign moves order to courier2', r.status === 200 && r.data.courier === 'Courier Two', JSON.stringify(r.data));

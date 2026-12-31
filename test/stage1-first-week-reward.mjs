@@ -124,6 +124,7 @@ async function deliverOne(role, phone, viaPhoto) {
   const o = await req('shop', 'POST', '/api/orders', { ...orderBody, customer_phone: phone });
   if (o.status !== 200 || o.data.status !== 'searching') throw new Error('order create failed: ' + JSON.stringify(o.data));
   const id = o.data.id;
+  const code = o.data.delivery_code; // Stage 5: /deliver requires the code the create returned once
   let r = await req(role, 'POST', `/api/courier/orders/${id}/accept`, {});
   if (r.status !== 200) throw new Error('accept failed: ' + JSON.stringify(r.data));
   r = await req(role, 'POST', `/api/courier/orders/${id}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331 });
@@ -134,7 +135,7 @@ async function deliverOne(role, phone, viaPhoto) {
   if (r.status !== 200) throw new Error('arrived_customer failed: ' + JSON.stringify(r.data));
   r = viaPhoto
     ? await req(role, 'POST', `/api/courier/orders/${id}/deliver-photo`, { dataBase64: jpegB64 })
-    : await req(role, 'POST', `/api/courier/orders/${id}/deliver`, {});
+    : await req(role, 'POST', `/api/courier/orders/${id}/deliver`, { code });
   if (r.status !== 200 || r.data.status !== 'delivered') throw new Error('deliver failed: ' + JSON.stringify(r.data));
   return id;
 }
