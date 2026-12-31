@@ -126,7 +126,7 @@ async function deliverOne(role, phone, viaPhoto) {
   const id = o.data.id;
   let r = await req(role, 'POST', `/api/courier/orders/${id}/accept`, {});
   if (r.status !== 200) throw new Error('accept failed: ' + JSON.stringify(r.data));
-  r = await req(role, 'POST', `/api/courier/orders/${id}/stage`, { stage: 'arrived_shop' });
+  r = await req(role, 'POST', `/api/courier/orders/${id}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331 });
   if (r.status !== 200) throw new Error('arrived_shop failed: ' + JSON.stringify(r.data));
   r = await req(role, 'POST', `/api/courier/orders/${id}/stage`, { stage: 'picked_up' });
   if (r.status !== 200) throw new Error('picked_up failed: ' + JSON.stringify(r.data));

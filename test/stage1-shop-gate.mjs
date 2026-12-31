@@ -167,6 +167,17 @@ try {
     return rr.data.id;
   }
 
+  // Stage 1 (D-17, COURIER_BUSY): one active order per courier — finish
+  // each order before the next accept, or the accept fails COURIER_BUSY.
+  async function finishOrder(role, orderId) {
+    let rr = await req(role, 'POST', `/api/courier/orders/${orderId}/stage`, { stage: 'picked_up' });
+    check(`finish ${orderId}: picked_up → 200`, rr.status === 200, JSON.stringify(rr.data));
+    rr = await req(role, 'POST', `/api/courier/orders/${orderId}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
+    check(`finish ${orderId}: arrived_customer → 200`, rr.status === 200, JSON.stringify(rr.data));
+    rr = await req(role, 'POST', `/api/courier/orders/${orderId}/deliver`, {});
+    check(`finish ${orderId}: deliver → 200 (courier free)`, rr.status === 200 && rr.data.status === 'delivered', JSON.stringify(rr.data));
+  }
+
   // ---- 1-2. far from the shop → 400; at the shop → 200 ----
   const o1 = await newOrder('0661234701');
   r = await req('courierA', 'POST', `/api/courier/orders/${o1}/accept`, {});
@@ -175,6 +186,7 @@ try {
   check('arrived_shop 4.5 km away → 400 TOO_FAR_FROM_SHOP + distance_m', r.status === 400 && r.data.error === 'TOO_FAR_FROM_SHOP' && typeof r.data.distance_m === 'number' && r.data.distance_m > 4000, JSON.stringify(r.data));
   r = await req('courierA', 'POST', `/api/courier/orders/${o1}/stage`, { stage: 'arrived_shop', lat: SHOP.lat, lng: SHOP.lng });
   check('arrived_shop at the shop → 200', r.status === 200 && r.data.status === 'arrived_shop', JSON.stringify(r.data));
+  await finishOrder('courierA', o1);
 
   // ---- 3-4. no GPS anywhere → 400; body coords work without last GPS ----
   const o2 = await newOrder('0661234702');
@@ -184,6 +196,7 @@ try {
   check('arrived_shop with no GPS anywhere → 400 GPS_REQUIRED', r.status === 400 && r.data.error === 'GPS_REQUIRED', JSON.stringify(r.data));
   r = await req('courierB', 'POST', `/api/courier/orders/${o2}/stage`, { stage: 'arrived_shop', lat: SHOP.lat, lng: SHOP.lng });
   check('arrived_shop with body coords only → 200', r.status === 200, JSON.stringify(r.data));
+  await finishOrder('courierB', o2);
 
   // ---- 5-6. stale last GPS not used; fresh last GPS used ----
   const o3 = await newOrder('0661234703');
@@ -203,6 +216,9 @@ try {
   check('arrived_customer at the shop → 400 TOO_FAR_FROM_CUSTOMER', r.status === 400 && r.data.error === 'TOO_FAR_FROM_CUSTOMER', JSON.stringify(r.data));
   r = await req('courierA', 'POST', `/api/courier/orders/${o3}/stage`, { stage: 'arrived_customer', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   check('arrived_customer at the customer → 200', r.status === 200, JSON.stringify(r.data));
+  // o3 is already at arrived_customer — deliver it so A is free again.
+  r = await req('courierA', 'POST', `/api/courier/orders/${o3}/deliver`, {});
+  check('A delivers order 3 → 200 (A free again)', r.status === 200 && r.data.status === 'delivered', JSON.stringify(r.data));
 
   // ---- 8. gate measures from the pickup snapshot, not the shop's GPS ----
   const o5 = await newOrder('0661234705', { pickup_lat: CUSTOMER.lat, pickup_lng: CUSTOMER.lng });
@@ -212,6 +228,7 @@ try {
   check('arrived_shop at the shop but snapshot is 4.5 km away → 400 TOO_FAR_FROM_SHOP', r.status === 400 && r.data.error === 'TOO_FAR_FROM_SHOP', JSON.stringify(r.data));
   r = await req('courierA', 'POST', `/api/courier/orders/${o5}/stage`, { stage: 'arrived_shop', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   check('arrived_shop at the pickup snapshot → 200', r.status === 200, JSON.stringify(r.data));
+  await finishOrder('courierA', o5);
 
   // ---- 9. fallback: pickup snapshot NULL → shop's current GPS ----
   const o7 = await newOrder('0661234707');
@@ -222,6 +239,7 @@ try {
   check('arrived_shop far, snapshot NULL → falls back to shop GPS → 400', r.status === 400 && r.data.error === 'TOO_FAR_FROM_SHOP', JSON.stringify(r.data));
   r = await req('courierA', 'POST', `/api/courier/orders/${o7}/stage`, { stage: 'arrived_shop', lat: SHOP.lat, lng: SHOP.lng });
   check('arrived_shop at the shop (fallback) → 200', r.status === 200, JSON.stringify(r.data));
+  await finishOrder('courierA', o7);
 
   // ---- 10. fail-open: no snapshot AND no shop GPS → 200 ----
   const o6 = await newOrder('0661234706');
@@ -232,6 +250,7 @@ try {
   r = await req('courierA', 'POST', `/api/courier/orders/${o6}/stage`, { stage: 'arrived_shop', lat: CUSTOMER.lat, lng: CUSTOMER.lng });
   check('arrived_shop with no shop position anywhere → 200 (fail-open)', r.status === 200, JSON.stringify(r.data));
   dbWrite(`UPDATE shops SET lat=?, lng=? WHERE id=?`, SHOP.lat, SHOP.lng, shopId);
+  await finishOrder('courierA', o6);
 
   // ---- 11. admin arrived-shop stays UNGATED by design ----
   // B never posted GPS, so he cannot go online via the API; mark him
