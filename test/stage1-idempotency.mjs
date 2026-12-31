@@ -168,7 +168,7 @@ try {
   r = await req('courierA', 'POST', `/api/courier/orders/${order1}/accept`, { idempotency_key: 'idem-test-accept-other' });
   check('accept with a different key → still 409 ORDER_TAKEN', r.status === 409 && r.data.error === 'ORDER_TAKEN', JSON.stringify(r.data));
   // same key, different endpoint (stage) must NOT replay the accept response.
-  r = await req('courierA', 'POST', `/api/courier/orders/${order1}/stage`, { stage: 'arrived_shop', idempotency_key: 'idem-test-accept-1' });
+  r = await req('courierA', 'POST', `/api/courier/orders/${order1}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331, idempotency_key: 'idem-test-accept-1' });
   check('same key on stage → no replay, stage executes', r.status === 200 && r.data.replayed !== true && r.data.status === 'arrived_shop', JSON.stringify(r.data));
   // stage retry with its own key → replayed.
   r = await req('courierA', 'POST', `/api/courier/orders/${order1}/stage`, { stage: 'picked_up', idempotency_key: 'idem-test-stage-1' });

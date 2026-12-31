@@ -180,7 +180,7 @@ try {
   r = await req('admin', 'POST', `/api/admin/orders/${o2}/reassign`, { courierId: courierIds.courierA });
   check('reassign order 2 to busy A → 409 COURIER_BUSY', r.status === 409 && r.data.error === 'COURIER_BUSY', JSON.stringify(r.data));
   // A delivers order 1 (arrived_shop → picked_up → arrived_customer → photo).
-  r = await req('courierA', 'POST', `/api/courier/orders/${o1}/stage`, { stage: 'arrived_shop' });
+  r = await req('courierA', 'POST', `/api/courier/orders/${o1}/stage`, { stage: 'arrived_shop', lat: 35.6969, lng: -0.6331 });
   check('A stage arrived_shop → 200', r.status === 200, JSON.stringify(r.data));
   r = await req('courierA', 'POST', `/api/courier/orders/${o1}/stage`, { stage: 'picked_up' });
   check('A stage picked_up → 200', r.status === 200, JSON.stringify(r.data));
