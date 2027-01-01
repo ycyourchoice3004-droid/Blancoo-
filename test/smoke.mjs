@@ -94,8 +94,27 @@ try {
     role: 'merchant', name: 'Boutique Flow', email: 'flow-shop@blancoo.dz', phone: '0550111222', password: 'FlowShop@2026',
     trade_name: 'Boutique Flow', shop_name: 'Flow', street: 'Rue des Frères, Akid Lotfi', commune: 'Bir El Djir',
     lat: 35.6969, lng: -0.6331, register_number: '16/00-1234567', specialty: 'fastfood',
+    document: { dataBase64: jpegB64 },
   });
   check('register shop', r.status === 200, JSON.stringify(r.data));
+  // 1 Jan 2027 (item 2): the RC photo sent at register must be stored
+  // (shops.register_document) and visible to the admin — a pending
+  // account cannot log in, so it can never be uploaded afterwards
+  // via POST /api/documents. A non-image is rejected like courier docs.
+  const badRcDoc = await req('anon', 'POST', '/api/register', {
+    role: 'merchant', name: 'BadDoc', email: 'baddoc@blancoo.dz', phone: '0550111225', password: 'BadDocPass1!',
+    trade_name: 'BadDoc Shop', shop_name: 'BD', street: 'Rue X', commune: 'Bir El Djir',
+    document: { dataBase64: Buffer.from('not an image at all').toString('base64') },
+  });
+  check('non-image RC photo rejected', badRcDoc.status === 400 && badRcDoc.data.error === 'IMAGE_INVALID', JSON.stringify(badRcDoc.data));
+  const noRcDoc = await req('anon', 'POST', '/api/register', {
+    role: 'merchant', name: 'NoDoc', email: 'nodoc@blancoo.dz', phone: '0550111224', password: 'NoDocPass1!',
+    trade_name: 'NoDoc Shop', shop_name: 'ND', street: 'Rue X', commune: 'Bir El Djir',
+  });
+  check('register shop without RC photo still accepted (UI enforces it)', noRcDoc.status === 200, JSON.stringify(noRcDoc.data));
+  const adminDocs = await req('admin', 'GET', '/api/admin/documents?role=shop');
+  const flowShopDoc = (adminDocs.data.shops || []).find(s => s.email === 'flow-shop@blancoo.dz');
+  check('RC photo stored at register and visible to admin', !!flowShopDoc && !!flowShopDoc.register_document_url, JSON.stringify(flowShopDoc));
   r = await req('anon', 'POST', '/api/register', { role: 'merchant', name: 'Bad', email: 'bad@blancoo.dz', phone: '0550111223', password: 'BadPass123!', trade_name: 'Bad Shop', shop_name: 'X', street: 'Y', commune: 'Bir El Djir', lat: 48.85, lng: 2.35 });
   check('shop GPS outside Oran rejected', r.status === 400 && r.data.error === 'GPS_OUT_OF_ORAN');
   const accounts = await req('admin', 'GET', '/api/admin/accounts?role=merchant');

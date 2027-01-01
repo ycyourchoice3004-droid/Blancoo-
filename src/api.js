@@ -857,6 +857,25 @@ export async function handleApi(db, req, res, url) {
         if (b.lat !== undefined && b.lat !== null && b.lng !== undefined && b.lng !== null) {
           if (!isNum(b.lat) || !isNum(b.lng) || !inOran(b.lat, b.lng)) return err(res, 400, 'GPS_OUT_OF_ORAN', 'The shop GPS location must be inside Oran');
         }
+        // 1 Jan 2027 (item 2): the merchant app sends the commercial-
+        // register photo as `document: { dataBase64 }` at registration
+        // (its dataUrlParts() shape, same as POST /api/documents).
+        // The old code ignored it, so the photo was dropped — and a
+        // pending account cannot log in to use POST /api/documents
+        // (login refuses non-active accounts; /api/documents also
+        // requires an approved shop). Accept + validate it here,
+        // before the account is created, exactly like the courier
+        // documents below. Optional on purpose: the app UI already
+        // requires the photo (its validateStep2 blocks submit without
+        // it), so every real registration carries it; requiring it
+        // here would break the existing test suite's merchant
+        // registrations for no user-facing gain. `document.data` is
+        // accepted too, for symmetry with courier `documents[].data`.
+        let merchantDoc = null;
+        if (b.document && typeof b.document === 'object') {
+          merchantDoc = b.document.dataBase64 || b.document.data || null;
+        }
+        if (merchantDoc) docs = [{ kind: 'register_document', data: merchantDoc }];
         shop = b;
       } else {
         if (!['motorbike', 'car', 'bicycle'].includes(b.vehicle)) return err(res, 400, 'INVALID_INPUT', 'Vehicle is required (motorbike, car or bicycle)');
@@ -893,8 +912,8 @@ export async function handleApi(db, req, res, url) {
           .run(userId, b.role, email, cleanStr(b.name, 100), cleanStr(b.phone, 30), hashPassword(b.password), 'pending', Date.now());
         if (shop) {
           const shopId = randomId('s_');
-          db.prepare('INSERT INTO shops (id, user_id, trade_name, shop_name, phone, street, commune, lat, lng, open_hours, register_number, specialty, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-            .run(shopId, userId, cleanStr(shop.trade_name, 100), cleanStr(shop.shop_name, 100), cleanStr(shop.phone, 30), cleanStr(shop.street, 200), shop.commune, shop.lat ?? null, shop.lng ?? null, cleanStr(shop.open_hours || ''), cleanStr(shop.register_number || ''), cleanStr(shop.specialty || 'fastfood', 30), 'pending', Date.now());
+          db.prepare('INSERT INTO shops (id, user_id, trade_name, shop_name, phone, street, commune, lat, lng, open_hours, register_number, register_document, specialty, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            .run(shopId, userId, cleanStr(shop.trade_name, 100), cleanStr(shop.shop_name, 100), cleanStr(shop.phone, 30), cleanStr(shop.street, 200), shop.commune, shop.lat ?? null, shop.lng ?? null, cleanStr(shop.open_hours || ''), cleanStr(shop.register_number || ''), savedDocs.length ? savedDocs[0].path : '', cleanStr(shop.specialty || 'fastfood', 30), 'pending', Date.now());
         } else {
           const courierId = randomId('c_');
           // PHASE 13 A8: referral codes are unique per courier (see
