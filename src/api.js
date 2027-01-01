@@ -1410,6 +1410,14 @@ export async function handleApi(db, req, res, url) {
         if (b.isOpen !== undefined) db.prepare('UPDATE shops SET is_open=? WHERE id=?').run(b.isOpen ? 1 : 0, shopRow.id);
         if (typeof b.openingHours === 'string') db.prepare('UPDATE shops SET open_hours=? WHERE id=?').run(cleanStr(b.openingHours, 200), shopRow.id);
         if (typeof b.commercialRegister === 'string') db.prepare('UPDATE shops SET register_number=? WHERE id=?').run(cleanStr(b.commercialRegister, 100), shopRow.id);
+        if (typeof b.tradeName === 'string') {
+          if (b.tradeName.trim().length < 2) return err(res, 400, 'INVALID_INPUT', 'Trade name is required (2+ characters)');
+          db.prepare('UPDATE shops SET trade_name=? WHERE id=?').run(cleanStr(b.tradeName, 100), shopRow.id);
+        }
+        if (typeof b.address === 'string') {
+          if (b.address.trim().length < 3) return err(res, 400, 'INVALID_INPUT', 'Address is required (3+ characters)');
+          db.prepare('UPDATE shops SET street=? WHERE id=?').run(cleanStr(b.address, 200), shopRow.id);
+        }
         return json(res, 200, { ok: true });
       }
       if (p === '/api/shop/photo' && req.method === 'POST') {
