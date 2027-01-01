@@ -106,6 +106,32 @@ try {
   await loginAs('shop', 'flow-shop@blancoo.dz', 'FlowShop@2026');
   await authed('shop');
 
+  // item 1 — POST /api/shop/details persists tradeName + address
+  // (PR merchant-shop-details-persist): the Merchant account page sends
+  // tradeName/address and they used to revert on reload because the
+  // handler ignored them. /api/me returns the raw shop row, so a re-read
+  // proving the new trade_name / street proves persistence.
+  r = await req('shop', 'POST', '/api/shop/details', { tradeName: 'Boutique El Bahia', address: '12 Rue des Frères Bouadou, Akid Lotfi' });
+  check('shop details tradeName+address saved', r.status === 200, JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/me');
+  check('tradeName persists on re-read', r.data.shop?.trade_name === 'Boutique El Bahia', JSON.stringify(r.data.shop));
+  check('address persists as street on re-read', r.data.shop?.street === '12 Rue des Frères Bouadou, Akid Lotfi', JSON.stringify(r.data.shop));
+
+  // item 1 — validation: 1-char tradeName and empty address are refused
+  r = await req('shop', 'POST', '/api/shop/details', { tradeName: 'A' });
+  check('1-char tradeName rejected (INVALID_INPUT)', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
+  r = await req('shop', 'POST', '/api/shop/details', { address: '' });
+  check('empty address rejected (INVALID_INPUT)', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
+
+  // item 1 — regression: isOpen / openingHours / commercialRegister still update
+  r = await req('shop', 'POST', '/api/shop/details', { isOpen: true, openingHours: '08:00-23:00', commercialRegister: '16/00-7654321' });
+  check('shop details sibling fields saved', r.status === 200, JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/me');
+  check('isOpen persists on re-read', r.data.shop?.is_open === 1, JSON.stringify(r.data.shop));
+  check('openingHours persists on re-read', r.data.shop?.open_hours === '08:00-23:00', JSON.stringify(r.data.shop));
+  check('commercialRegister persists on re-read', r.data.shop?.register_number === '16/00-7654321', JSON.stringify(r.data.shop));
+  check('tradeName/address still persisted after sibling update', r.data.shop?.trade_name === 'Boutique El Bahia' && r.data.shop?.street === '12 Rue des Frères Bouadou, Akid Lotfi', JSON.stringify(r.data.shop));
+
   // 4. shop creates an order — price tampering attempt + server-side pricing
   const orderBody = {
     customer_name: 'Amine', customer_surname: 'Cherif', customer_phone: '0661234567',
