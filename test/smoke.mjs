@@ -150,6 +150,22 @@ try {
   check('openingHours persists on re-read', r.data.shop?.open_hours === '08:00-23:00', JSON.stringify(r.data.shop));
   check('commercialRegister persists on re-read', r.data.shop?.register_number === '16/00-7654321', JSON.stringify(r.data.shop));
   check('tradeName/address still persisted after sibling update', r.data.shop?.trade_name === 'Boutique El Bahia' && r.data.shop?.street === '12 Rue des Frères Bouadou, Akid Lotfi', JSON.stringify(r.data.shop));
+  // address_details — shop repère / courier directions (PR merchant-address-details):
+  // the Merchant app sends the shop's precise finding details (entrance side,
+  // main street, landmark) as addressDetails/address_details. It is stored as
+  // its own shops.address_details column (never appended to street) and
+  // returned to the courier in the order view as shop_address_details.
+  r = await req('shop', 'POST', '/api/shop/details', { addressDetails: 'Entrée à droite, rue principale, à côté de la mosquée' });
+  check('shop details addressDetails saved', r.status === 200, JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/me');
+  check('address_details persists on re-read', r.data.shop?.address_details === 'Entrée à droite, rue principale, à côté de la mosquée', JSON.stringify(r.data.shop));
+  // validation: a 2-char repère is refused, like the street rule
+  r = await req('shop', 'POST', '/api/shop/details', { addressDetails: 'ab' });
+  check('2-char addressDetails rejected (INVALID_INPUT)', r.status === 400 && r.data.error === 'INVALID_INPUT', JSON.stringify(r.data));
+  // snake_case spelling is accepted too (registration sends address_details)
+  r = await req('shop', 'POST', '/api/shop/details', { address_details: 'Entrée à gauche, à côté de la pharmacie' });
+  check('snake_case address_details accepted', r.status === 200, JSON.stringify(r.data));
+  r = await req('shop', 'GET', '/api/me');
 
   // 4. shop creates an order — price tampering attempt + server-side pricing
   const orderBody = {

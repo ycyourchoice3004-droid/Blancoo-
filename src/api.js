@@ -457,7 +457,14 @@ function buildOrderView(o, viewer, shop, courierRow, deliveredAt, rejectReason) 
     id: o.id, number: '#' + o.number, shop_id: o.shop_id,
     shop_name: shop?.shop_name || '', trade_name: shop?.trade_name || '',
     shop_address: shop ? `${shop.street}, ${shop.commune}, Oran` : '',
+    // 2 Jan 2027 (PR merchant-address-details): the shop's precise
+    // finding details ("Adresse exacte et repère") travel with the order
+    // view so the assigned courier sees them; the customer never sees
+    // shop data they should not, and this field is shop-side only.
+    shop_address_details: shop?.address_details || '',
     shop_lat: shop?.lat ?? null, shop_lng: shop?.lng ?? null,
+  
+  
     shop_phone: shop?.phone || '', shop_commune: shop?.commune || '',
     distance_km: o.distance_km, food_amount: o.food_amount,
     delivery_amount: o.delivery_amount, total_amount: o.total_amount,
@@ -507,7 +514,7 @@ function buildOrderView(o, viewer, shop, courierRow, deliveredAt, rejectReason) 
 
 // Single order: unchanged behaviour (up to 4 queries for 1 order is fine).
 function orderView(db, o, viewer) {
-  const shop = db.prepare('SELECT trade_name, shop_name, street, commune, lat, lng, phone FROM shops WHERE id=?').get(o.shop_id);
+  const shop = db.prepare('SELECT trade_name, shop_name, street, address_details, commune, lat, lng, phone FROM shops WHERE id=?').get(o.shop_id);
   const isCourier = viewer.role === 'courier';
   const assigned = isCourier && o.courier_id === viewer.courierId;
   const showCourier = viewer.role !== 'courier' || assigned;
@@ -526,7 +533,7 @@ function orderView(db, o, viewer) {
 function orderViews(db, rows, viewer) {
   if (!rows.length) return [];
   const shopIds = [...new Set(rows.map(o => o.shop_id))];
-  const shops = new Map(db.prepare(`SELECT id, trade_name, shop_name, street, commune, lat, lng, phone FROM shops WHERE id IN (${inList(shopIds)})`).all(...shopIds).map(s => [s.id, s]));
+  const shops = new Map(db.prepare(`SELECT id, trade_name, shop_name, street, address_details, commune, lat, lng, phone FROM shops WHERE id IN (${inList(shopIds)})`).all(...shopIds).map(s => [s.id, s]));
   const courierIds = [...new Set(rows.map(o => o.courier_id).filter(Boolean))];
   const couriers = new Map(courierIds.length
     ? db.prepare(`SELECT c.*, u.name FROM couriers c JOIN users u ON u.id=c.user_id WHERE c.id IN (${inList(courierIds)})`).all(...courierIds).map(c => [c.id, c])
@@ -912,8 +919,8 @@ export async function handleApi(db, req, res, url) {
           .run(userId, b.role, email, cleanStr(b.name, 100), cleanStr(b.phone, 30), hashPassword(b.password), 'pending', Date.now());
         if (shop) {
           const shopId = randomId('s_');
-          db.prepare('INSERT INTO shops (id, user_id, trade_name, shop_name, phone, street, commune, lat, lng, open_hours, register_number, register_document, specialty, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-            .run(shopId, userId, cleanStr(shop.trade_name, 100), cleanStr(shop.shop_name, 100), cleanStr(shop.phone, 30), cleanStr(shop.street, 200), shop.commune, shop.lat ?? null, shop.lng ?? null, cleanStr(shop.open_hours || ''), cleanStr(shop.register_number || ''), savedDocs.length ? savedDocs[0].path : '', cleanStr(shop.specialty || 'fastfood', 30), 'pending', Date.now());
+          db.prepare('INSERT INTO shops (id, user_id, trade_name, shop_name, phone, street, address_details, commune, lat, lng, open_hours, register_number, register_document, specialty, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+            .run(shopId, userId, cleanStr(shop.trade_name, 100), cleanStr(shop.shop_name, 100), cleanStr(shop.phone, 30), cleanStr(shop.street, 200), cleanStr(shop.address_details, 500), shop.commune, shop.lat ?? null, shop.lng ?? null, cleanStr(shop.open_hours || ''), cleanStr(shop.register_number || ''), savedDocs.length ? savedDocs[0].path : '', cleanStr(shop.specialty || 'fastfood', 30), 'pending', Date.now());
         } else {
           const courierId = randomId('c_');
           // PHASE 13 A8: referral codes are unique per courier (see
@@ -1417,6 +1424,17 @@ export async function handleApi(db, req, res, url) {
         if (typeof b.address === 'string') {
           if (b.address.trim().length < 3) return err(res, 400, 'INVALID_INPUT', 'Address is required (3+ characters)');
           db.prepare('UPDATE shops SET street=? WHERE id=?').run(cleanStr(b.address, 200), shopRow.id);
+        }
+        // 2 Jan 2027 (PR merchant-address-details): the Merchant account
+        // page sends the shop's precise finding details ("Adresse exacte
+        // et repère" — entrance side, main street, landmark) as
+        // addressDetails. Stored as its own shops.address_details
+        // column, never appended to street; the snake_case spelling is
+        // accepted too (registration sends address_details).
+        const addrDetails = b.addressDetails ?? b.address_details;
+        if (typeof addrDetails === 'string') {
+          if (addrDetails.trim().length < 3) return err(res, 400, 'INVALID_INPUT', 'Shop directions are required (3+ characters)');
+          db.prepare('UPDATE shops SET address_details=? WHERE id=?').run(cleanStr(addrDetails, 500), shopRow.id);
         }
         return json(res, 200, { ok: true });
       }
