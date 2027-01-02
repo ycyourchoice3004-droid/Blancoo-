@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS shops (
   shop_name TEXT NOT NULL,
   phone TEXT NOT NULL,
   street TEXT NOT NULL,
+  address_details TEXT NOT NULL DEFAULT '',
   commune TEXT NOT NULL,
   wilaya TEXT NOT NULL DEFAULT 'Oran',
   lat REAL NOT NULL,
@@ -670,6 +671,7 @@ function migrateShops(db) {
         shop_name TEXT NOT NULL,
         phone TEXT NOT NULL,
         street TEXT NOT NULL,
+        address_details TEXT NOT NULL DEFAULT '',
         commune TEXT NOT NULL,
         wilaya TEXT NOT NULL DEFAULT 'Oran',
         lat REAL,
@@ -683,8 +685,8 @@ function migrateShops(db) {
         status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','suspended')),
         created_at INTEGER NOT NULL
       )`);
-      db.exec(`INSERT INTO shops_new (id, user_id, trade_name, shop_name, phone, street, commune, wilaya, lat, lng, open_hours, register_number, specialty, status, created_at)
-        SELECT id, user_id, trade_name, shop_name, phone, street, commune, wilaya, lat, lng, open_hours, register_number, specialty, status, created_at FROM shops`);
+      db.exec(`INSERT INTO shops_new (id, user_id, trade_name, shop_name, phone, street, address_details, commune, wilaya, lat, lng, open_hours, register_number, specialty, status, created_at)
+        SELECT id, user_id, trade_name, shop_name, phone, street, '' AS address_details, commune, wilaya, lat, lng, open_hours, register_number, specialty, status, created_at FROM shops`);
       db.exec('DROP TABLE shops');
       db.exec('ALTER TABLE shops_new RENAME TO shops');
       db.exec('CREATE INDEX IF NOT EXISTS idx_shops_status ON shops(status)');
@@ -696,7 +698,12 @@ function migrateShops(db) {
   } else {
     if (!has('is_open')) db.exec('ALTER TABLE shops ADD COLUMN is_open INTEGER NOT NULL DEFAULT 1');
     if (!has('logo_url')) db.exec("ALTER TABLE shops ADD COLUMN logo_url TEXT NOT NULL DEFAULT ''");
+  
     if (!has('register_document')) db.exec("ALTER TABLE shops ADD COLUMN register_document TEXT NOT NULL DEFAULT ''");
+    // 2 Jan 2027 (PR merchant-address-details): the Merchant app sends the
+    // shop's precise finding details ("Adresse exacte et repère") as
+    // address_details — stored as its own column, never appended to street.
+    if (!has('address_details')) db.exec("ALTER TABLE shops ADD COLUMN address_details TEXT NOT NULL DEFAULT '');
   }
 }
 
